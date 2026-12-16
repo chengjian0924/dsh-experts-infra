@@ -1,6 +1,6 @@
 # NJCB 专家插件 · 需求与开发整理总览
 
-- 整理日期：2026-12-15
+- 整理日期：2026-12-15 · 复核更新：2026-12-16（对齐 master `d064d05`、`docs/seams.md` 实测结论与本地 `npm test` 结果）
 - 来源：`REQUIREMENTS.md`（需求定稿 v1）+ `DEVELOPMENT.md`（开发计划）
 - 基座：dsh-experts fork（远程 `chengjian0924/dsh-experts-infra`），宿主 njcb-harness **零改动**
 - 交付形态：外部 plugin bundle，团队数据纯数据目录，`dsh plugin install github:chengjian0924/dsh-experts-infra`
@@ -25,18 +25,20 @@
 
 | 模块 | 优先级 | 新增文件 | 关键 Config | 核心要点 |
 |---|---|---|---|---|
-| M1 @专家文本检测 | P0 ✅ | `src/mention.js` | `mention.enabled` / `matchMode` / `requireMentionLineStart` | `agent/pre-step` 扫 user text，命中花名册注入 skill 指令；最长匹配优先；拼写不命中不触发；同名跨团队报歧义 |
+| M1 @专家文本检测 | P0 ✅ | `src/mention.js` | `mentionEnabled` / `mentionMatchMode` / `mentionAliases` / `mentionExtraTerms` / `mentionRenderBody`（+M5-3 `mentionArbitration`） | `agent/pre-step` 扫 user text，命中花名册注入 skill 指令；最长匹配优先；拼写不命中不触发；同名跨团队按仲裁策略处置。（`requireMentionLineStart` 只是 `detectMentions` 的内部参数，未暴露为配置） |
 | M2 advice 模板 | P0 ✅ | `templates/advice.md`、compose 分支 | 无 | 输出 schema：材料摘要/建议（可执行、含依据）/风险提示/待办；不引入 office_render（留待开放问题 2） |
-| M3 wiki 引擎 | P0 ✅ | `src/wiki.js` | `wiki.enabled/path/model/maxTokens/redactPatterns` | 触发=subagent activation 事件（不依赖 @mention）；turn id 幂等；单 writer 队列串行追加；prompt+正则双层脱敏，命中拒写告警；失败不阻塞主回合 |
+| M3 wiki 引擎 | P0 ✅ | `src/wiki.js` | `wikiEnabled` / `wikiPath` / `wikiModel` / `wikiMaxTokens` / `wikiRedactPatterns` / `wikiMaxTranscriptChars` / `wikiTimeoutMs` / `wikiTriggerScope` / `wikiReadEnabled` | 触发=本回合有专家派遣（child label 匹配 `<团队> lead`/`expert:<id>`，不依赖 @mention）；`(session,turn)` 幂等；单 writer 队列串行追加；prompt+正则双层脱敏，命中整条拒写；失败不阻塞主回合；落盘 `<dshHome>/experts/wiki.md` |
 | M4 外发门控 | P1 ✅ | `src/egress.js` | `egressEnabled`/`egressBlockedTools` | `tools/pre-execute` 按 catalog 血缘拒绝专家树内名单工具；主会话不受影响；真实 headless e2e 已验证 |
-| M5 引擎增强 | P1 🔶 | `src/watch.js`、`src/mention.js` | `teamWatchEnabled` / `mentionArbitration` 等 | M5-1 热更新、M5-3 @ 冲突仲裁已完成；M5-2 modelHint 强制化受 seam 上限约束（docs/seams.md §10 S6，含补充核查）——插件侧审计方案已定、待开发 |
+| M5 引擎增强 | P1 ✅ | `src/watch.js`、`src/mention.js`、`src/modelhint.js` | `teamWatchEnabled` / `mentionArbitration` / `modelHintAuditEnabled` | M5-1 热更新、M5-3 @ 冲突仲裁已完成；M5-2 受 seam 上限约束拆两步：① `metadata.expertRoster` 增量携带 `modelHint` 已交付（`3505d2d`），②③ `src/modelhint.js` descriptor 偏差审计器已接线（共享 `session/event` 分发器，只告警不阻断）+ 单测 7 例完成；**遗留**：真实 headless 下 child descriptor 是否到达插件未实证，审计器按「收不到即静默」设计 |
 | M6 NJCB 阵容 | P0 | `teams/njcb-<领域>/` | 无 | team.json + 人设卡；validate-team 门禁；**阻塞：业务阵容未确认，先用占位团队** |
 
 ## 四、实施顺序
 
 ```
 P0: ~~M6 占位团队 → M2 advice 模板 → M1 @检测 → M3 wiki 引擎~~ 已全部完成并通过端到端冒烟；下一步 P1
-P1: ~~M4 外发门控~~ 已完成；M5-1 热更新、M5-3 @ 冲突仲裁已完成；剩 M5-2 modelHint（受 host `modelSelection` 上限，插件侧做显式传参+descriptor 审计）
+P1: ~~M4 外发门控~~、~~M5-1 热更新~~、~~M5-3 @ 冲突仲裁~~、~~M5-2① expertRoster 补 modelHint~~、~~M5-2② descriptor 偏差审计~~（已接线+单测 7 例，工作区内未提交）
+    —— 插件侧上限已用满，真强制仍需 host 开 `modelSelection`
+仍未收口：M6 真实阵容（阻塞＝开放问题 1，现为占位团队 njcb-digital-banking）；DoD#6 的 CI 绿灯证据缺失（见 §六）
 ```
 
 - M1 依赖 harness seam 验证，风险最高，最先做 spike；失败则回退仅 `/experts-*` + 自然语言。
@@ -48,11 +50,13 @@ P1: ~~M4 外发门控~~ 已完成；M5-1 热更新、M5-3 @ 冲突仲裁已完�
 | 接点 | 用途 | 状态 |
 |---|---|---|
 | `ctx.skills.registerProvider` | 团队→技能 | 上游已验证 |
-| `agent/pre-step` 可改 prompt | M1 | **待验证（spike 1）** |
-| turn 事件含 subagent activation | M3 | **待验证（spike 2）** |
-| `ctx.llm` 独立小请求 | M3 | **待验证（spike 3）** |
+| `agent/pre-step` 可改 prompt | M1 | ✅ 已验证（seams §8-S1 vitest 实测 + §6-R1 bundle 真实会话） |
+| turn 事件含 subagent activation | M3 | ✅ 已验证（seams §8-S2；判定改用 `subagent/start`，比 turn/end 更优） |
+| `ctx.llm` 独立小请求 | M3 | ✅ 已验证（seams §8-S3；生产先例 dsh-auto-review） |
 | `tools/pre-execute` 拒绝 web 工具 | M4 | ✅ 已验证（spike + 真实 headless e2e：deny 文本到达模型、`plugin:dsh-experts/egress` 事件落盘） |
-| `ctx.subagents` continuable child | lead/specialist | 部分已验证 |
+| `ctx.subagents` continuable child | lead/specialist | ✅ 已验证（seams §6-R1：descriptor `label=njcb-digital-banking lead`、`mode=continuable`） |
+
+验证基线：njcb-harness `f6913dafc0`（v0.2.2-rc.5），逐条断言见 `docs/seams.md` §8；bundle 装载层的残余风险已由 R1/R4 真实 headless 会话闭环。
 
 ## 六、验收标准（v1 DoD）
 
@@ -61,7 +65,9 @@ P1: ~~M4 外发门控~~ 已完成；M5-1 热更新、M5-3 @ 冲突仲裁已完�
 3. 专家回合后 wiki 新增一节（问题/材料/结论/待办）；同 turn 重复触发不重复写。
 4. 含证件号/账号的对抗对话落盘无原文。
 5. 专家子会话 web 工具被拒。
-6. CI 双 OS × Node 20/22/24 全绿。
+6. CI 双 OS × Node 18/20/22 全绿（`.github/workflows/ci.yml` 的实际矩阵是 18/20/22，文档早期口径 20/22/24 已按实码修正）。
+   **未达成**：fork（`chengjian0924/dsh-experts-infra`）最近一次 Actions 记录停在 2026-08-16，12 月的 11 个提交没有对应 run；
+   当前唯一的绿灯证据是本地 `npm test` 198/198（2026-12-16 实测，含未提交的 M5-2② 单测）。
 
 ## 七、测试与合规硬约束
 

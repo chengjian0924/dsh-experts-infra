@@ -1,8 +1,9 @@
 # NJCB 专家插件 · 开发文档
 
 - 日期：2026-12-15
+- 复核更新：2026-12-16（M1–M4、M5 全部完成；剩 M6 业务阵容与开放问题）
 - 配套文档：[REQUIREMENTS.md](REQUIREMENTS.md)（需求定稿 v1）
-- 代码位置：fork 仓库 `<repo-checkout>`（远程 `chengjian0924/dsh-experts-infra`，master `9a486b0`）
+- 代码位置：fork 仓库 `<repo-checkout>`（远程 `chengjian0924/dsh-experts-infra`，master `d064d05`）
 - 硬约束：**njcb-harness 主仓零改动**，全部功能落在插件仓库；插件是外部 Cordis bundle，通过 `dsh plugin install` 装载。
 
 ## 1. 上游基座现状（fork 已有能力）
@@ -13,49 +14,54 @@
 | 团队发现 | `src/teams.js` | 四层优先级扫描：项目 `.dsh/experts` > `teamDirs` > `$DSH_HOME/experts` > 内置 `teams/`；`loadTeam` 组装技能体 |
 | 团队校验 | `src/manifest.js`（team.json 校验部分） | 封闭字段集、未知键拒绝、卡片路径防逃逸（symlink/绝对路径/盘符）、大小上限、fail loud |
 | 技能合成 | `src/compose.js` | 工作流模板 + 花名册 + 内联人设卡 + 升级矩阵 + `FINDINGS_SCHEMA`（结构化输出 schema 已存在） |
-| 配置 | `src/config.js` | 白名单 5 键：`providerName` / `includeDefaultRoots` / `dshHome` / `teamDirs` / `includeBundledTeams` |
+| 配置 | `src/config.js` | 白名单 27 键（上游 5 键 + M1/M3/M4/M5 逐项追加，见 README 配置表）；守护测试校验 config.js / cordis.patch.yml / README 三处同步 |
 | 路径 | `src/paths.js` | `dshHome()`（$DSH_HOME 或 ~/.dsh）、`findGitRoot()`、包内目录定位 |
-| 数据 | `teams/web-review/`、`templates/review.md` | 唯一示例团队、唯一 `review` 工作流模板 |
-| 脚本 | `scripts/new-team.mjs`、`validate-team.mjs` | 团队脚手架 / 独立校验 |
-| 测试 | `tests/*.test.js`（node:test）+ CI 双 OS × Node 20/22/24 | 已有 7 个测试文件 |
+| 数据 | `teams/njcb-digital-banking/`、`templates/review.md` + `templates/advice.md` | 上游示例团队 `web-review` 已删除（`304ff0a`）；内置团队换成 NJCB 数字银行管理部（匿名单专家 director，advice 工作流）；两种工作流模板 |
+| 脚本 | `scripts/new-team.mjs`、`validate-team.mjs`、`wiki-archive.mjs` | 团队脚手架 / 独立校验 / wiki 归档收缩（M3 增长治理） |
+| 测试 | `tests/*.test.js`（node:test）+ CI 双 OS × Node 18/20/22 | 14 个测试文件、198 例（本地全绿，2026-12-16） |
 
-## 2. 待开发模块
+## 2. 开发模块与落地状态
 
-### M1 `@专家名` 文本检测（P0）
+### M1 `@专家名` 文本检测（P0）✅ 已完成（`2811d75` + M5-3 `b4bc8d7`）
 - **位置**：新增 `src/mention.js`；入口 `apply` 里追加 `ctx.effect` 注册。
 - **机制**：监听 `agent/pre-step`（用户消息进入 agent loop 前），用花名册名字表正则扫描消息文本；命中则把对应 `experts-<team>` 技能指令以系统提示/上下文注入的方式注入本回合，复刻 `/name` gesture 的确定性。
 - **名字表来源**：复用 `discoverTeams` 结果 + 各 team.json 的 `experts[].role`；启动时构建，团队目录变化时随 `invalidate` 重建。
 - **匹配规则**：`@` + 专家 role/id + 可选后缀"专家"；最长匹配优先；不命中 → 保持普通文本零副作用。
-- **新增 Config**：`mention.enabled`（默认 true）、`mention.includeTeamNames`。
+- **新增 Config**（实际键名，全表见 README）：`mentionEnabled`（默认 true）、`mentionMatchMode`（exact|prefix）、`mentionAliases`、`mentionExtraTerms`、`mentionRenderBody`，M5-3 追加 `mentionArbitration`（ask|nearest）。早期设想的 `mention.enabled` / `mention.includeTeamNames` 未采用。
 - **风险**：harness 是否有稳定的 pre-step 文本注入点需在实现首日验证（接点台账制：每个 harness seam 记录验证 commit）；若无注入点，降级为"检测后仅提示用户改用 /experts-*"。
 
-### M2 `advice` 工作流模板（P0）
+### M2 `advice` 工作流模板（P0）✅ 已完成
 - **位置**：新增 `templates/advice.md`；`compose.js` 的模板枚举加 `advice`。
 - **内容**：输入=材料清单+咨询问题；流程=lead 拆解 → 派 specialist（附材料引用）→ 汇总；输出沿用 `FINDINGS_SCHEMA`（scores/findings/blockers），并在模板中要求"建议"字段面向业务而非代码审查措辞。
 - **team.json 变更**：`workflow: "advice"` 即可切换，无 schema 改动。
 - **测试**：compose 快照测试（advice 模板渲染、中文 reportLanguage）。
 
-### M3 LLM Wiki 引擎（P0，全新）
-- **位置**：新增 `src/wiki.js` + 入口注册 `turn/end` 监听。
-- **触发判定**：本回合 session 事件流中存在专家派遣（subagent activation 事件，leader 标签匹配 `experts-*` 技能派生的 child）才总结；普通回合跳过。
+### M3 LLM Wiki 引擎（P0，全新）✅ 已完成（`2811d75`）
+- **位置**：新增 `src/wiki.js`；与 M4 共用 `src/index.js` 里的一条 `session/event` 派发，判定用 `subagent/start` + turn 关联（比 `turn/end` 更可靠，seams §8-S2）。
+- **触发判定**：本回合存在专家派遣——`subagent` 调用的 `description` 命中 `<团队名> lead` / `<团队名> expert:<id>`（harness 冻结为 child label）才总结；普通回合跳过；`wikiTriggerScope=any-subagent` 时全部 subagent 一律入判（更保守）。
 - **总结请求**：一次独立 `ctx.llm` 小调用，prompt 固定四段输出：问题 / 材料清单（路径引用）/ 结论建议 / 待办；带 token 预算上限。
-- **写入**：`<dshHome>/wiki/llmwiki.md`（可配），按 `## YYYY-MM-DD · session <id> · turn <turnId>` 分节追加；内存级写队列串行化并发追加。
+- **写入**：`<dshHome>/experts/wiki.md`（`wikiPath`：裸相对名锚定到 `<dshHome>/experts/`，绝对或 `~` 前缀原样采用），按 `## YYYY-MM-DD · session <id> · turn <turnId>` 分节追加；内存级写队列串行化并发追加。
 - **幂等**：以 turnId 为键，落盘前扫描/记录已写 turnId（旁挂 `.state.json` 索引），重试不重复。
 - **脱敏双层**：① 总结 prompt 明确禁止客户姓名/账号/证件号原文；② 落盘前正则校验（身份证/银行卡/手机号模式），命中即拒绝写入并记录告警事件。
 - **可观测**：写入成功/失败/拒绝均发 session 事件（满足 Model-visible ⟺ logged）。
 - **失败隔离**：任何异常只记录事件，绝不 reject 主回合。
-- **新增 Config**：`wiki.enabled` / `wiki.path` / `wiki.model` / `wiki.maxTokens` / `wiki.redactPatterns`（追加自定义脱敏正则）。
+- **新增 Config**：`wikiEnabled` / `wikiPath` / `wikiModel` / `wikiMaxTokens` / `wikiRedactPatterns` / `wikiMaxTranscriptChars` / `wikiTimeoutMs` / `wikiTriggerScope`，读端另有 `wikiReadEnabled`。
+- **计划外补件（增长治理）**：`scripts/wiki-archive.mjs` 离线归档（旧节移入 `wiki-archive.md`，原位留 LLM 蒸馏索引，自动备份/幂等/`--dry-run`）+ advice 模板的消费端冲突约定（同话题以较新条目为准、冲突必须双列）。
 
-### M4 外发门控（P1）
+### M4 外发门控（P1）✅ 已完成
 - **位置**：新增 `src/egress.js`；注册 `tools/pre-execute`。
 - **逻辑**：当前会话为专家派遣的 child（或本回合激活了专家技能）时，web 搜索/抓取类工具调用直接拒绝，返回可读错误（银行合规：材料原文不出内网）。
-- **新增 Config**：`egress.enabled`、`egress.blockedTools`（工具名/组名单）。
+- **新增 Config**：`egressEnabled`、`egressBlockedTools`（默认 `web_search,web_fetch`，逗号/分号分隔、大小写不敏感；可加 `bash` 粗封 shell 网络）。
+- **已声明边界**：按工具名匹配，不覆盖 shell 内网络命令；门控树由插件加载后的 `subagent/catalog` 事件构建，加载前已存在的 child 不在树内；自身异常 fail-open。
 - **测试**：guard 对抗用例——child 里调 web 工具必须被拒；主会话普通 web 使用不受影响。
 
 ### M5 引擎增强（P1）
 - ✅ M5-1 团队 watcher（`src/watch.js`）：`SkillProviderControl.invalidate()` + `node:fs` 分层非递归监听，同时失效技能目录缓存与 @ 词典缓存；`fs.watch` 不可用时退化为 mtime 指纹轮询。开关 `teamWatchEnabled`。
 - ✅ M5-3 @ 冲突仲裁（`src/mention.js`）：新增限定语法 `@团队名/专家id`（仅空白/行首边界识别，邮箱不误判）；同名词条命中多团队时 `mentionArbitration=ask`（默认，反问并给可复制限定写法）或 `nearest`（按 rank 确定性收敛）。歧义走注入反问而非抛 INVALID_TEAM——运行期歧义不是团队数据错误，抛错会中断用户回合。
-- ⬜ M5-2 `modelHint` 强制化：**受 seam 上限约束**（docs/seams.md §10 S6，含 M5-2 实现前补充核查）。`subagent` 工具的 provider/model 仅在 host `modelSelection: true`（默认 false）时进入 schema；`PreToolDecision` 契约明文排除入参改写。插件侧上限＝模板要求 lead 显式传参 + `subagent/descriptor` 事后一致性审计。核查已完成（2026-12-16，静态实码）：审计可靠 descriptor.label 定位专家；one-shot descriptor 无模型字段需跳过；child 事件可见性未实证，审计器需 fail-open 并在实现时跑一次真实 headless 验证；前置代码变更：`expertRoster` 需补 `modelHint` 字段。待开发。
+- ✅ M5-2① `expertRoster` 补 `modelHint`：`src/teams.js` 两处映射（`toCandidate` / `loadTeam`）增量透传可选字段，旧消费端不受影响；已交付（`3505d2d`，`tests/teams.test.js` 锁定「只在花名册声明时才有该键」）。
+- ✅ M5-2②③ descriptor 偏差审计器（`src/modelhint.js`）：监听子会话自身的 `subagent/descriptor`（事件形态对 harness 快照实码核实，continuable 含 `agentProvider`/`agentModel`），仅审 `<团队> expert:<id>` 且花名册声明 modelHint 的派遣；不一致每会话一条警告（仅团队名/expert id/模型名，无会话内容）；one-shot 无字段跳过、收不到事件静默、内部异常 fail-open；已在 `src/index.js` 接入共享 `session/event` 分发器，`modelHintAuditEnabled`（默认 true，env `DSH_EXPERTS_MODEL_HINT_AUDIT=0`）三处配置同步；单测 7 例 + plugin 接线断言更新。**遗留**：真实 headless 下 child descriptor 事件是否到达插件尚未实证（seams §10 S6），审计器按“收不到即静默”设计，不影响主回合。
+  seam 上限不变（docs/seams.md §10 S6）：`subagent` 的 provider/model 仅在 host `modelSelection: true`（默认 false）时进入 schema，`PreToolDecision` 契约明文排除入参改写，所以插件只能「模板要求显式传参 + 事后审计告警」，不能硬强制。
+  实现约束（核查已定，2026-12-16 静态实码）：靠 `descriptor.label` 定位专家；one-shot descriptor 无模型字段只能跳过不能报偏差；child 事件可见性未实证 → 审计器必须 fail-open（收不到事件即静默），接线后需跑一次真实 headless 验证。
 
 ### M6 NJCB 阵容数据（P0，等业务输入）
 - **位置**：fork 仓库 `teams/njcb-<领域>/`（内置）+ 交付形态支持项目 `.dsh/experts`。
@@ -65,8 +71,9 @@
 ## 3. 开发顺序与依赖
 
 ```
-P0: M6 占位团队 ──► M2 advice 模板 ──► M1 @检测 ──► M3 wiki 引擎 ──► 端到端冒烟
-P1: M4 外发门控、M5 增强（P0 全部落地后）
+P0: ~~M6 占位团队 ──► M2 advice 模板 ──► M1 @检测 ──► M3 wiki 引擎 ──► 端到端冒烟~~ 全部完成
+P1: ~~M4 外发门控~~ ✅；~~M5-1/M5-2/M5-3~~ ✅ 全部完成；下一步 M6 业务阵容（等业务输入）
+仍阻塞：M6 真实阵容清单（开放问题 1）
 ```
 
 - M1 依赖 harness seam 验证（风险最高，最先做 spike）。
@@ -77,13 +84,15 @@ P1: M4 外发门控、M5 增强（P0 全部落地后）
 | 接点 | 用途 | 状态 |
 |---|---|---|
 | `ctx.skills.registerProvider(create, {signal, invalidate})` | 团队→技能 | 上游已验证 |
-| `agent/pre-step`（或等价回合前钩子） | M1 @检测注入 | **待验证** |
-| `turn/end` + subagent activation 事件 | M3 触发判定 | **待验证** |
-| `ctx.llm`（插件内发起独立小请求） | M3 总结 | **待验证** |
-| `tools/pre-execute` | M4 门控 | **待验证** |
-| `ctx.subagents` 派遣/continuable child | lead/specialist 编排 | 上游 skill 正文驱动，部分已验证 |
+| `agent/pre-step`（或等价回合前钩子） | M1 @检测注入 | ✅ 已验证（seams §8-S1 + §6-R1 bundle 真实会话） |
+| `turn/end` + subagent activation 事件 | M3 触发判定 | ✅ 已验证（seams §8-S2；判定改用 `subagent/start`） |
+| `ctx.llm`（插件内发起独立小请求） | M3 总结 | ✅ 已验证（seams §8-S3，`ctx.llm.stream`） |
+| `tools/pre-execute` | M4 门控 | ✅ 已验证（seams §8-S4 + §6-R4 真实 headless e2e） |
+| `ctx.subagents` 派遣/continuable child | lead/specialist 编排 | ✅ 已验证（seams §6-R1：lead child 真实启动，`mode=continuable`） |
+| `subagent/descriptor` 模型字段可见性 | M5-2② 审计 | 🔶 部分验证（continuable descriptor 含 `agentProvider`/`agentModel`，one-shot 不含；child 事件能否到达插件 ctx 未实证，seams §10 S6） |
 
-每个接点验证后在本表补 harness commit/文件引用；harness 预稳定 API 漂移时以本表为回归清单。版本策略：fork 仓库 README 钉住已验证的 njcb-harness 版本范围。
+每个接点验证后在本表补 harness commit/文件引用；harness 预稳定 API 漂移时以本表为回归清单。验证基线记在 `docs/seams.md` 抬头：njcb-harness `f6913dafc0`（v0.2.2-rc.5）+ 本机全局 dsh 0.3.0-rc.1 headless profile。
+**版本策略缺口**：原计划「README 钉住已验证的 njcb-harness 版本范围」尚未落地——README 目前无任何 harness 版本声明，版本约束只存在于 seams.md。
 
 ## 5. 测试策略
 
@@ -91,7 +100,8 @@ P1: M4 外发门控、M5 增强（P0 全部落地后）
 - M3 关键用例：幂等（同 turnId 两次触发只写一节）、并发追加不交错、脱敏拒绝写入、总结失败不影响主流程标记。
 - M1 关键用例：命中/不命中/歧义/拼写近似不误触发。
 - 脱敏必须带对抗样本（含证件号/账号的对话记录）。
-- CI 维持双 OS × Node 20/22/24；无 harness 真实依赖的单测用 stub ctx。
+- CI 维持双 OS × Node 18/20/22（`ci.yml` 实际矩阵；早期文档口径 20/22/24 已按实码修正）。注意 fork 的 Actions 自 2026-08-16 后没有新 run，DoD#6 目前只能靠本地 `npm test` 支撑。
+- 无 harness 真实依赖的单测用 stub ctx。
 - 端到端：本地 `pnpm dsh --profile headless`（njcb-harness 侧）+ 插件 bundle 安装跑一条真实 @专家→建议→wiki 落盘链路，手工验证后把 transcript 存 fork 仓库 `tests/fixtures/e2e/`。
 
 ## 6. 目录规划（fork 仓库）
@@ -99,19 +109,20 @@ P1: M4 外发门控、M5 增强（P0 全部落地后）
 ```
 src/
   index.js manifest.js teams.js compose.js config.js paths.js errors.js   # 上游
-  mention.js      # M1
-  wiki.js         # M3
-  egress.js       # M4
+  mention.js      # M1 ✅（含 M5-3 冲突仲裁）
+  wiki.js         # M3 ✅
+  egress.js       # M4 ✅
+  watch.js        # M5-1 ✅
+  modelhint.js    # M5-2②③ ✅ descriptor 偏差审计（已接线）
 teams/
-  web-review/     # 上游示例
-  njcb-<领域>/    # M6（业务确认后填充）
+  njcb-digital-banking/          # M6 占位团队（业务阵容确认后填充/新增）
 templates/
   review.md       # 上游
-  advice.md       # M2
+  advice.md       # M2 ✅
 scripts/
-  new-team.mjs validate-team.mjs   # 上游
+  new-team.mjs validate-team.mjs wiki-archive.mjs   # 上游 + M3 归档
 tests/
-  *.test.js helpers.js
+  *.test.js helpers.js fixtures/e2e/   # 14 文件 / 198 例
 docs/
   seams.md        # 接点台账（§4 的仓库内副本，随代码演进更新）
 ```

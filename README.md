@@ -1,6 +1,6 @@
 # dsh-experts
 
-[![CI](https://github.com/libinyam/dsh-experts/actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+[![CI](https://github.com/chengjian0924/dsh-experts-infra/actions/workflows/ci.yml/badge.svg)](https://github.com/chengjian0924/dsh-experts-infra/actions/workflows/ci.yml)
 [License: MIT](LICENSE)
 
 DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可写的数据目录，每个团队自动注册为模型可路由的 skill（`experts-<团队名>`）。引擎与阵容分离——团队发现、校验和工作流协议在插件里，专家人设与升级路由在团队目录里。
@@ -74,7 +74,8 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
    node node_modules/dsh-experts/scripts/validate-team.mjs <dshHome>/experts/my-team
    ```
 
-   校验通过后 skill 目录自动多出 `experts-my-team`（新增/修改团队后需重载插件使目录刷新）。
+   校验通过后 skill 目录自动多出 `experts-my-team`——M5-1 起团队热更新默认开启，新增/修改不再需要重载插件；
+   若日志出现 `team watch unavailable`，会退化为 mtime+size 指纹轮询（默认 5s 内生效）。
 
 ## M1：`@专家` 文本检测
 
@@ -177,6 +178,21 @@ v0.1 之前改团队必须重载插件。现在插件监听全部发现根目录
 - 生命周期：watcher 随 provider 注册的 abort signal 关闭，定时器 `unref()`，不会拖住进程退出。
 
 开关：`teamWatchEnabled=false` 彻底关闭（回到 TTL/重载语义）。
+
+### M5-2 modelHint 偏差审计（`src/modelhint.js`）
+
+花名册可给专家声明 `modelHint`（期望 lead 派遣时使用的模型）。**插件无法硬强制**：
+`subagent` 工具的 provider/model 字段仅在 host 开启 `modelSelection`（默认关闭）时存在，
+且拦截层契约明文禁止改写工具入参（docs/seams.md S6）。插件侧做到的上限是事后审计：
+
+- 监听子会话自身的 `subagent/descriptor` 事件（continuable 形态携带
+  `agentProvider`/`agentModel`，已对 harness 快照实码核实）；
+- 标签为 `<团队> expert:<id>` 且花名册声明了 modelHint 时比对，不一致输出一条警告；
+- 每个子会话最多告警一次；one-shot（无模型字段）与未声明 hint 的专家跳过；
+- **收不到事件即静默**：子会话事件对插件的可见性未在全部 host 构建实证，审计器不依此做任何判定；
+- 告警只含团队名/专家 id/模型名，不含任何会话内容；内部异常一律 fail-open。
+
+开关：`modelHintAuditEnabled=false`（或 `DSH_EXPERTS_MODEL_HINT_AUDIT=0`）关闭。
 ## 团队格式
 
 ```
@@ -232,6 +248,7 @@ my-team/
 | `teamWatchDebounceMs` | `300` | M5-1：文件事件合并窗口 |
 | `teamWatchPollIntervalMs` | `5000` | M5-1：`fs.watch` 不可用时的指纹轮询间隔 |
 | `teamWatchMaxWatchers` | `256` | M5-1：同时挂起的 watcher 上限（超出即截断并依赖轮询） |
+| `modelHintAuditEnabled` | `true` | M5-2：花名册 modelHint 与实际派遣模型的不一致告警（收不到 descriptor 事件时静默，不阻断会话） |
 
 环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_EXPERTS_INCLUDE_DEFAULT_ROOTS=0`、`DSH_HOME`、`DSH_EXPERTS_TEAM_DIRS`（分号/逗号分隔）、`DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS=0`、`DSH_EXPERTS_MENTION=0`、`DSH_EXPERTS_MENTION_MODE`、`DSH_EXPERTS_MENTION_EXTRA_TERMS`、`DSH_EXPERTS_MENTION_RENDER_BODY=0`、`DSH_EXPERTS_MENTION_ARBITRATION`（`ask`/`nearest`）、`DSH_EXPERTS_WIKI=0`、`DSH_EXPERTS_WIKI_PATH`、`DSH_EXPERTS_WIKI_MODEL`、`DSH_EXPERTS_WIKI_MAX_TOKENS`、`DSH_EXPERTS_WIKI_MAX_CHARS`、`DSH_EXPERTS_WIKI_TIMEOUT_MS`、`DSH_EXPERTS_WIKI_SCOPE`、`DSH_EXPERTS_WIKI_REDACT`、`DSH_EXPERTS_EGRESS=0`、`DSH_EXPERTS_EGRESS_BLOCKED`、`DSH_EXPERTS_WIKI_READ=0`、`DSH_EXPERTS_TEAM_WATCH=0`、`DSH_EXPERTS_TEAM_WATCH_DEBOUNCE_MS`、`DSH_EXPERTS_TEAM_WATCH_POLL_MS`、`DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS`。
 
@@ -258,12 +275,13 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - 每次 `list()` 全量重扫并重校验所有团队（无缓存）；团队数量上千时目录刷新开销可观。
 - `develop` 模板（patch 化输出 + 绿灯门禁 + 人工 PR）在路线图上；已交付 `review` 与 `advice` 两种工作流。
 - 未扫描 `.agents` 系根目录（`.dsh` 覆盖项目与用户两层）。
-- `modelHint` 只是模板提示，不强制路由模型。
+- `modelHint` 只是模板提示，不强制路由模型（`expertRoster` 已带该字段供审计，偏差审计器进行中，见下一条）。
 - `FINDINGS_SCHEMA` 使用保守 JSON Schema 子集，当前作为 specialist prompt 的文本协议，不是每次 subagent 调用的结构化输出参数。
 - 一个坏团队（且无低 rank 同名遮蔽）会让本提供方整体报错（fail loud 设计）；修复该团队即恢复。
 - M3 总结跟随会话模型（`wikiModel: follow`）；headless 一次性会话在回合结束即拆 LLM 时，总结会被超时/中断保护为 failed 事件，主回合无感（生产 TUI 长会话不受影响）。
 - M4 外发门控按工具名匹配，不拦截 shell 内网络命令（`bash curl`），也不做沙箱级强制；见「M4：外发门控」的 v1 边界。
-- M5-2 modelHint 强制路由未实现：harness 侧 `subagent` 的 provider/model 参数仅在 host 开启 `modelSelection`（默认 false）时进入 schema，且 pre-execute 契约明文禁止改写工具入参（docs/seams.md §10 S6）。插件只能做模板层显式传参要求与 `subagent/descriptor` 事后审计，无法硬强制。M5-1 热更新与 M5-3 @ 冲突仲裁已交付。
+- M5-2 modelHint 强制路由做不到（seam 上限）：harness 侧 `subagent` 的 provider/model 参数仅在 host 开启 `modelSelection`（默认 false）时进入 schema，且 pre-execute 契约明文禁止改写工具入参（docs/seams.md §10 S6）。插件侧路径＝模板层显式传参要求 + `subagent/descriptor` 事后一致性审计：① `metadata.expertRoster` 增量携带 `modelHint` 已交付（`3505d2d`），② `src/modelhint.js` 审计器已接入共享 `session/event` 分发器（`modelHintAuditEnabled` 默认 true，env `DSH_EXPERTS_MODEL_HINT_AUDIT=0` 关闭），偏差只告警不阻断。M5-1 热更新与 M5-3 @ 冲突仲裁已交付。
+- CI 证据缺口：本 fork（`chengjian0924/dsh-experts-infra`）最近一次 Actions run 停在 2026-08-16，近期提交无对应 run（矩阵为双 OS × Node 18/20/22）。当前回归网只有本地 `npm test`（2026-12-16 实测 198 例全绿）。
 
 ## License
 

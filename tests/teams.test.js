@@ -4,7 +4,7 @@ import { mkdir, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { discoverTeams, loadTeam } from '../src/teams.js'
 import { bundledTeamsDir } from '../src/paths.js'
-import { cleanup, tempDir, testConfig, writeTeam } from './helpers.js'
+import { CARD_TEXT, cleanup, tempDir, testConfig, writeTeam } from './helpers.js'
 
 describe('discoverTeams', () => {
   let root
@@ -162,10 +162,12 @@ describe('loadTeam', () => {
       const definition = await loadTeam(testConfig({ teamDirs: [userRoot] }), candidates[0], {})
       const roster = definition.metadata.expertRoster
       assert.equal(roster.length, 2)
-      assert.equal(roster[0].id, 'lead')
+      assert.deepEqual(roster.map((expert) => expert.id), ['lead', 'coder'], 'roster keeps declaration order')
       assert.equal(roster[0].modelHint, 'deepseek-chat')
       assert.ok(!('modelHint' in roster[1]), 'modelHint is present only when the roster declares it')
-      assert.ok(roster[0].card.startsWith('# \u6d4b\u8bd5\u4e13\u5bb6\u5361\u7247'), 'card text preserved')
+      assert.equal(roster[0].role, 'coordinator')
+      assert.equal(roster[1].role, 'specialist', 'an omitted role normalizes to specialist')
+      assert.equal(roster[0].card, CARD_TEXT, 'card text preserved verbatim')
     } finally {
       await cleanup(userRoot)
     }

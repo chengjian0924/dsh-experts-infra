@@ -58,10 +58,11 @@ describe('apply (plugin entry)', () => {
     delete noLlm.ctx.llm
     assert.throws(() => apply(noLlm.ctx, {}), (error) => error.code === 'MODEL_UNAVAILABLE')
 
-    // egress (on by default) also rides session/event for subagent lineage,
-    // so only turning BOTH off removes the shared dispatcher listener.
+    // egress (on by default) and the M5-2 modelHint auditor (on by default)
+    // both ride session/event, so only turning all of them off removes the
+    // shared dispatcher listener.
     const { ctx: offCtx, listeners: offListeners } = fakeContext()
-    apply(offCtx, { wikiEnabled: false, egressEnabled: false })
+    apply(offCtx, { wikiEnabled: false, egressEnabled: false, modelHintAuditEnabled: false })
     assert.ok(!offListeners.some((l) => l.event === 'session/event'))
     assert.ok(!offListeners.some((l) => l.event === 'tools/pre-execute'))
   })

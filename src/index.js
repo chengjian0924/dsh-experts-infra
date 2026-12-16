@@ -30,6 +30,7 @@ import { pluginError } from './errors.js'
 import { discoverTeams, loadTeam, teamRoots } from './teams.js'
 import { createWikiTracker, splitModel } from './wiki.js'
 import { createEgressGuard } from './egress.js'
+import { createModelHintAuditor } from './modelhint.js'
 import { createTeamWatcher } from './watch.js'
 
 export const version = '0.1.0'
@@ -165,6 +166,17 @@ export function apply(ctx, config = {}) {
     })
     ctx.on('tools/pre-execute', guard.onPreExecute)
     eventListeners.push(guard.onEvent)
+  }
+
+  if (resolved.modelHintAuditEnabled) {
+    // M5-2: observability-only drift audit; hints come from the same cached
+    // discovery the provider uses, so M5-1 invalidations propagate here too.
+    const auditor = createModelHintAuditor({
+      resolved,
+      discoverCandidates: async (options) => discoverTeams(resolved, options ?? {}),
+      logger: ctx.logger,
+    })
+    eventListeners.push(auditor.onEvent)
   }
 
   if (eventListeners.length > 0) {

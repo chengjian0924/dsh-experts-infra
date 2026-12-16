@@ -44,4 +44,6 @@
         teamWatchDebounceMs: !!js Number(process.env.DSH_EXPERTS_TEAM_WATCH_DEBOUNCE_MS || 300)
         teamWatchPollIntervalMs: !!js Number(process.env.DSH_EXPERTS_TEAM_WATCH_POLL_MS || 5000)
         teamWatchMaxWatchers: !!js Number(process.env.DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS || 256)
+        # M5-2 模型偏差审计：观察 subagent/descriptor 与花名册 modelHint 的不一致，仅告警不阻断
+        modelHintAuditEnabled: !!js process.env.DSH_EXPERTS_MODEL_HINT_AUDIT !== '0'
 

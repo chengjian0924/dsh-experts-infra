@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Test (unit + guard)
-        run: node --test
+        run: node --test --test-concurrency=1
       - name: Validate bundled teams
         run: node scripts/validate-team.mjs teams/njcb-digital-banking
       - name: Scaffold round-trip

@@ -270,7 +270,7 @@ describe('createTeamWatcher: poll fallback', () => {
 })
 
 describe('createTeamWatcher: real fs smoke (stdlib defaults)', () => {
-  it('hot-reloads a new team directory written to disk, via watch or poll', async () => {
+  it('hot-reloads a new team directory written to disk, via watch or poll', { timeout: 20000 }, async () => {
     const root = join(tmpdir(), `dsh-experts-watch-${process.pid}-${Date.now()}`)
     let changes = 0
     const controller = new AbortController()
@@ -313,7 +313,7 @@ describe('createTeamWatcher: real fs smoke (stdlib defaults)', () => {
     }
   })
 
-  it('a real watch error (EMFILE-class) degrades to polling without throwing', async () => {
+  it('a real watch error (EMFILE-class) degrades to polling without throwing', { timeout: 20000 }, async () => {
     const root = join(tmpdir(), `dsh-experts-watch-err-${process.pid}-${Date.now()}`)
     await mkdir(root, { recursive: true })
     const warnings = []

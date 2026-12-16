@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- M5-2① 前置：`loadTeam`/`discoverTeams` 的 `metadata.expertRoster` 增量携带可选 `modelHint` 字段（声明才出现，旧消费端不受影响），作为模型偏差审计器的对照数据源。
 - M5-3 `@专家` 冲突仲裁（`src/mention.js`）：新增限定语法 `@团队名/专家id`（仅在 `@` 处于行首/空白后时识别，邮箱与 `finance@alpha/report.md` 不误判）；同名词条命中多团队时按 `mentionArbitration` 仲裁——`ask`（默认）注入反问并列出可复制的限定写法、本轮不加载任何正文，`nearest` 按发现层级 rank 确定性收敛（同分按技能名定序）；团队不存在→列出可用团队并禁止模型自选，专家 id 不在花名册→提示不得臆造成员。修复真实缺陷：团队名等于自家专家 id 时同名词条自我碰撞被误判歧义（词典按技能名去重）。`loadTeam` 增量返回 `rank`。新增配置 `mentionArbitration` + 环境变量，README/CHANGELOG 同步，测试 +16 例。
 - M5-1 团队热更新（`src/watch.js`）：`registerProvider` 的 `control.invalidate()` + `node:fs` 分层非递归 watch（root / teamDir / teamDir/experts），变更后 debounce 失效技能目录缓存与 `@` 词典缓存，新增/修改团队不再需要重启会话；watch 不可用或报错时自动退化为 mtime+size 指纹轮询（CI Node18/20/22 × ubuntu/windows 可移植）。新增配置 `teamWatchEnabled`/`teamWatchDebounceMs`/`teamWatchPollIntervalMs`/`teamWatchMaxWatchers`（+ 4 个环境变量）；守护测试新增「配置键三处同步」规则（config.js / cordis.patch.yml / README 表）。单测 13 例 + 接线 e2e 3 例 + 真实 fs 冒烟，`npm test` 169/169。
 - 内置团队改为 `njcb-digital-banking`（数字银行管理部，匿名单专家「部门负责人（一把手）」，`advice` 工作流）；删除示例团队 `web-review`。

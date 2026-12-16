@@ -153,5 +153,24 @@
   EMFILE: too many open files, watch，首次 watch() 即可能失败；沙箱内同样观测到。
 - 因此 src/watch.js 的契约是：watch 建不起来或中途报错 -> 自动退化 mtime+size 指纹轮询，
   失败模式是延迟而非静默。单测覆盖降级链，另有真实 fs 冒烟用例（watch/poll 两种模式都断言）。
-- CI 矩阵 Node 18/20/22 + ubuntu/windows：非递归 watch 与轮询均可移植；测试不使用 t.after
-  等较新 runner API（Node 18.8+），统一 try/finally 清理临时目录。
+- CI 矩阵 Node 18/20/22 + ubuntu/windows：非递归 watch 与轮询均可移植。
+- **不要指望 `persistent: false` + `unref()` 能让进程退出**（src/watch.js:108/119/256）。
+  实测证据：GitHub Actions `windows-latest` + Node 22 腿连续 9 次 cancelled，日志指纹都是
+  `ok 31 - apply: M5-1 hot reload wiring` 之后静默 9m42s（run 49745831647、49748893218），
+  后面的 tests/watch.test.js、tests/wiki.test.js 一行都没打印。泄漏源是测试里
+  `apply()` 起的 watcher 没关闭，不是 real-fs 冒烟用例；修复见 4b98eab。
+  同一条腿在 mac/Linux/win18/win20 全绿，本机 darwin + Node 26 用
+  `process.getActiveResourcesInfo()` 也复现不出来 -> 这类退出问题只能在 win22 CI 上验证。
+- **测试 teardown 的硬顺序**：先 abort（触发 close() 关 fs.watch 与轮询句柄），
+  再删临时目录。Windows 上被 open watcher 钉住的目录 `rm` 不掉。
+  teardown 允许用 `t.after`（nodejs.org: `context.after` added v18.13.0；
+  CI 的 `node: 18` 经 setup-node 解析到 18.20.x）。此前记的「测试不使用 t.after，
+  统一 try/finally」随 4b98eab 作废；若为守住 engines 下限 Node 18.0 需要回退，
+  回退成 try/finally 可以，但 finally 里同样必须「先 abort 再删目录」。
+- `--test-force-exit` 不是兜底：多文件模式每个 test 文件跑在子进程，父 runner 的
+  force-exit 要等所有子进程退出才生效，对卡在退出的子进程无效；而且它在
+  `process.allowedNodeEnvironmentFlags` 里为 false，走 NODE_OPTIONS 会报 bad option。
+- CI 的 `timeout-minutes: 10`（9a3630a 加的）会把挂死的腿记成 **cancelled 而非 failure**，
+  这就是「CI 一直取消」看起来不像红测试的原因。挂起类问题要查 annotation 的
+  `The job has exceeded the maximum execution time`，与人工取消的
+  `The run was canceled forcefully by @user` 是两种指纹。

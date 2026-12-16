@@ -269,17 +269,13 @@ describe('createTeamWatcher: poll fallback', () => {
   })
 })
 
-// Windows runner + Node >= 22: the real fs.watch handles can keep the test
-// child's event loop alive past the last assertion and the whole Test step
-// stalls until the CI job timeout (6 consecutive runs, same fingerprint:
-// silence right after watch-wiring.test.js completes; win18/win20 and all
-// ubuntu legs green; not reproducible on macOS). Node 18/20 keep the smoke.
-const STALL_SKIP = process.platform === 'win32' && Number(process.versions.node.split('.')[0]) >= 22
-  ? 'Windows runner + Node 22 fs.watch exit stall (docs/seams.md S7)'
-  : false
-
 describe('createTeamWatcher: real fs smoke (stdlib defaults)', () => {
-  it('hot-reloads a new team directory written to disk, via watch or poll', { timeout: 20000, skip: STALL_SKIP }, async () => {
+  // 这两条冒烟用例曾在 win22 腿被 STALL_SKIP 跳过，理由是「退出被它们泄漏的
+  // fs.watch 句柄钉死」。那个判断是错的：真因在 tests/watch-wiring.test.js 的
+  // apply() 链路（见 4b98eab），当时这两条根本没被执行到。跳过已撤销，恢复 win22
+  // 上的真实 fs.watch 覆盖；顺带把第二条的清理搬进 finally——断言中途抛错时
+  // 也不能把 watcher 留到文件结束。
+  it('hot-reloads a new team directory written to disk, via watch or poll', { timeout: 20000 }, async () => {
     const root = join(tmpdir(), `dsh-experts-watch-${process.pid}-${Date.now()}`)
     let changes = 0
     const controller = new AbortController()
@@ -322,7 +318,7 @@ describe('createTeamWatcher: real fs smoke (stdlib defaults)', () => {
     }
   })
 
-  it('a real watch error (EMFILE-class) degrades to polling without throwing', { timeout: 20000, skip: STALL_SKIP }, async () => {
+  it('a real watch error (EMFILE-class) degrades to polling without throwing', { timeout: 20000 }, async () => {
     const root = join(tmpdir(), `dsh-experts-watch-err-${process.pid}-${Date.now()}`)
     await mkdir(root, { recursive: true })
     const warnings = []
@@ -332,9 +328,12 @@ describe('createTeamWatcher: real fs smoke (stdlib defaults)', () => {
       logger: { warn: (text) => warnings.push(text) },
       pollIntervalMs: 50,
     })
-    await watcher.refresh()
-    assert.ok(['watch', 'poll'].includes(watcher.mode))
-    watcher.close()
-    await rm(root, { recursive: true, force: true })
+    try {
+      await watcher.refresh()
+      assert.ok(['watch', 'poll'].includes(watcher.mode))
+    } finally {
+      watcher.close()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })

@@ -7,6 +7,9 @@ import { describe, it } from 'node:test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+/** Platform-native absolute path builder: watch.js derives targets via path.join. */
+const P = (...parts) => join('/', ...parts)
 import { createTeamWatcher } from '../src/watch.js'
 
 /** Controllable timer queue: no real sleeping, deterministic firing. */
@@ -64,7 +67,7 @@ function fakeFs({ dirs = {}, files = [] } = {}) {
     readdir: async (path) => {
       if (!(path in dirs)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
       return dirs[path].map((name) => {
-        const entry = info(`${path}/${name}`)
+        const entry = info(join(path, name))
         return { name, isDirectory: () => entry !== undefined && entry.isDirectory() }
       })
     },
@@ -105,7 +108,7 @@ function fakeWatch({ reject } = {}) {
   return { fsWatch, handles }
 }
 
-function harness({ dirs = {}, files = [], reject, roots = [{ path: '/root' }], ...rest } = {}) {
+function harness({ dirs = {}, files = [], reject, roots = [{ path: P('root') }], ...rest } = {}) {
   const timers = fakeTimers()
   const fs = fakeFs({ dirs, files })
   const watch = fakeWatch({ reject })
@@ -124,52 +127,52 @@ function harness({ dirs = {}, files = [], reject, roots = [{ path: '/root' }], .
   return { watcher, timers, fs, watch, changes, warnings }
 }
 
-const layout = () => ({ dirs: { '/root': ['alpha', 'beta'], '/root/alpha': ['experts'], '/root/alpha/experts': [], '/root/beta': [] } })
+const layout = () => ({ dirs: { [P('root')]: ['alpha', 'beta'], [P('root', 'alpha')]: ['experts'], [P('root', 'alpha', 'experts')]: [], [P('root', 'beta')]: [] } })
 
 describe('createTeamWatcher: watch mode', () => {
   it('attaches a layered non-recursive watcher set', async () => {
     const h = harness(layout())
     await h.watcher.refresh()
     assert.equal(h.watcher.mode, 'watch')
-    assert.deepEqual(h.watcher.watched().sort(), ['/root', '/root/alpha', '/root/alpha/experts', '/root/beta'])
+    assert.deepEqual(h.watcher.watched().sort(), [P('root'), P('root', 'alpha'), P('root', 'alpha', 'experts'), P('root', 'beta')])
     for (const handle of h.watch.handles.values()) assert.deepEqual(handle.options, { persistent: false, recursive: false })
   })
 
   it('debounces an event burst into one invalidate and one refresh', async () => {
     const h = harness(layout())
     await h.watcher.refresh()
-    const before = h.watch.handles.get('/root/alpha/experts')
-    h.watch.handles.get('/root').fire()
-    h.watch.handles.get('/root').fire()
-    h.watch.handles.get('/root/alpha').fire()
+    const before = h.watch.handles.get(P('root', 'alpha', 'experts'))
+    h.watch.handles.get(P('root')).fire()
+    h.watch.handles.get(P('root')).fire()
+    h.watch.handles.get(P('root', 'alpha')).fire()
     assert.deepEqual(h.changes, [], 'nothing fires before the debounce window closes')
     assert.equal(h.timers.timeoutCount, 1, 'the burst shares one pending timer')
     h.timers.runTimeouts()
     assert.equal(h.changes.length, 1)
     await Promise.resolve()
-    assert.equal(h.watch.handles.get('/root/alpha/experts'), before, 'steady set re-attaches nothing')
+    assert.equal(h.watch.handles.get(P('root', 'alpha', 'experts')), before, 'steady set re-attaches nothing')
     // a team dir that appeared after the event is picked up by the burst refresh
-    h.fs.dirs['/root'].push('gamma')
-    h.fs.dirs['/root/gamma'] = []
-    h.watch.handles.get('/root').fire()
+    h.fs.dirs[P('root')].push('gamma')
+    h.fs.dirs[P('root', 'gamma')] = []
+    h.watch.handles.get(P('root')).fire()
     h.timers.runTimeouts()
     await h.watcher.refresh()
-    assert.ok(h.watcher.watched().includes('/root/gamma'))
+    assert.ok(h.watcher.watched().includes(P('root', 'gamma')))
   })
 
   it('drops watchers for removed dirs and merges lazily added roots', async () => {
-    const dirs = { '/root': ['alpha'], '/root/alpha': [] }
+    const dirs = { [P('root')]: ['alpha'], [P('root', 'alpha')]: [] }
     const h = harness({ dirs })
     await h.watcher.refresh()
-    assert.ok(h.watcher.watched().includes('/root/alpha'))
-    dirs['/root'] = []
+    assert.ok(h.watcher.watched().includes(P('root', 'alpha')))
+    dirs[P('root')] = []
     await h.watcher.refresh()
-    assert.deepEqual(h.watcher.watched(), ['/root'], 'stale dir watchers are closed')
-    assert.equal(h.watch.handles.get('/root/alpha').closed, true)
-    dirs['/extra'] = []
-    const added = await h.watcher.addRoots([{ path: '/extra' }, { path: '/extra' }])
+    assert.deepEqual(h.watcher.watched(), [P('root')], 'stale dir watchers are closed')
+    assert.equal(h.watch.handles.get(P('root', 'alpha')).closed, true)
+    dirs[P('extra')] = []
+    const added = await h.watcher.addRoots([{ path: P('extra') }, { path: P('extra') }])
     assert.equal(added, true)
-    assert.ok(h.watcher.watched().includes('/extra'), 'new roots attach on the next refresh')
+    assert.ok(h.watcher.watched().includes(P('extra')), 'new roots attach on the next refresh')
     assert.equal(await h.watcher.addRoots([]), false, 'no-op adds do not rescan')
   })
 
@@ -196,8 +199,8 @@ describe('createTeamWatcher: watch mode', () => {
 
   it('caps the watcher set at maxWatchers', async () => {
     const many = Array.from({ length: 10 }, (_, i) => `t${i}`)
-    const dirs = { '/root': many }
-    for (const name of many) dirs[`/root/${name}`] = []
+    const dirs = { [P('root')]: many }
+    for (const name of many) dirs[P('root', name)] = []
     const h = harness({ dirs, maxWatchers: 3 })
     await h.watcher.refresh()
     assert.equal(h.watcher.watched().length, 3)
@@ -205,11 +208,11 @@ describe('createTeamWatcher: watch mode', () => {
 
   it('skips non-directories and hidden/ignored entries', async () => {
     const h = harness({
-      dirs: { '/root': ['.git', 'node_modules', 'notes.md', 'alpha'], '/root/alpha': [] },
-      files: ['/root/notes.md'],
+      dirs: { [P('root')]: ['.git', 'node_modules', 'notes.md', 'alpha'], [P('root', 'alpha')]: [] },
+      files: [P('root', 'notes.md')],
     })
     await h.watcher.refresh()
-    assert.deepEqual(h.watcher.watched().sort(), ['/root', '/root/alpha'])
+    assert.deepEqual(h.watcher.watched().sort(), [P('root'), P('root', 'alpha')])
   })
 })
 
@@ -225,8 +228,8 @@ describe('createTeamWatcher: poll fallback', () => {
 
   it('degrades when no fsWatch is injected at all', async () => {
     const h = harness({
-      dirs: { '/root': ['alpha'], '/root/alpha': ['experts'], '/root/alpha/experts': [] },
-      files: ['/root/alpha/team.json'],
+      dirs: { [P('root')]: ['alpha'], [P('root', 'alpha')]: ['experts'], [P('root', 'alpha', 'experts')]: [] },
+      files: [P('root', 'alpha', 'team.json')],
       fsWatch: undefined,
     })
     await h.watcher.refresh()
@@ -236,15 +239,15 @@ describe('createTeamWatcher: poll fallback', () => {
   it('a dead watcher falls back to polling without silencing hot reload', async () => {
     const h = harness(layout())
     await h.watcher.refresh()
-    h.watch.handles.get('/root/alpha').emitError()
+    h.watch.handles.get(P('root', 'alpha')).emitError()
     assert.equal(h.timers.intervalCount, 1)
-    assert.ok(!h.watcher.watched().includes('/root/alpha'), 'the failed watcher is dropped')
+    assert.ok(!h.watcher.watched().includes(P('root', 'alpha')), 'the failed watcher is dropped')
   })
 
   it('polling detects mtime changes: baseline first, then one invalidate', async () => {
     const h = harness({
-      dirs: { '/root': ['alpha'], '/root/alpha': ['experts'], '/root/alpha/experts': [] },
-      files: ['/root/alpha/team.json'],
+      dirs: { [P('root')]: ['alpha'], [P('root', 'alpha')]: ['experts'], [P('root', 'alpha', 'experts')]: [] },
+      files: [P('root', 'alpha', 'team.json')],
       fsWatch: undefined,
     })
     const flush = async () => {
@@ -254,7 +257,7 @@ describe('createTeamWatcher: poll fallback', () => {
     h.timers.tickIntervals()
     await flush()
     assert.deepEqual(h.changes, [], 'the first sample is a baseline, not a change')
-    h.fs.touch('/root/alpha/team.json', 999)
+    h.fs.touch(P('root', 'alpha', 'team.json'), 999)
     h.timers.tickIntervals()
     await flush()
     assert.equal(h.timers.runTimeouts(), 1)
@@ -292,13 +295,15 @@ describe('createTeamWatcher: real fs smoke (stdlib defaults)', () => {
       const settle = () => new Promise((resolve) => setTimeout(resolve, 150))
       await settle()
       assert.ok(['watch', 'poll'].includes(watcher.mode), `unexpected mode ${watcher.mode}`)
-      assert.deepEqual(changes, 0, 'settling the existing state is not a change')
+      // Windows fs.watch can deliver one spurious event when a handle attaches
+      // to a just-created directory; the contract is that LATER changes are seen.
+      const baseline = changes
 
       await mkdir(join(root, 'beta', 'experts'), { recursive: true })
       await writeFile(join(root, 'beta', 'team.json'), '{}\n', 'utf8')
       const deadline = Date.now() + 5000
-      while (changes === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25))
-      assert.ok(changes > 0, `no invalidate after a new team dir (mode=${watcher.mode}, warnings=${warnings.length})`)
+      while (changes === baseline && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25))
+      assert.ok(changes > baseline, `no invalidate after a new team dir (mode=${watcher.mode}, warnings=${warnings.length})`)
       await watcher.refresh()
       assert.ok(watcher.watched().includes(join(root, 'beta')), 'the new team becomes watched')
     } finally {

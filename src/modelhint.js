@@ -20,6 +20,14 @@
 
 const AUDIT_LIMIT = 1024 // bounded bookkeeping; auditing simply stops growing past it
 
+/** Coarse label shape for the observation record: protocol tokens only, never the raw label (it is model-authored free text). */
+function classifyLabel(label) {
+  if (typeof label !== 'string' || label === '') return 'none'
+  if (/^(\S+)\s+expert:(\S+)$/.test(label)) return 'expert'
+  if (/^(\S+)\s+lead$/.test(label)) return 'lead'
+  return 'other'
+}
+
 /**
  * @param services - `{ resolved, discoverCandidates?, logger? }`.
  *   `discoverCandidates` injects the team listing (defaults to none, which
@@ -38,6 +46,7 @@ export function createModelHintAuditor(services) {
   let expiry = 0
   let refreshInFlight = null
   const seenSessions = new Set() // child session ids already warned/skipped
+  const observedSessions = new Set() // ids with a persisted observation record
   let deviations = 0
 
   async function hintsMap() {
@@ -77,6 +86,23 @@ export function createModelHintAuditor(services) {
       const sessionId = session?.header?.id
       if (typeof sessionId !== 'string' || seenSessions.has(sessionId) || seenSessions.size >= AUDIT_LIMIT) return
       const data = event.data ?? {}
+      // Persist one masked observation per child session: this is the only
+      // proof that child descriptors reach the plugin feed at all (the feed
+      // contract for child sessions is not verified on every host build).
+      if (!observedSessions.has(sessionId)) {
+        if (observedSessions.size >= AUDIT_LIMIT) return
+        observedSessions.add(sessionId)
+        try {
+          session?.append?.('plugin:dsh-experts/modelhint', {
+            outcome: 'observed',
+            mode: typeof data.mode === 'string' ? data.mode : 'unknown',
+            labelKind: classifyLabel(data.label),
+            modelFields: typeof data.agentModel === 'string',
+          })
+        } catch {
+          // observability never breaks the audit
+        }
+      }
       const label = typeof data.label === 'string' ? data.label : ''
       const match = /^(\S+)\s+expert:(\S+)$/.exec(label)
       if (match === null) return // lead/one-shot/main-session children are not roster-auditable
@@ -109,11 +135,15 @@ export function createModelHintAuditor(services) {
     get deviations() {
       return deviations
     },
+    get observedCount() {
+      return observedSessions.size
+    },
     /** Drop cached hints and per-session marks (tests / hot-reload edge). */
     reset() {
       hints = null
       expiry = 0
       seenSessions.clear()
+      observedSessions.clear()
       deviations = 0
     },
   }

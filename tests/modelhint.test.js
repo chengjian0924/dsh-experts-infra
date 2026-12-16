@@ -70,6 +70,31 @@ describe('createModelHintAuditor', () => {
     assert.equal(h.auditor.deviations, 0)
   })
 
+  it('persists one masked observation per child session and clears it on reset', async () => {
+    const records = []
+    const observed = (id) => {
+      const s = session(id)
+      s.append = (type, data) => records.push({ id, type, data })
+      return s
+    }
+    const h = harness()
+    h.auditor.onEvent(observed('c10'), descriptor({ label: 'alpha expert:director', agentProvider: 'p', agentModel: 'flash' }))
+    h.auditor.onEvent(observed('c10'), descriptor({ label: 'alpha expert:director', agentProvider: 'p', agentModel: 'flash' }))
+    h.auditor.onEvent(observed('l10'), descriptor({ label: 'alpha lead', mode: 'one-shot' }))
+    await flush()
+    assert.equal(records.length, 2, 'one record per child session, regardless of audit outcome')
+    assert.equal(records[0].type, 'plugin:dsh-experts/modelhint')
+    assert.deepEqual(records[0].data, { outcome: 'observed', mode: 'continuable', labelKind: 'expert', modelFields: true })
+    assert.deepEqual(records[1].data, { outcome: 'observed', mode: 'one-shot', labelKind: 'lead', modelFields: false })
+    assert.equal(h.auditor.observedCount, 2)
+    assert.ok(!JSON.stringify(records).includes('flash'), 'records never carry the raw model/label payload')
+    h.auditor.reset()
+    assert.equal(h.auditor.observedCount, 0, 'reset clears observation bookkeeping')
+    h.auditor.onEvent(observed('c10'), descriptor({ label: 'alpha expert:director', agentProvider: 'p', agentModel: 'flash' }))
+    await flush()
+    assert.equal(records.length, 3, 'reset re-arms the observation record too')
+  })
+
   it('stays silent when the event feed never delivers descriptors', async () => {
     const h = harness()
     h.auditor.onEvent(session('x'), { type: 'session/update', data: {} })

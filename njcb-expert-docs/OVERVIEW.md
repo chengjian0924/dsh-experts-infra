@@ -29,7 +29,7 @@
 | M2 advice 模板 | P0 ✅ | `templates/advice.md`、compose 分支 | 无 | 输出 schema：材料摘要/建议（可执行、含依据）/风险提示/待办；不引入 office_render（留待开放问题 2） |
 | M3 wiki 引擎 | P0 ✅ | `src/wiki.js` | `wiki.enabled/path/model/maxTokens/redactPatterns` | 触发=subagent activation 事件（不依赖 @mention）；turn id 幂等；单 writer 队列串行追加；prompt+正则双层脱敏，命中拒写告警；失败不阻塞主回合 |
 | M4 外发门控 | P1 ✅ | `src/egress.js` | `egressEnabled`/`egressBlockedTools` | `tools/pre-execute` 按 catalog 血缘拒绝专家树内名单工具；主会话不受影响；真实 headless e2e 已验证 |
-| M5 引擎增强 | P1 🔶 | `src/watch.js`、`src/mention.js` | `teamWatchEnabled` / `mentionArbitration` 等 | M5-1 热更新、M5-3 @ 冲突仲裁已完成；M5-2 modelHint 强制化受 seam 上限约束（见 docs/seams.md §10 S6） |
+| M5 引擎增强 | P1 🔶 | `src/watch.js`、`src/mention.js` | `teamWatchEnabled` / `mentionArbitration` 等 | M5-1 热更新、M5-3 @ 冲突仲裁已完成；M5-2 modelHint 强制化受 seam 上限约束（docs/seams.md §10 S6，含补充核查）——插件侧审计方案已定、待开发 |
 | M6 NJCB 阵容 | P0 | `teams/njcb-<领域>/` | 无 | team.json + 人设卡；validate-team 门禁；**阻塞：业务阵容未确认，先用占位团队** |
 
 ## 四、实施顺序

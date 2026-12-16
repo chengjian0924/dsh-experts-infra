@@ -55,7 +55,7 @@
 ### M5 引擎增强（P1）
 - ✅ M5-1 团队 watcher（`src/watch.js`）：`SkillProviderControl.invalidate()` + `node:fs` 分层非递归监听，同时失效技能目录缓存与 @ 词典缓存；`fs.watch` 不可用时退化为 mtime 指纹轮询。开关 `teamWatchEnabled`。
 - ✅ M5-3 @ 冲突仲裁（`src/mention.js`）：新增限定语法 `@团队名/专家id`（仅空白/行首边界识别，邮箱不误判）；同名词条命中多团队时 `mentionArbitration=ask`（默认，反问并给可复制限定写法）或 `nearest`（按 rank 确定性收敛）。歧义走注入反问而非抛 INVALID_TEAM——运行期歧义不是团队数据错误，抛错会中断用户回合。
-- ⬜ M5-2 `modelHint` 强制化：**受 seam 上限约束**（docs/seams.md §10 S6）。`subagent` 工具的 provider/model 仅在 host `modelSelection: true`（默认 false）时进入 schema；`PreToolDecision` 契约明文排除入参改写。插件侧上限＝模板要求 lead 显式传参 + `subagent/descriptor` 事后一致性审计。
+- ⬜ M5-2 `modelHint` 强制化：**受 seam 上限约束**（docs/seams.md §10 S6，含 M5-2 实现前补充核查）。`subagent` 工具的 provider/model 仅在 host `modelSelection: true`（默认 false）时进入 schema；`PreToolDecision` 契约明文排除入参改写。插件侧上限＝模板要求 lead 显式传参 + `subagent/descriptor` 事后一致性审计。核查已完成（2026-12-16，静态实码）：审计可靠 descriptor.label 定位专家；one-shot descriptor 无模型字段需跳过；child 事件可见性未实证，审计器需 fail-open 并在实现时跑一次真实 headless 验证；前置代码变更：`expertRoster` 需补 `modelHint` 字段。待开发。
 
 ### M6 NJCB 阵容数据（P0，等业务输入）
 - **位置**：fork 仓库 `teams/njcb-<领域>/`（内置）+ 交付形态支持项目 `.dsh/experts`。

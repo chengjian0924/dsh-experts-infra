@@ -136,6 +136,17 @@
 - 未发现可枚举工具 schema 的公开接口（ToolsService 无 list/definitions），故无法先验探测 modelSelection
   是否开启，只能由 descriptor 观测反推。
 
+补充核查（M5-2 实现前的最终确认，均经 harness 实码核实）：
+
+- descriptor 字段形态：仅 continuability=continuable 的任务 descriptor 携带
+  agentProvider/agentModel/agentReasoningEffort；one-shot descriptor 无模型字段，审计只能
+  跳过而不能报偏差。descriptor.label 自含身份（"<team> lead" / "<team> expert:<id>"
+  由 compose 注入），审计无需依赖 catalog 血缘即可定位专家。
+- child 会话事件可见性未实证：wiki.js 的 origin==='subagent' 过滤只是间接证据。
+  审计器必须设计为"收不到事件即静默"，fail-open，实现前需一次真实 headless 验证。
+- 插件侧前置缺口：metadata.expertRoster 目前仅含 id/role/card，不含 modelHint
+  （src/teams.js 两处映射）；审计对照前需先补该字段（增量字段，兼容旧消费者）。
+
 ### S7 fs.watch 环境事实
 
 - 本机（darwin / Node 26）对 fs.watch 存在 fd 限制：连续创建可命中

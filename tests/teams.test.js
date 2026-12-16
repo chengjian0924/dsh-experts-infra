@@ -149,6 +149,28 @@ describe('loadTeam', () => {
     }
   })
 
+  it('carries modelHint into expertRoster for the M5-2 auditor (additive field)', async () => {
+    const userRoot = await tempDir()
+    try {
+      await writeTeam(userRoot, {
+        experts: [
+          { id: 'lead', role: 'coordinator', card: 'experts/lead.md', modelHint: 'deepseek-chat' },
+          { id: 'coder', card: 'experts/coder.md' },
+        ],
+      })
+      const candidates = await discoverTeams(testConfig({ teamDirs: [userRoot] }), {})
+      const definition = await loadTeam(testConfig({ teamDirs: [userRoot] }), candidates[0], {})
+      const roster = definition.metadata.expertRoster
+      assert.equal(roster.length, 2)
+      assert.equal(roster[0].id, 'lead')
+      assert.equal(roster[0].modelHint, 'deepseek-chat')
+      assert.ok(!('modelHint' in roster[1]), 'modelHint is present only when the roster declares it')
+      assert.ok(roster[0].card.startsWith('# \u6d4b\u8bd5\u4e13\u5bb6\u5361\u7247'), 'card text preserved')
+    } finally {
+      await cleanup(userRoot)
+    }
+  })
+
   it('rejects a candidate without a provider locator', async () => {
     await assert.rejects(
       () => loadTeam(testConfig(), { name: 'experts-x' }, {}),

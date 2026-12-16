@@ -153,6 +153,9 @@ function toCandidate(resolved, manifest, source, rank) {
         id: expert.id,
         role: expert.role,
         card: manifest.cards.get(expert.id),
+        // M5-2 audit prerequisite: the hint the lead is expected to pass to
+        // subagent. Additive field; absent stays absent for old consumers.
+        ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
       })),
     },
   }
@@ -198,6 +201,9 @@ export async function loadTeam(resolved, candidate, options = {}) {
         id: expert.id,
         role: expert.role,
         card: manifest.cards.get(expert.id),
+        // M5-2 audit prerequisite: the hint the lead is expected to pass to
+        // subagent. Additive field; absent stays absent for old consumers.
+        ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
       })),
     },
   }

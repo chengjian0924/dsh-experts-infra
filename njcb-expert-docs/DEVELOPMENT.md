@@ -100,7 +100,7 @@ P1: ~~M4 外发门控~~ ✅；~~M5-1/M5-2/M5-3~~ ✅ 全部完成；下一步 M6
 - M3 关键用例：幂等（同 turnId 两次触发只写一节）、并发追加不交错、脱敏拒绝写入、总结失败不影响主流程标记。
 - M1 关键用例：命中/不命中/歧义/拼写近似不误触发。
 - 脱敏必须带对抗样本（含证件号/账号的对话记录）。
-- CI 维持双 OS × Node 18/20/22（`ci.yml` 实际矩阵；早期文档口径 20/22/24 已按实码修正）。注意 fork 的 Actions 自 2026-08-16 后没有新 run，DoD#6 目前只能靠本地 `npm test` 支撑。
+- CI 维持双 OS × Node 18/20/22（`ci.yml` 实际矩阵；早期文档口径 20/22/24 已按实码修正）。fork 的 Actions 自 2026-12-16 起恢复可用：run 49753172577 六条腿全绿（`windows-latest, 22` 用时 23 秒），DoD#6 由 CI 支撑，不再只是本地 `npm test`。此前该腿连续 9 次 cancelled 的真因（watch-wiring 用例泄漏未关闭的 watcher 句柄 + `timeout-minutes` 把挂死记成 cancelled）见 `docs/seams.md` §10 S7。win22 上目前只剩一条平台性 skip：`card path escaping via symlink rejected`（Windows 建符号链接需权限）。
 - 无 harness 真实依赖的单测用 stub ctx。
 - 端到端：本地 `pnpm dsh --profile headless`（njcb-harness 侧）+ 插件 bundle 安装跑一条真实 @专家→建议→wiki 落盘链路，手工验证后把 transcript 存 fork 仓库 `tests/fixtures/e2e/`。
 

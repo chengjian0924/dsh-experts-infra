@@ -269,8 +269,17 @@ describe('createTeamWatcher: poll fallback', () => {
   })
 })
 
+// Windows runner + Node >= 22: the real fs.watch handles can keep the test
+// child's event loop alive past the last assertion and the whole Test step
+// stalls until the CI job timeout (6 consecutive runs, same fingerprint:
+// silence right after watch-wiring.test.js completes; win18/win20 and all
+// ubuntu legs green; not reproducible on macOS). Node 18/20 keep the smoke.
+const STALL_SKIP = process.platform === 'win32' && Number(process.versions.node.split('.')[0]) >= 22
+  ? 'Windows runner + Node 22 fs.watch exit stall (docs/seams.md S7)'
+  : false
+
 describe('createTeamWatcher: real fs smoke (stdlib defaults)', () => {
-  it('hot-reloads a new team directory written to disk, via watch or poll', { timeout: 20000 }, async () => {
+  it('hot-reloads a new team directory written to disk, via watch or poll', { timeout: 20000, skip: STALL_SKIP }, async () => {
     const root = join(tmpdir(), `dsh-experts-watch-${process.pid}-${Date.now()}`)
     let changes = 0
     const controller = new AbortController()
@@ -313,7 +322,7 @@ describe('createTeamWatcher: real fs smoke (stdlib defaults)', () => {
     }
   })
 
-  it('a real watch error (EMFILE-class) degrades to polling without throwing', { timeout: 20000 }, async () => {
+  it('a real watch error (EMFILE-class) degrades to polling without throwing', { timeout: 20000, skip: STALL_SKIP }, async () => {
     const root = join(tmpdir(), `dsh-experts-watch-err-${process.pid}-${Date.now()}`)
     await mkdir(root, { recursive: true })
     const warnings = []

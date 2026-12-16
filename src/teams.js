@@ -83,12 +83,14 @@ async function readTeamName(teamDir) {
  * Discover all teams across roots and return skill candidates (or an
  * incomplete observation when `signal` aborted mid-scan).
  */
-export async function discoverTeams(resolved, options = {}) {
-  const cwd = typeof options.cwd === 'string' ? resolve(options.cwd) : undefined
-  const signal = options.signal
+/**
+ * Enumerate the discovery roots for one cwd, lowest rank wins on a name clash.
+ * Shared by discoverTeams and the M5 team watcher so both see the same layout.
+ */
+export async function teamRoots(resolved, cwd) {
   const roots = []
   if (resolved.includeDefaultRoots) {
-    const projectRoot = cwd === undefined ? null : await findGitRoot(cwd)
+    const projectRoot = typeof cwd === 'string' && cwd !== '' ? await findGitRoot(cwd) : null
     if (projectRoot !== null) roots.push({ path: join(projectRoot, '.dsh', 'experts'), source: 'project-dsh', rank: PROJECT_RANK })
     roots.push({ path: join(dshHome(resolved.dshHome), 'experts'), source: 'user-dsh', rank: USER_RANK })
   }
@@ -96,6 +98,13 @@ export async function discoverTeams(resolved, options = {}) {
   if (resolved.includeBundledTeams) {
     roots.push({ path: bundledTeamsDir(), source: 'bundled', rank: BUNDLED_RANK })
   }
+  return roots
+}
+
+export async function discoverTeams(resolved, options = {}) {
+  const cwd = typeof options.cwd === 'string' ? resolve(options.cwd) : undefined
+  const signal = options.signal
+  const roots = await teamRoots(resolved, cwd)
 
   const availableWorkflows = await listWorkflows()
   const byName = new Map()

@@ -104,3 +104,43 @@
 ## 9. 结论
 
 **四个接点全部验证可用，M1/M3/M4 无硬性阻塞，可以进入功能开发。**
+
+## 10. M5 接点核查（S5/S6/S7，静态实码检查 + 本机实测）
+
+| # | 接点 | 结论 |
+|---|---|---|
+| S5 | registerProvider 的 control = {signal, invalidate} 可驱动技能目录热更新 | **可行（M5-1 已实现）** |
+| S6 | 派遣 subagent 时强制绑定 provider/model（modelHint 强制化） | **上限：插件侧无法硬强制**，只能要求显式传参 + 事后审计 |
+| S7 | fs.watch 在本机/沙箱的可用性 | **不可假设可用**：必须降级轮询（已实现） |
+
+### S5 provider 失效通道
+
+- SkillRegistry.registerProvider(create: (control: SkillProviderControl) => SkillProvider)，
+  SkillProviderControl = { signal: AbortSignal; invalidate: () => void }
+  （<harness-checkout>/packages/skill/skill 的 types/index.d.ts；实现里 invalidate -> invalidateCache()，
+  仅当该注册仍处于活跃层时生效）。
+- create 在 apply 期同步调用；disposer 绑定当前 cordis 层，fiber 卸载即注销并 abort control.signal。
+  插件以该 abort 作为 watcher 的唯一拆链边（不依赖未经核实的 ctx.effect / ctx.scope）。
+- 官方先例：harness 自带 skill-filesystem provider 即 chokidar 变更 -> control.invalidate()。
+  本插件零依赖，改用 node:fs 分层非递归 watch + mtime 指纹轮询降级（src/watch.js）。
+
+### S6 modelHint 强制上限（M5-2 前置结论）
+
+- subagent 工具的 provider / model / reasoning_effort 字段是条件化的：仅当 host 配置
+  modelSelection: true（默认 z.boolean().default(false)）且该 provider 声明 capabilities.agentOptions
+  时才进入工具 schema（<harness-checkout>/packages/subagent/tool-subagent/src/index.ts）。
+- 拦截层无法补位：PreToolDecision 只有 allow | deny | cancel | ask，契约明文排除入参改写
+  （"Input rewriting is excluded"，packages/core/tools/lib/types/contracts.d.ts）。
+- 结论：插件侧可做的是 (a) 模板要求 lead 显式传 provider/model；(b) 监听 subagent/descriptor
+  （含 agentProvider/agentModel）做事后一致性审计与偏差告警。真强制需 host 开 modelSelection，属 seam 上限。
+- 未发现可枚举工具 schema 的公开接口（ToolsService 无 list/definitions），故无法先验探测 modelSelection
+  是否开启，只能由 descriptor 观测反推。
+
+### S7 fs.watch 环境事实
+
+- 本机（darwin / Node 26）对 fs.watch 存在 fd 限制：连续创建可命中
+  EMFILE: too many open files, watch，首次 watch() 即可能失败；沙箱内同样观测到。
+- 因此 src/watch.js 的契约是：watch 建不起来或中途报错 -> 自动退化 mtime+size 指纹轮询，
+  失败模式是延迟而非静默。单测覆盖降级链，另有真实 fs 冒烟用例（watch/poll 两种模式都断言）。
+- CI 矩阵 Node 18/20/22 + ubuntu/windows：非递归 watch 与轮询均可移植；测试不使用 t.after
+  等较新 runner API（Node 18.8+），统一 try/finally 清理临时目录。

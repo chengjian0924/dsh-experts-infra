@@ -6,7 +6,7 @@
 
 import { pluginError } from './errors.js'
 
-const ALLOWED_KEYS = ['providerName', 'includeDefaultRoots', 'dshHome', 'teamDirs', 'includeBundledTeams', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiReadEnabled', 'egressEnabled', 'egressBlockedTools']
+const ALLOWED_KEYS = ['providerName', 'includeDefaultRoots', 'dshHome', 'teamDirs', 'includeBundledTeams', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiReadEnabled', 'egressEnabled', 'egressBlockedTools', 'teamWatchEnabled', 'teamWatchDebounceMs', 'teamWatchPollIntervalMs', 'teamWatchMaxWatchers']
 
 function nonEmptyString(value, fallback, field) {
   const resolved = value === null ? invalidNull(field) : value ?? fallback
@@ -72,6 +72,10 @@ export function resolveConfig(config = {}) {
     wikiReadEnabled: strictBoolean(config.wikiReadEnabled, true, 'wikiReadEnabled'),
     egressEnabled: strictBoolean(config.egressEnabled, true, 'egressEnabled'),
     egressBlockedTools: stringArray(config.egressBlockedTools, ['web_search', 'web_fetch'], 'egressBlockedTools'),
+    teamWatchEnabled: strictBoolean(config.teamWatchEnabled, true, 'teamWatchEnabled'),
+    teamWatchDebounceMs: positiveInt(config.teamWatchDebounceMs, 300, 'teamWatchDebounceMs'),
+    teamWatchPollIntervalMs: positiveInt(config.teamWatchPollIntervalMs, 5000, 'teamWatchPollIntervalMs'),
+    teamWatchMaxWatchers: positiveInt(config.teamWatchMaxWatchers, 256, 'teamWatchMaxWatchers'),
   })
 }
 

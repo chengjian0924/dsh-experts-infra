@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- M5-1 团队热更新（`src/watch.js`）：`registerProvider` 的 `control.invalidate()` + `node:fs` 分层非递归 watch（root / teamDir / teamDir/experts），变更后 debounce 失效技能目录缓存与 `@` 词典缓存，新增/修改团队不再需要重启会话；watch 不可用或报错时自动退化为 mtime+size 指纹轮询（CI Node18/20/22 × ubuntu/windows 可移植）。新增配置 `teamWatchEnabled`/`teamWatchDebounceMs`/`teamWatchPollIntervalMs`/`teamWatchMaxWatchers`（+ 4 个环境变量）；守护测试新增「配置键三处同步」规则（config.js / cordis.patch.yml / README 表）。单测 13 例 + 接线 e2e 3 例 + 真实 fs 冒烟，`npm test` 169/169。
 - 内置团队改为 `njcb-digital-banking`（数字银行管理部，匿名单专家「部门负责人（一把手）」，`advice` 工作流）；删除示例团队 `web-review`。
 - M2 `advice` 工作流模板：只读咨询、结构化建议报告（结论/依据/风险/待办）、合规立场与脱敏红线；`src/compose.js` 按 `manifest.workflow` 选择 schema。
 - M1 `@专家` 文本检测（`src/mention.js`）：`agent/pre-step` 扫描本轮用户消息，命中花名册词条（技能名/团队名/专家 id/人设头衔括注/别名）注入等价 invocation + 技能全文；exact/prefix 匹配、最长优先、歧义反问、回合幂等、失败隔离。端到端已在真实 headless 会话验证（`tests/fixtures/e2e/`）。

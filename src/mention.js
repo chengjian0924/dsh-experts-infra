@@ -283,7 +283,7 @@ export function createMentionInjector(services) {
     return set
   }
 
-  return async function mentionInjector(payload, next) {
+  async function mentionInjector(payload, next) {
     const { messages, turn, agent } = payload
     if (messages.length === 0) return next() // continuation steps carry no claimed input
     const userText = messages
@@ -327,4 +327,12 @@ export function createMentionInjector(services) {
     if (downstream.kind !== 'enter') return downstream // respects an earlier reject
     return { ...downstream, messages: [...downstream.messages, injection] }
   }
+
+  return Object.assign(mentionInjector, {
+    /** M5-1: drop the team-definition cache so the next turn re-discovers. */
+    invalidate: () => {
+      cache = null
+      seen.clear()
+    },
+  })
 }

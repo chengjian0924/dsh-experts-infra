@@ -138,6 +138,25 @@ wiki 是单文件纯追加（一节 = 一个专家回合），长期会超出模
 需要粗粒度封锁时把 `bash` 加进 `egressBlockedTools`；advice 模板要求专家在报告中主动上报绕行风险。
 门控树由插件加载后的 catalog 事件构建，加载前已存在的 child 不在树内（重开会话即恢复）。
 
+## M5：引擎增强
+
+### M5-1 团队热更新（`src/watch.js`）
+
+v0.1 之前改团队必须重载插件。现在插件监听全部发现根目录（user-dsh / custom /
+随包 teams，以及按会话 cwd 惰性加入的 project `.dsh/experts`），变更后自动失效两层缓存：
+
+- harness 技能目录：调用 `registerProvider` 交付的 `SkillProviderControl.invalidate()`；
+- M1 @ 词典：`createMentionInjector().invalidate()` 丢弃团队定义缓存。
+
+实现要点：
+
+- 分层非递归 `fs.watch`（根目录 / 团队目录 / `<团队>/experts`），事件按 300ms debounce 合并成一次刷新；
+- 零依赖：只用 `node:fs`，不引入 chokidar；
+- 可移植降级：`fs.watch` 不可用或报错（沙箱拒 fd 的 EMFILE、Linux 老 Node 无 recursive 支持等）时
+  自动退化为 mtime+size 指纹轮询（默认 5s），热更新只变慢不消失；
+- 生命周期：watcher 随 provider 注册的 abort signal 关闭，定时器 `unref()`，不会拖住进程退出。
+
+开关：`teamWatchEnabled=false` 彻底关闭（回到 TTL/重载语义）。
 ## 团队格式
 
 ```
@@ -188,8 +207,12 @@ my-team/
 | `wikiReadEnabled` | `true` | 读取端开关：false 时模板指示模型忽略 wiki，且 M4 闸门硬拦截专家树内的 wiki 文件读取 |
 | `egressEnabled` | `true` | M4：专家子会话外发门控开关 |
 | `egressBlockedTools` | `web_search,web_fetch` | M4：专家树内禁止的工具名（逗号/分号分隔，大小写不敏感；可加 `bash` 粗封 shell 网络） |
+| `teamWatchEnabled` | `true` | M5-1：团队目录热更新开关（false 时改团队需重载插件） |
+| `teamWatchDebounceMs` | `300` | M5-1：文件事件合并窗口 |
+| `teamWatchPollIntervalMs` | `5000` | M5-1：`fs.watch` 不可用时的指纹轮询间隔 |
+| `teamWatchMaxWatchers` | `256` | M5-1：同时挂起的 watcher 上限（超出即截断并依赖轮询） |
 
-环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_EXPERTS_INCLUDE_DEFAULT_ROOTS=0`、`DSH_HOME`、`DSH_EXPERTS_TEAM_DIRS`（分号/逗号分隔）、`DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS=0`、`DSH_EXPERTS_MENTION=0`、`DSH_EXPERTS_MENTION_MODE`、`DSH_EXPERTS_MENTION_EXTRA_TERMS`、`DSH_EXPERTS_MENTION_RENDER_BODY=0`、`DSH_EXPERTS_WIKI=0`、`DSH_EXPERTS_WIKI_PATH`、`DSH_EXPERTS_WIKI_MODEL`、`DSH_EXPERTS_WIKI_MAX_TOKENS`、`DSH_EXPERTS_WIKI_MAX_CHARS`、`DSH_EXPERTS_WIKI_TIMEOUT_MS`、`DSH_EXPERTS_WIKI_SCOPE`、`DSH_EXPERTS_WIKI_REDACT`、`DSH_EXPERTS_EGRESS=0`、`DSH_EXPERTS_EGRESS_BLOCKED`、`DSH_EXPERTS_WIKI_READ=0`。
+环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_EXPERTS_INCLUDE_DEFAULT_ROOTS=0`、`DSH_HOME`、`DSH_EXPERTS_TEAM_DIRS`（分号/逗号分隔）、`DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS=0`、`DSH_EXPERTS_MENTION=0`、`DSH_EXPERTS_MENTION_MODE`、`DSH_EXPERTS_MENTION_EXTRA_TERMS`、`DSH_EXPERTS_MENTION_RENDER_BODY=0`、`DSH_EXPERTS_WIKI=0`、`DSH_EXPERTS_WIKI_PATH`、`DSH_EXPERTS_WIKI_MODEL`、`DSH_EXPERTS_WIKI_MAX_TOKENS`、`DSH_EXPERTS_WIKI_MAX_CHARS`、`DSH_EXPERTS_WIKI_TIMEOUT_MS`、`DSH_EXPERTS_WIKI_SCOPE`、`DSH_EXPERTS_WIKI_REDACT`、`DSH_EXPERTS_EGRESS=0`、`DSH_EXPERTS_EGRESS_BLOCKED`、`DSH_EXPERTS_WIKI_READ=0`、`DSH_EXPERTS_TEAM_WATCH=0`、`DSH_EXPERTS_TEAM_WATCH_DEBOUNCE_MS`、`DSH_EXPERTS_TEAM_WATCH_POLL_MS`、`DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS`。
 
 ## 开发
 
@@ -204,14 +227,13 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 ## 运维路径
 
 - **插件没生效/团队没出现**：dsh 控制台日志看 `skills.registerProvider` 相关错误；最常见原因是某个团队 `team.json` 校验失败——错误消息自带文件路径与字段，修掉即可；或跑 `scripts/validate-team.mjs <目录>` 离线定位。
-- **改了团队没生效**：v0.1 无文件 watcher，重载插件（重启会话或触发插件重载）。
+- **改了团队没生效**：M5-1 起默认热更新（`DSH_EXPERTS_TEAM_WATCH=0` 会关掉它）。仍不生效时先看插件日志有无 `team watch unavailable`（降级为轮询，最长延迟 = 轮询间隔），再确认目录落在某个发现根内、`team.json` 校验通过。
 - **专家派遣失败**：看 lead 的调度记录；无 subagent 或 report 工具时必须明确标记团队运行时不可用，不得伪装成专家已经工作。
 - **确定性排查**：`list()`/`get()` 的行为由 `src/teams.js` 覆盖测试锁定（层级、rank、契约形状）。
 - **wiki 没写**：确认该回合确实派遣了专家（`subagent` 的 `description` 以 `<团队名> lead`/`expert:` 开头）；再查会话事件 `plugin:dsh-experts/wiki` 的 outcome（`skipped-no-model` / `rejected-redaction` / `failed` / `written`）。
 
 ## 已知问题（v0.1）
 
-- 无文件 watcher：新增/修改团队需重载插件。
 - 每次 `list()` 全量重扫并重校验所有团队（无缓存）；团队数量上千时目录刷新开销可观。
 - `develop` 模板（patch 化输出 + 绿灯门禁 + 人工 PR）在路线图上；已交付 `review` 与 `advice` 两种工作流。
 - 未扫描 `.agents` 系根目录（`.dsh` 覆盖项目与用户两层）。
@@ -220,7 +242,7 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - 一个坏团队（且无低 rank 同名遮蔽）会让本提供方整体报错（fail loud 设计）；修复该团队即恢复。
 - M3 总结跟随会话模型（`wikiModel: follow`）；headless 一次性会话在回合结束即拆 LLM 时，总结会被超时/中断保护为 failed 事件，主回合无感（生产 TUI 长会话不受影响）。
 - M4 外发门控按工具名匹配，不拦截 shell 内网络命令（`bash curl`），也不做沙箱级强制；见「M4：外发门控」的 v1 边界。
-- M5 引擎增强（团队热更新 / modelHint 强制路由 / @ 冲突仲裁）尚未实现。
+- M5-2 modelHint 强制路由、M5-3 多团队 @ 冲突仲裁见开发文档路线；M5-1 热更新已交付。
 
 ## License
 

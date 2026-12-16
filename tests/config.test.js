@@ -55,3 +55,25 @@ describe('resolveConfig', () => {
     }
   })
 })
+
+describe('resolveConfig: M5-1 team watch keys', () => {
+  it('defaults to an enabled watcher with documented intervals', () => {
+    const resolved = resolveConfig({})
+    assert.equal(resolved.teamWatchEnabled, true)
+    assert.equal(resolved.teamWatchDebounceMs, 300)
+    assert.equal(resolved.teamWatchPollIntervalMs, 5000)
+    assert.equal(resolved.teamWatchMaxWatchers, 256)
+  })
+
+  it('accepts overrides and rejects bad types', () => {
+    const resolved = resolveConfig({ teamWatchEnabled: false, teamWatchDebounceMs: 50, teamWatchPollIntervalMs: 1000, teamWatchMaxWatchers: 8 })
+    assert.equal(resolved.teamWatchEnabled, false)
+    assert.equal(resolved.teamWatchDebounceMs, 50)
+    assert.equal(resolved.teamWatchPollIntervalMs, 1000)
+    assert.equal(resolved.teamWatchMaxWatchers, 8)
+    assert.throws(() => resolveConfig({ teamWatchEnabled: 'yes' }), (e) => e.code === 'INVALID_CONFIG')
+    assert.throws(() => resolveConfig({ teamWatchDebounceMs: 0 }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('teamWatchDebounceMs'))
+    assert.throws(() => resolveConfig({ teamWatchMaxWatchers: -1 }), (e) => e.code === 'INVALID_CONFIG')
+    assert.throws(() => resolveConfig({ teamWatchPollIntervalMs: null }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('teamWatchPollIntervalMs'))
+  })
+})

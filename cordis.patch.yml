@@ -36,4 +36,10 @@
         # M4 外发门控：专家子会话树（subagent/catalog 血缘）内禁用名单工具
         egressEnabled: !!js process.env.DSH_EXPERTS_EGRESS !== '0'
         egressBlockedTools: !!js (process.env.DSH_EXPERTS_EGRESS_BLOCKED || 'web_search,web_fetch').split(/[,;]/).map((s) => s.trim()).filter(Boolean)
+        # M5-1 团队热更新：监听发现根目录，变更时失效技能目录缓存与 @ 词典缓存
+        # fs.watch 不可用时（沙箱拒绝 fd 等）自动退化为 mtime 轮询，热更新只变慢不消失
+        teamWatchEnabled: !!js process.env.DSH_EXPERTS_TEAM_WATCH !== '0'
+        teamWatchDebounceMs: !!js Number(process.env.DSH_EXPERTS_TEAM_WATCH_DEBOUNCE_MS || 300)
+        teamWatchPollIntervalMs: !!js Number(process.env.DSH_EXPERTS_TEAM_WATCH_POLL_MS || 5000)
+        teamWatchMaxWatchers: !!js Number(process.env.DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS || 256)
 

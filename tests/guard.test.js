@@ -104,6 +104,25 @@ describe('guard: source conventions', () => {
     for (const code of declared) assert.ok(used.has(code), `code ${code} is declared in ERROR_CODES but never used`)
   })
 
+it('config keys stay in sync across config.js, cordis.patch.yml and the README table', async () => {
+    const configSrc = await readFile(join(PACKAGE_ROOT, 'src', 'config.js'), 'utf8')
+    const declared = configSrc.match(/const ALLOWED_KEYS = \[([^\]]*)\]/)
+    assert.ok(declared, 'ALLOWED_KEYS array not found in src/config.js')
+    const keys = [...declared[1].matchAll(/'([^']+)'/g)].map((m) => m[1])
+    assert.ok(keys.length >= 20, 'ALLOWED_KEYS looks truncated: ' + keys.length)
+
+    const patch = await readFile(join(PACKAGE_ROOT, 'cordis.patch.yml'), 'utf8')
+    const patchKeys = [...patch.matchAll(/^ {8}([A-Za-z][A-Za-z0-9]*):/gm)].map((m) => m[1])
+    for (const key of keys) assert.ok(patchKeys.includes(key), `config key ${key} is missing from cordis.patch.yml`)
+    for (const key of patchKeys) assert.ok(keys.includes(key), `patch key ${key} is not an allowed config key`)
+
+    const readme = await readFile(join(PACKAGE_ROOT, 'README.md'), 'utf8')
+    for (const key of keys) {
+      assert.ok(readme.includes('`' + key + '`'), `config key ${key} is undocumented in README.md`)
+    }
+  })
+
+
   it('text files carry no UTF-8 BOM', async () => {
     const files = await listFiles(PACKAGE_ROOT, (f) => /\.(js|mjs|json|md|yml)$/.test(f) && ownsPackage(f))
     assert.ok(files.length > 10, 'BOM scan found suspiciously few files — the guard would be a no-op')

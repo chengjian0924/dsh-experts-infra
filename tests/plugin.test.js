@@ -5,10 +5,12 @@ import { apply } from '../src/index.js'
 function fakeContext() {
   const registrations = []
   const listeners = []
+  const lifecycle = new AbortController()
+  let invalidations = 0
   const ctx = {
     skills: {
       registerProvider(create) {
-        const provider = create({ signal: new AbortController().signal, invalidate: () => {} })
+        const provider = create({ signal: lifecycle.signal, invalidate: () => { invalidations += 1 } })
         registrations.push(provider)
       },
     },
@@ -22,7 +24,7 @@ function fakeContext() {
       return () => {}
     },
   }
-  return { ctx, registrations, listeners }
+  return { ctx, registrations, listeners, lifecycle, invalidations: () => invalidations }
 }
 
 describe('apply (plugin entry)', () => {

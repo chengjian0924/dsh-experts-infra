@@ -7,14 +7,19 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  arbitrate,
   buildLexicon,
   createMentionInjector,
   detectMentions,
   extractTeamDefinition,
+  matchQualified,
   renderMentionInstruction,
   renderMentionedSkill,
   toLexiconAliases,
 } from '../src/mention.js'
+
+const userMessage = (text, id) => ({ id: id ?? 'm1', role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
+const nextEnter = async (payload) => ({ kind: 'enter', messages: payload.messages })
 
 const NJCB_DEFINITION = {
   name: 'experts-njcb-digital-banking',
@@ -129,8 +134,6 @@ describe('detectMentions', () => {
 })
 
 describe('createMentionInjector (pre-step wiring)', () => {
-  const userMessage = (text, id) => ({ id, role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
-  const nextEnter = async (payload) => ({ kind: 'enter', messages: payload.messages })
 
   function services(overrides = {}) {
     const resolved = {
@@ -237,3 +240,252 @@ describe('createMentionInjector (pre-step wiring)', () => {
     assert.equal(pack.calls(), 2)
   })
 })
+
+// M5-3 harness: N teams with rank, plus config overrides for arbitration.
+function stubbedInjector(definitions, config) {
+  const resolved = {
+    mentionEnabled: true,
+    mentionArbitration: 'ask',
+    mentionMatchMode: 'exact',
+    mentionExtraTerms: [],
+    mentionAliases: {},
+    ...config,
+  }
+  return {
+    services: {
+      resolved,
+      discover: async () => definitions.map((d, i) => ({ locator: { teamDir: 't' + i, rank: d.rank } })),
+      load: async (candidate) => definitions.find((d) => 't' + definitions.indexOf(d) === candidate.locator.teamDir),
+      now: () => 0,
+      randomId: () => 'inj-m5',
+      logger: { warn() {} },
+    },
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * M5-3: cross-team ambiguity arbitration + qualified @team/expert.
+ * ------------------------------------------------------------------ */
+
+const ALPHA = { skillName: 'experts-alpha', team: 'alpha', rank: 100, expertIds: ['director'], experts: [{ id: 'director' }] }
+const BRAVO = { skillName: 'experts-bravo', team: 'bravo', rank: 400, expertIds: ['director', 'risk'], experts: [{ id: 'director' }, { id: 'risk' }] }
+
+describe('M5-3 arbitrate (deterministic cross-team resolution)', () => {
+  it('ask (default) keeps a multi-team word ambiguous', () => {
+    const both = [
+      { skillName: 'experts-bravo', team: 'bravo', rank: 400 },
+      { skillName: 'experts-alpha', team: 'alpha', rank: 100 },
+    ]
+    assert.deepEqual(arbitrate(both, 'ask'), both, 'order and length preserved: the engine must not guess')
+    assert.deepEqual(arbitrate(both), both, 'omitting the strategy keeps the safe default')
+  })
+
+  it('nearest collapses to the lowest rank, ties broken by skill name', () => {
+    const both = [
+      { skillName: 'experts-bravo', team: 'bravo', rank: 400 },
+      { skillName: 'experts-alpha', team: 'alpha', rank: 100 },
+    ]
+    assert.deepEqual(arbitrate(both, 'nearest'), [both[1]])
+    // reversal of discovery order must not change the outcome
+    assert.deepEqual(arbitrate([...both].reverse(), 'nearest'), [both[1]])
+    const tie = [
+      { skillName: 'experts-zulu', team: 'zulu', rank: 300 },
+      { skillName: 'experts-alpha', team: 'alpha', rank: 300 },
+    ]
+    assert.equal(arbitrate(tie, 'nearest')[0].skillName, 'experts-alpha')
+  })
+
+  it('a missing rank sorts last (unknown provenance never wins)', () => {
+    const ranked = { skillName: 'experts-bundled', team: 'bundled', rank: 600 }
+    assert.deepEqual(arbitrate([ranked, { skillName: 'experts-mystery', team: 'mystery' }], 'nearest'), [ranked])
+  })
+
+  it('buildLexicon applies the strategy to the entry buckets', () => {
+    const shared = (rank, skill) => ({ skillName: skill, team: skill.replace('experts-', ''), rank, expertIds: ['director'], experts: [{ id: 'director' }] })
+    const defs = [shared(400, 'experts-bravo'), shared(100, 'experts-alpha')]
+    const ask = buildLexicon(defs, {}, 'ask').find((e) => e.text === 'director')
+    assert.equal(ask.matches.length, 2)
+    const nearest = buildLexicon(defs, {}, 'nearest').find((e) => e.text === 'director')
+    assert.equal(nearest.matches.length, 1)
+    assert.equal(nearest.matches[0].skillName, 'experts-alpha')
+  })
+
+  it('a team whose name equals its own expert id is not self-ambiguous', () => {
+    // roster authoring trap: team "director" with expert "director"
+    const def = { skillName: 'experts-director', team: 'director', rank: 400, expertIds: ['director'], experts: [{ id: 'director' }] }
+    const entry = buildLexicon([def]).find((e) => e.text === 'director')
+    assert.equal(entry.matches.length, 1, 'same skillName must dedupe within one bucket')
+    const hits = detectMentions('请 @director 评审', buildLexicon([def]))
+    assert.equal(hits.length, 1)
+    assert.equal(hits[0].ambiguous, false)
+  })
+
+  it('alias entries keep rank so nearest arbitration still applies to them', () => {
+    const defs = [{ ...ALPHA }, { ...BRAVO }]
+    const aliases = { 首席负责人: 'alpha' }
+    const lex = buildLexicon(defs, aliases, 'ask')
+    const entry = lex.find((e) => e.text === '首席负责人')
+    assert.equal(entry.matches[0].rank, 100)
+  })
+})
+
+describe('M5-3 matchQualified (@team/expert syntax)', () => {
+  const byTeam = new Map([['alpha', ALPHA], ['bravo', BRAVO]])
+
+  it('resolves a known team and known expert', () => {
+    const hit = matchQualified('bravo/risk 请看这份材料', byTeam)
+    assert.deepEqual(hit, { qualified: true, skillName: 'experts-bravo', team: 'bravo', expertId: 'risk' })
+  })
+
+  it('resolves a bare @team and flags an expert the roster lacks', () => {
+    assert.equal(matchQualified('alpha 评审', byTeam).expertId, undefined)
+    const ghost = matchQualified('alpha/ghost', byTeam)
+    assert.equal(ghost.skillName, 'experts-alpha')
+    assert.equal(ghost.unknownExpert, 'ghost')
+  })
+
+  it('claims only team-shaped tokens, so emails and prose stay untouched', () => {
+    assert.equal(matchQualified('nobody@example.com', byTeam), undefined, 'a bare unknown handle stays unclaimed')
+    assert.equal(matchQualified('nosuchteam/x', byTeam).unknownTeam, true, '<team>/<x> with a slash is a deliberate reference')
+    assert.equal(matchQualified('somehandle', byTeam), undefined, 'bare unknown @handle must stay unclaimed')
+    assert.equal(matchQualified('数字银行管理部专家 你好', byTeam), undefined, 'CJK goes through the alias lexicon, not the qualified path')
+  })
+
+  it('detectMentions only takes the qualified path at a word boundary', () => {
+    const lex = buildLexicon([ALPHA, BRAVO])
+    const opts = { matchMode: 'exact', teamByName: byTeam, knownTeams: ['alpha', 'bravo'] }
+    const direct = detectMentions('请用 @alpha/director 处理', lex, opts)
+    assert.equal(direct.length, 1)
+    assert.equal(direct[0].qualified, true)
+    assert.equal(direct[0].skillName, 'experts-alpha')
+    assert.equal(direct[0].text, 'alpha/director')
+
+    // M1 semantics: the alias lexicon still matches an @ anywhere, but the
+    // qualified form is only claimed at a boundary, so this is a plain team hit.
+    const mail = detectMentions('抄送 finance@alpha/report.md 即可', lex, opts)
+    assert.equal(mail.length, 1)
+    assert.equal(mail[0].qualified, undefined, 'not routed through the qualified path')
+    assert.equal(mail[0].skillName, 'experts-alpha')
+  })
+
+  it('a qualified mention beats the ambiguous alias lexicon', () => {
+    const lex = buildLexicon([ALPHA, BRAVO])
+    const ambiguous = detectMentions('@director 看看', lex, { matchMode: 'exact', teamByName: byTeam, knownTeams: ['alpha', 'bravo'] })
+    assert.equal(ambiguous[0].ambiguous, true)
+    const qualified = detectMentions('@alpha/director 看看', lex, { matchMode: 'exact', teamByName: byTeam, knownTeams: ['alpha', 'bravo'] })
+    assert.equal(qualified[0].ambiguous, false)
+    assert.equal(qualified[0].skillName, 'experts-alpha')
+  })
+
+  it('an unknown team yields a guidance hit carrying the available teams', () => {
+    const lex = buildLexicon([ALPHA])
+    const hits = detectMentions('@nosuchteam/director 帮忙', lex, { matchMode: 'exact', teamByName: byTeam, knownTeams: ['alpha', 'bravo'] })
+    assert.equal(hits.length, 1)
+    assert.equal(hits[0].unknownTeam, true)
+    assert.deepEqual(hits[0].knownTeams, ['alpha', 'bravo'])
+  })
+})
+
+describe('M5-3 renderMentionInstruction (qualified + unknown)', () => {
+  it('tells the model a qualified hit is unambiguous', () => {
+    const text = renderMentionInstruction([{ text: 'alpha/director', qualified: true, skillName: 'experts-alpha', team: 'alpha', expertId: 'director' }])
+    assert.match(text, /限定格式/)
+    assert.match(text, /不存在歧义/)
+    assert.match(text, /\/experts-alpha/)
+  })
+
+  it('warns about an expert that is not on the roster', () => {
+    const text = renderMentionInstruction([{ text: 'alpha/ghost', qualified: true, skillName: 'experts-alpha', team: 'alpha', expertId: 'ghost', unknownExpert: 'ghost' }])
+    assert.match(text, /花名册中没有 ghost/)
+    assert.match(text, /不要臆造成员/)
+  })
+
+  it('lists the real teams when the referenced team does not exist', () => {
+    const text = renderMentionInstruction([{ text: 'ghost/director', unknownTeam: true, team: 'ghost', expertId: 'director', knownTeams: ['alpha', 'bravo'] }])
+    assert.match(text, /专家团 ghost 不存在/)
+    assert.match(text, /alpha、bravo/)
+    assert.match(text, /不要自行选择团队/)
+  })
+
+  it('ambiguity guidance now offers the qualified form as well', () => {
+    const candidates = [
+      { skillName: 'experts-alpha', team: 'alpha', rank: 100, expertId: 'director' },
+      { skillName: 'experts-bravo', team: 'bravo', rank: 400, expertId: 'director' },
+    ]
+    const text = renderMentionInstruction([{ text: 'director', ambiguous: true, candidates }])
+    assert.match(text, /\/experts-alpha、\/experts-bravo/)
+    assert.match(text, /@alpha\/director 或 @bravo\/director/)
+    const cjk = renderMentionInstruction([{ text: '首席', ambiguous: true, candidates: [{ skillName: 'experts-x', team: '数字银行', expertId: 'director' }] }])
+    assert.ok(!cjk.includes('限定写法'), 'a team name outside the qualified charset gets no broken hint')
+  })
+})
+
+describe('M5-3 injector end-to-end (rank + qualified)', () => {
+  it('resolves a same-word cross-team hit deterministically under nearest', async () => {
+    const defs = [
+      { name: 'experts-bravo', rank: 400, metadata: { team: 'bravo', expertRoster: [{ id: 'director', card: '# 专家：director（B 负责人）\n' }] }, content: 'B body' },
+      { name: 'experts-alpha', rank: 100, metadata: { team: 'alpha', expertRoster: [{ id: 'director', card: '# 专家：director（A 负责人）\n' }] }, content: 'A body' },
+    ]
+    const pack = stubbedInjector(defs, { mentionArbitration: 'nearest' })
+    const injector = createMentionInjector(pack.services)
+    const payload = { messages: [userMessage('@director 评审材料')], turn: 1, agent: { id: 'a1' } }
+    const out = await injector(payload, () => nextEnter(payload))
+    const injected = out.messages[out.messages.length - 1]
+    const flat = injected.content.map((b) => b.text).join('\n')
+    assert.match(flat, /\/experts-alpha/)
+    assert.ok(!flat.includes('同时命中多个专家团'), 'nearest must not ask')
+    assert.equal(injected.content.length, 2, 'only the winning body is rendered')
+    assert.match(injected.content[1].text, /A body/)
+  })
+
+  it('still asks under the default ask strategy', async () => {
+    const defs = [
+      { name: 'experts-bravo', rank: 400, metadata: { team: 'bravo', expertRoster: [{ id: 'director', card: '# 专家：director（B）\n' }] }, content: 'B body' },
+      { name: 'experts-alpha', rank: 100, metadata: { team: 'alpha', expertRoster: [{ id: 'director', card: '# 专家：director（A）\n' }] }, content: 'A body' },
+    ]
+    const pack = stubbedInjector(defs, {})
+    const injector = createMentionInjector(pack.services)
+    const payload = { messages: [userMessage('@director 评审材料')], turn: 1, agent: { id: 'a1' } }
+    const out = await injector(payload, () => nextEnter(payload))
+    const flat = out.messages[out.messages.length - 1].content.map((b) => b.text).join('\n')
+    assert.match(flat, /同时命中多个专家团/)
+    // ask never guesses: both copyable qualified forms are offered (order = candidate order)
+    assert.match(flat, /限定写法/)
+    assert.ok(flat.includes('@alpha/director') && flat.includes('@bravo/director'), flat)
+    assert.equal(out.messages[out.messages.length - 1].content.length, 1, 'an ambiguous word loads no body')
+  })
+
+  it('a qualified mention loads exactly that team even when the word is shared', async () => {
+    const defs = [
+      { name: 'experts-bravo', rank: 400, metadata: { team: 'bravo', expertRoster: [{ id: 'director', card: '# 专家：director（B）\n' }] }, content: 'B body' },
+      { name: 'experts-alpha', rank: 100, metadata: { team: 'alpha', expertRoster: [{ id: 'director', card: '# 专家：director（A）\n' }] }, content: 'A body' },
+    ]
+    const pack = stubbedInjector(defs, {})
+    const injector = createMentionInjector(pack.services)
+    const payload = { messages: [userMessage('@bravo/director 请看')], turn: 1, agent: { id: 'a1' } }
+    const out = await injector(payload, () => nextEnter(payload))
+    const injection = out.messages[out.messages.length - 1]
+    const flat = injection.content.map((b) => b.text).join('\n')
+    assert.match(flat, /限定格式显式请求/)
+    assert.match(flat, /B body/)
+    assert.ok(!flat.includes('A body'))
+  })
+
+  it('an unknown qualified team informs the user without loading any body', async () => {
+    const pack = stubbedInjector([ALPHA_FULL], {})
+    const injector = createMentionInjector(pack.services)
+    const payload = { messages: [userMessage('@zulu/director 帮忙')], turn: 1, agent: { id: 'a1' } }
+    const out = await injector(payload, () => nextEnter(payload))
+    const injection = out.messages[out.messages.length - 1]
+    const flat = injection.content.map((b) => b.text).join('\n')
+    assert.match(flat, /专家团 zulu 不存在/)
+    assert.equal(injection.content.length, 1, 'no skill body is injected for a team that does not exist')
+  })
+})
+
+const ALPHA_FULL = {
+  name: 'experts-alpha',
+  rank: 100,
+  metadata: { team: 'alpha', expertRoster: [{ id: 'director', role: 'coordinator', card: '# 专家：director（A 负责人）\n' }] },
+  content: 'alpha body',
+}

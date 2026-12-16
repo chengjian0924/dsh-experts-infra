@@ -118,6 +118,26 @@ wiki 是单文件纯追加（一节 = 一个专家回合），长期会超出模
   `--no-llm` 退化为统计行；移动前自动备份 `wiki.md.bak-*`；重写逐字节保真
   （手工编辑不丢格式）；重复执行幂等；`--dry-run` 只预览。
 
+### M5-3 `@专家` 冲突仲裁（`src/mention.js`）
+
+多团队并存时，同一个词（如两位都叫 `director` 的负责人）可能命中多个团队。三种处置：
+
+1. **限定语法 `@团队名/专家id`（推荐，永不歧义）**：写成 `@alpha/director 请看`。
+   仅当 @ 位于文本开头或空白后才识别，因此邮箱、普通 @handle、
+   `finance@alpha/report.md` 都不会被误认领。团队不存在时注入「可用团队清单」并
+   禁止模型自行选择；专家 id 不在该团队花名册内时额外提示「不要臆造成员」。
+2. **`mentionArbitration: ask`（默认）**：注入反问，列出 `/experts-<team>` 命令与
+   可直接复制的限定写法（如 `@alpha/director` 或 `@bravo/director`），本轮不加载任何技能正文。
+3. **`mentionArbitration: nearest`**：按发现层级确定性收敛（project-dsh 100 <
+   custom 300 < user-dsh 400 < bundled 600，同分再按技能名排序），结果与扫描顺序无关。
+
+另修一处真实缺陷：某团队的名字恰好等于自己某位专家的 id 时（团队 `director` 含专家
+`director`），同名词条会自我碰撞、被误判为跨团队歧义——现在词典保证「同一技能名在
+每个词条最多贡献一条」。
+
+`loadTeam` 返回值新增 `rank` 字段（增量字段，旧字段未改名未删除）。
+
+
 ## M4：外发门控（`src/egress.js`）
 
 银行场景红线：专家看到的客户材料不得外发。插件在 `tools/pre-execute` 挂闸门，
@@ -193,6 +213,7 @@ my-team/
 | `includeBundledTeams` | `true` | 是否暴露随包示例团队 |
 | `mentionEnabled` | `true` | M1：`@专家` 文本检测开关 |
 | `mentionMatchMode` | `exact` | M1：`exact`（边界匹配）或 `prefix` |
+| `mentionArbitration` | `ask` | M5-3：同名词条命中多团队时的仲裁策略。`ask`＝不猜，反问并给出可复制的限定写法；`nearest`＝按发现层级取 rank 最小（项目 > 自定义 > 用户 > 随包），同分按技能名定序 |
 | `mentionAliases` | `{}` | M1：别名 → 团队名（YAML 块映射写法） |
 | `mentionExtraTerms` | `[]` | M1：额外裸词条（仅单团队命中时生效） |
 | `mentionRenderBody` | `true` | M1：注入块是否附带技能全文 |
@@ -212,7 +233,7 @@ my-team/
 | `teamWatchPollIntervalMs` | `5000` | M5-1：`fs.watch` 不可用时的指纹轮询间隔 |
 | `teamWatchMaxWatchers` | `256` | M5-1：同时挂起的 watcher 上限（超出即截断并依赖轮询） |
 
-环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_EXPERTS_INCLUDE_DEFAULT_ROOTS=0`、`DSH_HOME`、`DSH_EXPERTS_TEAM_DIRS`（分号/逗号分隔）、`DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS=0`、`DSH_EXPERTS_MENTION=0`、`DSH_EXPERTS_MENTION_MODE`、`DSH_EXPERTS_MENTION_EXTRA_TERMS`、`DSH_EXPERTS_MENTION_RENDER_BODY=0`、`DSH_EXPERTS_WIKI=0`、`DSH_EXPERTS_WIKI_PATH`、`DSH_EXPERTS_WIKI_MODEL`、`DSH_EXPERTS_WIKI_MAX_TOKENS`、`DSH_EXPERTS_WIKI_MAX_CHARS`、`DSH_EXPERTS_WIKI_TIMEOUT_MS`、`DSH_EXPERTS_WIKI_SCOPE`、`DSH_EXPERTS_WIKI_REDACT`、`DSH_EXPERTS_EGRESS=0`、`DSH_EXPERTS_EGRESS_BLOCKED`、`DSH_EXPERTS_WIKI_READ=0`、`DSH_EXPERTS_TEAM_WATCH=0`、`DSH_EXPERTS_TEAM_WATCH_DEBOUNCE_MS`、`DSH_EXPERTS_TEAM_WATCH_POLL_MS`、`DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS`。
+环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_EXPERTS_INCLUDE_DEFAULT_ROOTS=0`、`DSH_HOME`、`DSH_EXPERTS_TEAM_DIRS`（分号/逗号分隔）、`DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS=0`、`DSH_EXPERTS_MENTION=0`、`DSH_EXPERTS_MENTION_MODE`、`DSH_EXPERTS_MENTION_EXTRA_TERMS`、`DSH_EXPERTS_MENTION_RENDER_BODY=0`、`DSH_EXPERTS_MENTION_ARBITRATION`（`ask`/`nearest`）、`DSH_EXPERTS_WIKI=0`、`DSH_EXPERTS_WIKI_PATH`、`DSH_EXPERTS_WIKI_MODEL`、`DSH_EXPERTS_WIKI_MAX_TOKENS`、`DSH_EXPERTS_WIKI_MAX_CHARS`、`DSH_EXPERTS_WIKI_TIMEOUT_MS`、`DSH_EXPERTS_WIKI_SCOPE`、`DSH_EXPERTS_WIKI_REDACT`、`DSH_EXPERTS_EGRESS=0`、`DSH_EXPERTS_EGRESS_BLOCKED`、`DSH_EXPERTS_WIKI_READ=0`、`DSH_EXPERTS_TEAM_WATCH=0`、`DSH_EXPERTS_TEAM_WATCH_DEBOUNCE_MS`、`DSH_EXPERTS_TEAM_WATCH_POLL_MS`、`DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS`。
 
 ## 开发
 
@@ -242,7 +263,7 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - 一个坏团队（且无低 rank 同名遮蔽）会让本提供方整体报错（fail loud 设计）；修复该团队即恢复。
 - M3 总结跟随会话模型（`wikiModel: follow`）；headless 一次性会话在回合结束即拆 LLM 时，总结会被超时/中断保护为 failed 事件，主回合无感（生产 TUI 长会话不受影响）。
 - M4 外发门控按工具名匹配，不拦截 shell 内网络命令（`bash curl`），也不做沙箱级强制；见「M4：外发门控」的 v1 边界。
-- M5-2 modelHint 强制路由、M5-3 多团队 @ 冲突仲裁见开发文档路线；M5-1 热更新已交付。
+- M5-2 modelHint 强制路由未实现：harness 侧 `subagent` 的 provider/model 参数仅在 host 开启 `modelSelection`（默认 false）时进入 schema，且 pre-execute 契约明文禁止改写工具入参（docs/seams.md §10 S6）。插件只能做模板层显式传参要求与 `subagent/descriptor` 事后审计，无法硬强制。M5-1 热更新与 M5-3 @ 冲突仲裁已交付。
 
 ## License
 

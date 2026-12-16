@@ -27,45 +27,103 @@ const isWordChar = (ch) =>
   (/[A-Za-z0-9]/.test(ch) || WORD_CHARS.has(ch) || new RegExp(`[${CJK}]`).test(ch))
 
 /**
- * Build the alias → target lexicon from loaded team definitions.
+ * Build the alias -> target lexicon from loaded team definitions.
  *
  * @param definitions - array of
- *   `{ skillName, team, experts: [{ id, cardTitle }] }` (see extractTeamDefinition)
+ *   `{ skillName, team, rank?, experts: [{ id, cardTitle }] }` (see extractTeamDefinition)
  * @param aliases - `{ "<alias text>": "<team name>" }` from config
- * @returns sorted (longest first) array of `{ text, skillName, team, expertId }`
+ * @param arbitration - `'ask'` (default) or `'nearest'`: what a same-word hit on
+ *   several teams means. 'nearest' resolves it to the lowest rank (project beats
+ *   user beats bundled) instead of asking the user.
+ * @returns sorted (longest first) array of `{ text, matches }`
  */
-export function buildLexicon(definitions, aliases = {}) {
+export function buildLexicon(definitions, aliases = {}, arbitration = 'ask') {
   const entries = new Map()
+  // One bucket key per (text). A team contributes at most ONE entry per text:
+  // the team's own name colliding with its expert id (a roster that names its
+  // only expert after the team) must not read as a cross-team ambiguity.
   const add = (text, entry) => {
     const key = text.trim()
     if (key === '') return
     const bucket = entries.get(key) ?? []
+    if (bucket.some((item) => item.skillName === entry.skillName)) return
     bucket.push(entry)
     entries.set(key, bucket)
   }
   for (const definition of definitions) {
-    add(definition.skillName, { skillName: definition.skillName, team: definition.team })
-    add(definition.team, { skillName: definition.skillName, team: definition.team })
+    const own = (extra = {}) => ({
+      skillName: definition.skillName,
+      team: definition.team,
+      ...(definition.rank === undefined ? {} : { rank: definition.rank }),
+      ...extra,
+    })
+    add(definition.skillName, own())
+    add(definition.team, own())
     for (const expert of definition.experts) {
-      add(expert.id, { skillName: definition.skillName, team: definition.team, expertId: expert.id })
-      if (expert.cardTitle !== undefined) {
-        add(expert.cardTitle, { skillName: definition.skillName, team: definition.team, expertId: expert.id })
-      }
+      add(expert.id, own({ expertId: expert.id }))
+      if (expert.cardTitle !== undefined) add(expert.cardTitle, own({ expertId: expert.id }))
     }
   }
-  const teamBySkill = new Map(definitions.map((d) => [d.skillName, d.team]))
   for (const [alias, team] of Object.entries(aliases)) {
     const definition = definitions.find((d) => d.team === team)
     if (definition === undefined) continue // alias to unknown team: ignored, discovery stays authoritative
-    void teamBySkill
-    add(alias, { skillName: definition.skillName, team: definition.team })
+    add(alias, { skillName: definition.skillName, team: definition.team, ...(definition.rank === undefined ? {} : { rank: definition.rank }) })
   }
   const lexicon = []
   for (const [text, bucket] of entries) {
-    lexicon.push({ text, matches: bucket })
+    lexicon.push({ text, matches: arbitrate(bucket, arbitration) })
   }
   lexicon.sort((a, b) => b.text.length - a.text.length || a.text.localeCompare(b.text))
   return lexicon
+}
+
+/**
+ * Deterministic cross-team arbitration for one lexicon text.
+ *
+ * 'ask' (default): a multi-team word stays ambiguous and the engine asks the
+ * user to disambiguate (or to use the qualified `@team/expert` form).
+ * 'nearest': collapse to the lowest rank, ties broken by skill name so the
+ * outcome never depends on discovery ordering.
+ */
+export function arbitrate(matches, strategy = 'ask') {
+  if (strategy !== 'nearest' || matches.length < 2) return matches
+  const sorted = [...matches].sort(
+    (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY) || a.skillName.localeCompare(b.skillName),
+  )
+  return [sorted[0]]
+}
+
+/** Qualified mention syntax: `@<team>[/<expert>]` — an explicit, never-ambiguous target. */
+const QUALIFIED = /^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\/([A-Za-z0-9][A-Za-z0-9._-]*))?/
+const TEAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+/**
+ * Match a qualified `@team/expert` mention against the discovered teams.
+ *
+ * @returns `{ qualified: true, skillName, team, expertId?, unknownExpert? }` on a
+ *   known team hit, `{ qualified: true, unknownTeam: true }` when the token after
+ *   `@` is team-shaped but no team carries that name, else `undefined` (the text
+ *   is left to the alias lexicon, so `@someone@example.com` stays normal text).
+ */
+export function matchQualified(rest, teamByName) {
+  const found = QUALIFIED.exec(rest)
+  if (found === null) return undefined
+  const [, team, expertId] = found
+  if (!TEAM_NAME.test(team)) return undefined
+  const definition = teamByName.get(team)
+  if (definition === undefined) {
+    // Only claim the token when a slash follows (`@nosuchteam/expert`): a bare
+    // `@somename` must stay unclaimed so aliases and ordinary @handles still work.
+    if (expertId === undefined) return undefined
+    return { qualified: true, unknownTeam: true, team, expertId }
+  }
+  return {
+    qualified: true,
+    skillName: definition.skillName,
+    team: definition.team,
+    ...(expertId === undefined ? {} : { expertId }),
+    ...(expertId !== undefined && definition.expertIds !== undefined && !definition.expertIds.includes(expertId) ? { unknownExpert: expertId } : {}),
+  }
 }
 
 /** Persona card title line: `# 专家：director（数字银行管理部负责人）`. */
@@ -80,7 +138,13 @@ export function extractTeamDefinition(definition) {
       cardTitle: title?.[2] !== undefined && title[2].trim() !== '' ? title[2].trim() : undefined,
     }
   })
-  return { skillName: definition.name, team: definition.metadata?.team ?? definition.name, experts }
+  return {
+    skillName: definition.name,
+    team: definition.metadata?.team ?? definition.name,
+    experts,
+    ...(definition.rank === undefined ? {} : { rank: definition.rank }),
+    expertIds: experts.map((expert) => expert.id),
+  }
 }
 
 /**
@@ -96,11 +160,16 @@ export function extractTeamDefinition(definition) {
  * requireMentionLineStart: the `@` must be the first character of the message
  * or of a line.
  *
+ * teamByName (M5-3): when supplied, the qualified form `@team[/expert]` is
+ * matched first at word-boundary positions and is never ambiguous. A team-shaped
+ * token with no known team is reported as unknownTeam so the engine can tell the
+ * user instead of guessing.
+ *
  * @returns array of `{ text, skillName, team, expertId?, ambiguous }`, deduped
  *   by skillName+text; `ambiguous` entries carry all candidate matches and no
  *   single skillName.
  */
-export function detectMentions(text, lexicon, { matchMode = 'prefix', requireMentionLineStart = false } = {}) {
+export function detectMentions(text, lexicon, { matchMode = 'prefix', requireMentionLineStart = false, teamByName, knownTeams = [] } = {}) {
   if (typeof text !== 'string' || text === '') return []
   const results = []
   const seen = new Set()
@@ -108,6 +177,22 @@ export function detectMentions(text, lexicon, { matchMode = 'prefix', requireMen
     if (text[i] !== '@') continue
     if (requireMentionLineStart && i !== 0 && text[i - 1] !== '\n') continue
     const rest = text.slice(i + 1)
+    if (teamByName !== undefined && (i === 0 || /\s/.test(text[i - 1]))) {
+      const qualified = matchQualified(rest, teamByName)
+      if (qualified !== undefined) {
+        const key = 'qualified:' + qualified.team + '/' + (qualified.expertId ?? '')
+        if (seen.has(key)) continue
+        seen.add(key)
+        const matched = (QUALIFIED.exec(rest) ?? [''])[0]
+        results.push({
+          text: matched.slice(0, (qualified.expertId === undefined ? qualified.team : qualified.team + '/' + qualified.expertId).length),
+          ambiguous: false,
+          ...(qualified.unknownTeam ? { knownTeams } : {}),
+          ...qualified,
+        })
+        continue
+      }
+    }
     const entry = lexicon.find((candidate) => rest.startsWith(candidate.text))
     if (entry === undefined) continue
     const after = rest[entry.text.length]
@@ -133,10 +218,37 @@ export function detectMentions(text, lexicon, { matchMode = 'prefix', requireMen
 export function renderMentionInstruction(hits) {
   const lines = []
   for (const hit of hits) {
+    if (hit.unknownTeam) {
+      const options = hit.knownTeams.length === 0 ? '（当前没有可用专家团）' : hit.knownTeams.join('、')
+      lines.push(
+        `用户写了 @${hit.text}，该限定格式指向的专家团 ${hit.team} 不存在。可用团队：${options}。请向用户说明并不要自行选择团队。`,
+      )
+      continue
+    }
+    if (hit.qualified) {
+      const target = hit.expertId === undefined
+        ? `专家团 ${hit.skillName}（团队 ${hit.team}）`
+        : `专家团 ${hit.skillName}（团队 ${hit.team}）中的专家 ${hit.expertId}`
+      lines.push(
+        `用户通过 @${hit.text} 以限定格式显式请求 ${target}，不存在歧义。请立即加载并按该技能的工作流处理本轮请求（等价于用户直接调用 /${hit.skillName}），不要把这条注入当作普通用户发言转述。`,
+      )
+      if (hit.unknownExpert !== undefined) {
+        lines.push(`注意：该团队的花名册中没有 ${hit.unknownExpert}，请向用户确认专家 id，不要臆造成员。`)
+      }
+      continue
+    }
     if (hit.ambiguous) {
       const options = hit.candidates.map((c) => `/${c.skillName}`).join('、')
+      // M5-3: offer copyable qualified forms instead of a placeholder. The
+      // `@<team>/<expert>` syntax only accepts kebab-case team names, and the
+      // trailing expert id comes from the candidate that actually declares one;
+      // teams outside that charset stay on the /experts-<team> command route.
+      const forms = hit.candidates
+        .filter((c) => TEAM_NAME.test(String(c.team ?? '')))
+        .map((c) => '@' + c.team + (c.expertId === undefined ? '' : '/' + c.expertId))
+      const hint = forms.length === 0 ? '' : `，或改用限定写法 ${forms.join(' 或 ')}`
       lines.push(
-        `用户消息中的 @${hit.text} 同时命中多个专家团，无法自动选择。请向用户说明歧义并请用户使用以下明确命令之一：${options}。`,
+        `用户消息中的 @${hit.text} 同时命中多个专家团，无法自动选择。请向用户说明歧义并请用户使用以下明确方式之一：命令 ${options}${hint}。`,
       )
       continue
     }
@@ -252,12 +364,15 @@ export function createMentionInjector(services) {
     const list = Array.isArray(candidates) ? candidates : (candidates.candidates ?? [])
     const definitions = []
     const skillByName = new Map()
+    const teamByName = new Map()
     for (const candidate of list) {
       try {
         const definition = await load(candidate)
         if (definition === undefined) continue
         definitions.push(definition)
         skillByName.set(definition.name, definition)
+        const reduced = extractTeamDefinition(definition)
+        teamByName.set(reduced.team, reduced)
       } catch (error) {
         logger?.warn?.(`dsh-experts: mention lexicon skipped a team: ${String(error)}`)
       }
@@ -267,8 +382,8 @@ export function createMentionInjector(services) {
       aliasMap: resolved.mentionAliases,
       definitions: definitions.map(extractTeamDefinition),
     })
-    const lexicon = buildLexicon(definitions.map(extractTeamDefinition), aliases)
-    cache = { expiry: now() + LEXICON_TTL_MS, lexicon, skillByName }
+    const lexicon = buildLexicon(definitions.map(extractTeamDefinition), aliases, resolved.mentionArbitration)
+    cache = { expiry: now() + LEXICON_TTL_MS, lexicon, skillByName, teamByName }
     return cache
   }
 
@@ -301,6 +416,8 @@ export function createMentionInjector(services) {
       hits = detectMentions(userText, snap.lexicon, {
         matchMode: resolved.mentionMatchMode,
         requireMentionLineStart: false,
+        teamByName: snap.teamByName,
+        knownTeams: [...snap.teamByName.keys()],
       })
     } catch (error) {
       logger?.warn?.(`dsh-experts: mention detection failed, passing turn through: ${String(error)}`)
@@ -313,7 +430,7 @@ export function createMentionInjector(services) {
 
     const blocks = [{ type: 'text', text: renderMentionInstruction(fresh) }]
     for (const hit of fresh) {
-      if (hit.ambiguous) continue
+      if (hit.ambiguous || hit.unknownTeam) continue // no target to inline
       const definition = snap.skillByName.get(hit.skillName)
       if (definition !== undefined) blocks.push({ type: 'text', text: renderMentionedSkill(definition) })
     }

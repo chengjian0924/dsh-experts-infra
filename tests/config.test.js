@@ -77,3 +77,12 @@ describe('resolveConfig: M5-1 team watch keys', () => {
     assert.throws(() => resolveConfig({ teamWatchPollIntervalMs: null }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('teamWatchPollIntervalMs'))
   })
 })
+
+describe('resolveConfig: M5-3 mentionArbitration', () => {
+  it('defaults to ask and accepts nearest', () => {
+    assert.equal(resolveConfig({}).mentionArbitration, 'ask')
+    assert.equal(resolveConfig({ mentionArbitration: 'nearest' }).mentionArbitration, 'nearest')
+    assert.throws(() => resolveConfig({ mentionArbitration: 'rank' }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('nearest'))
+    assert.throws(() => resolveConfig({ mentionArbitration: null }), (e) => e.code === 'INVALID_CONFIG')
+  })
+})

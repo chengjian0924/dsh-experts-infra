@@ -22,6 +22,8 @@
           数字银行管理部: njcb-digital-banking
         mentionExtraTerms: !!js (process.env.DSH_EXPERTS_MENTION_EXTRA_TERMS || '').split(/[,;]/).map((s) => s.trim()).filter(Boolean)
         mentionRenderBody: !!js process.env.DSH_EXPERTS_MENTION_RENDER_BODY !== '0'
+        # M5-3 同名跨团队仲裁：ask=反问并给出可复制的限定写法（默认），nearest=按发现层级取最近团队
+        mentionArbitration: !!js process.env.DSH_EXPERTS_MENTION_ARBITRATION?.trim() || 'ask'
         # M3 会话总结 -> LLM Wiki（默认写 <dshHome>/experts/wiki.md，先脱敏后落盘）
         wikiEnabled: !!js process.env.DSH_EXPERTS_WIKI !== '0'
         # 读取端开关：false 时团队工作流被指示忽略材料中的 wiki 文件（写端不受影响）

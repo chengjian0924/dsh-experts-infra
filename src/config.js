@@ -6,7 +6,7 @@
 
 import { pluginError } from './errors.js'
 
-const ALLOWED_KEYS = ['providerName', 'includeDefaultRoots', 'dshHome', 'teamDirs', 'includeBundledTeams', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiReadEnabled', 'egressEnabled', 'egressBlockedTools', 'teamWatchEnabled', 'teamWatchDebounceMs', 'teamWatchPollIntervalMs', 'teamWatchMaxWatchers']
+const ALLOWED_KEYS = ['providerName', 'includeDefaultRoots', 'dshHome', 'teamDirs', 'includeBundledTeams', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiReadEnabled', 'egressEnabled', 'egressBlockedTools', 'teamWatchEnabled', 'teamWatchDebounceMs', 'teamWatchPollIntervalMs', 'teamWatchMaxWatchers', 'mentionArbitration']
 
 function nonEmptyString(value, fallback, field) {
   const resolved = value === null ? invalidNull(field) : value ?? fallback
@@ -76,6 +76,7 @@ export function resolveConfig(config = {}) {
     teamWatchDebounceMs: positiveInt(config.teamWatchDebounceMs, 300, 'teamWatchDebounceMs'),
     teamWatchPollIntervalMs: positiveInt(config.teamWatchPollIntervalMs, 5000, 'teamWatchPollIntervalMs'),
     teamWatchMaxWatchers: positiveInt(config.teamWatchMaxWatchers, 256, 'teamWatchMaxWatchers'),
+    mentionArbitration: arbitration(config.mentionArbitration),
   })
 }
 
@@ -125,6 +126,15 @@ function stringMap(value, fallback, field) {
     out[key.trim()] = item.trim()
   }
   return out
+}
+
+/** M5-3 cross-team ambiguity policy: 'ask' the user, or resolve to the nearest (lowest-rank) team. */
+function arbitration(value) {
+  const resolved = value === null ? invalidNull('mentionArbitration') : value ?? 'ask'
+  if (resolved !== 'ask' && resolved !== 'nearest') {
+    throw pluginError(`dsh-experts: mentionArbitration must be "ask" or "nearest", got ${JSON.stringify(value)}`, 'INVALID_CONFIG')
+  }
+  return resolved
 }
 
 /** matchMode enum: the two supported mention matching semantics. */

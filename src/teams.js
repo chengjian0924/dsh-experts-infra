@@ -182,6 +182,9 @@ export async function loadTeam(resolved, candidate, options = {}) {
     ...(manifest.whenToUse === undefined ? {} : { whenToUse: manifest.whenToUse }),
     invocation: { modelInvocable: true, userInvocable: true },
     source: locator.source,
+    // M5-3: rank travels with the definition so the mention layer can arbitrate
+    // same-term hits across teams deterministically (additive field, no rename).
+    ...(locator.rank === undefined ? {} : { rank: locator.rank }),
     provider: resolved.providerName,
     resourceBase: { kind: 'directory', path: manifest.teamDir },
     content,

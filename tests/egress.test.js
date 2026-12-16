@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createEgressGuard } from '../src/egress.js'
+import { createEgressGuard, createWikiReadPredicate } from '../src/egress.js'
 import { resolveConfig } from '../src/config.js'
 
 function session(id) {
@@ -150,5 +150,38 @@ describe('egress config validation', () => {
     assert.throws(() => resolveConfig({ egressBlockedTools: 'web_search' }), (e) => e.code === 'INVALID_CONFIG')
     assert.throws(() => resolveConfig({ egressBlockedTools: ['ok', ''] }), (e) => e.code === 'INVALID_CONFIG')
     assert.throws(() => resolveConfig({ egressBlockedTools: null }), (e) => e.code === 'INVALID_CONFIG')
+  })
+})
+
+describe('createWikiReadPredicate (separator portability)', () => {
+  // Regression: on Windows `path.join` yields backslashes. The original
+  // ancestor-directory test compared them with '/' only, so the wiki read
+  // gate silently allowed `grep path=<experts dir>` inside expert sessions.
+  const winWiki = 'C:\\Users\\u\\.dsh\\experts\\wiki.md'
+  const posixWiki = '/home/u/.dsh/experts/wiki.md'
+
+  it('matches a windows ancestor directory passed with backslashes', () => {
+    const touches = createWikiReadPredicate(winWiki)
+    assert.equal(touches('grep', { path: 'C:\\Users\\u\\.dsh\\experts', pattern: 'x' }), true)
+    assert.equal(touches('glob', { path: 'C:/Users/u/.dsh/experts/' }), true)
+    assert.equal(touches('bash', { command: 'type C:\\Users\\u\\.dsh\\experts\\wiki.md' }), true)
+  })
+
+  it('matches a posix ancestor directory', () => {
+    const touches = createWikiReadPredicate(posixWiki)
+    assert.equal(touches('grep', { path: '/home/u/.dsh/experts', pattern: 'x' }), true)
+    assert.equal(touches('read', { file_path: '/home/u/.dsh/experts/wiki.md' }), true)
+  })
+
+  it('does not match unrelated directories or shorter basename collisions', () => {
+    const touches = createWikiReadPredicate(posixWiki)
+    assert.equal(touches('read', { file_path: '/home/u/notes.md' }), false)
+    assert.equal(touches('grep', { path: '/home/other' }), false) // not an ancestor (/home/u itself IS one)
+    assert.equal(touches('grep', { pattern: 'wiki.md is old' }), false) // prose, no path context
+  })
+
+  it('is case-insensitive on the basename token (windows is case-preserving)', () => {
+    const touches = createWikiReadPredicate(winWiki)
+    assert.equal(touches('read', { file_path: 'C:\\Users\\u\\.dsh\\experts\\WIKI.md' }), true)
   })
 })

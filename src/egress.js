@@ -128,8 +128,9 @@ const READ_TOOLS = Object.freeze(['read', 'grep', 'glob', 'bash', 'read_image'])
  * Best-effort string matching — documented v1 limitation.
  */
 export function createWikiReadPredicate(wikiFile) {
-  const base = wikiFile.split(/[/\\]/).filter(Boolean).pop() ?? ''
-  const baseRe = base === '' ? null : new RegExp(`(^|[\\\'"]|[\\\\/])${escapeRe(base)}($|[\\"'\s,;]|$)`, 'i')
+  const posixWiki = toPosix(wikiFile)
+  const base = posixWiki.split('/').filter(Boolean).pop() ?? ''
+  const baseRe = base === '' ? null : new RegExp(`(^|[\\\'"]|[/])${escapeRe(base)}($|[\\"'\s,;]|$)`, 'i')
   return function wikiReadToolTouchesFile(toolName, args) {
     if (!READ_TOOLS.includes(toolName)) return false
     let flat
@@ -138,18 +139,27 @@ export function createWikiReadPredicate(wikiFile) {
     } catch {
       return false
     }
-    if (wikiFile !== '' && flat.includes(wikiFile)) return true
-    if (baseRe !== null && baseRe.test(flat.replace(/\\\\/g, '/'))) return true
-    // an argument string that IS the wiki file or one of its ancestor dirs
-    // (grep/glob path=/home/u/experts while the file is .../experts/wiki.md)
+    const flatPosix = toPosix(flat)
+    if (posixWiki !== '' && flatPosix.includes(posixWiki)) return true
+    if (baseRe !== null && baseRe.test(flatPosix)) return true
+    // An argument string that IS the wiki file, CONTAINS it (e.g. a shell command),
+    // or is one of its ancestor directories (e.g. grep/glob path=<experts dir>).
+    // Both sides are separator-normalized: on Windows `path.join` yields backslashes,
+    // so a raw `wikiFile.startsWith(dir + '/')` test silently missed every directory.
     for (const value of stringLeaves(args)) {
-      const trimmed = value.replace(/[\\/]+$/, '')
+      const trimmed = toPosix(value).replace(/\/+$/, '')
       if (trimmed.length < 4) continue
-      if (trimmed === wikiFile || wikiFile.startsWith(trimmed + '/')) return true
+      if (trimmed === posixWiki || posixWiki.startsWith(trimmed + '/') || trimmed.includes(posixWiki)) return true
     }
     return false
   }
 }
+
+/** Normalize separators so gating never depends on the host platform. */
+function toPosix(text) {
+  return String(text).replace(/\\/g, '/')
+}
+
 
 /** Recursive string leaves of the parsed arguments (bounded depth). */
 function* stringLeaves(value, depth = 0) {

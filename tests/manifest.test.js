@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { validateTeam } from '../src/manifest.js'
 import { BASE_MANIFEST, cleanup, tempDir, writeTeam } from './helpers.js'
 
-const WORKFLOWS = { availableWorkflows: ['review'] }
+const WORKFLOWS = { availableWorkflows: ['review', 'advice'] }
 
 describe('validateTeam (happy paths)', () => {
   let root

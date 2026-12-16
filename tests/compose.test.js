@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { composeTeamSkill, FINDINGS_SCHEMA, readWorkflowTemplate } from '../src/compose.js'
+import { composeTeamSkill, FINDINGS_SCHEMA, ADVICE_SCHEMA, readWorkflowTemplate } from '../src/compose.js'
 import { validateTeam } from '../src/manifest.js'
 import { bundledTeamsDir } from '../src/paths.js'
 import { join } from 'node:path'
 
-const WORKFLOWS = { availableWorkflows: ['review'] }
+const WORKFLOWS = { availableWorkflows: ['review', 'advice'] }
 
-async function bundledWebReviewManifest() {
-  return validateTeam(join(bundledTeamsDir(), 'web-review'), WORKFLOWS)
+async function bundledNjcbTeamManifest() {
+  return validateTeam(join(bundledTeamsDir(), 'njcb-digital-banking'), WORKFLOWS)
 }
 
 describe('FINDINGS_SCHEMA', () => {
@@ -31,15 +31,15 @@ describe('FINDINGS_SCHEMA', () => {
   })
 })
 
-describe('composeTeamSkill (bundled web-review)', () => {
+describe('composeTeamSkill (bundled njcb-digital-banking)', () => {
   it('body contains all five mandatory sections and no unresolved placeholders', async () => {
-    const manifest = await bundledWebReviewManifest()
-    const template = await readWorkflowTemplate('review')
+    const manifest = await bundledNjcbTeamManifest()
+    const template = await readWorkflowTemplate(manifest.workflow)
     const body = composeTeamSkill(manifest, template)
-    assert.ok(body.includes('# 专家团：web-review'))
+    assert.ok(body.includes('# 专家团：njcb-digital-banking'))
     assert.ok(body.includes('## 花名册'))
     assert.ok(body.includes('## 专家人设卡（由 lead 在 prompt 中全文注入）'))
-    assert.ok(body.includes('### 专家人设卡：security'))
+    assert.ok(body.includes('### 专家人设卡：director'))
     assert.ok(body.includes('## 升级路由矩阵'))
     assert.ok(body.includes('## 工作流'))
     assert.ok(body.includes('## 团队约定（TEAM.md）'))
@@ -47,8 +47,8 @@ describe('composeTeamSkill (bundled web-review)', () => {
   })
 
   it('uses lead-first dynamic dispatch instead of direct main-agent coordination', async () => {
-    const manifest = await bundledWebReviewManifest()
-    const body = composeTeamSkill(manifest, await readWorkflowTemplate('review'))
+    const manifest = await bundledNjcbTeamManifest()
+    const body = composeTeamSkill(manifest, await readWorkflowTemplate(manifest.workflow))
     assert.ok(body.includes('## 阶段 1：启动 Lead'))
     assert.ok(body.includes('真正的 lead subagent'))
     assert.ok(body.includes('只为确实相关的 specialist 创建 child'))
@@ -59,8 +59,8 @@ describe('composeTeamSkill (bundled web-review)', () => {
   })
 
   it('inlines every persona card inside four-backtick fences', async () => {
-    const manifest = await bundledWebReviewManifest()
-    const body = composeTeamSkill(manifest, await readWorkflowTemplate('review'))
+    const manifest = await bundledNjcbTeamManifest()
+    const body = composeTeamSkill(manifest, await readWorkflowTemplate(manifest.workflow))
     for (const expert of manifest.experts) {
       const card = manifest.cards.get(expert.id).trim()
       assert.ok(body.includes(card), `card of ${expert.id} not inlined verbatim`)
@@ -77,20 +77,43 @@ describe('composeTeamSkill (bundled web-review)', () => {
   })
 
   it('escalation matrix renders rows for every declared escalation', async () => {
-    const manifest = await bundledWebReviewManifest()
-    const body = composeTeamSkill(manifest, await readWorkflowTemplate('review'))
+    const manifest = await bundledNjcbTeamManifest()
+    const body = composeTeamSkill(manifest, await readWorkflowTemplate(manifest.workflow))
     for (const esc of manifest.escalations) {
       assert.ok(body.includes(`| ${esc.from} | ${esc.to} |`))
     }
   })
 
-  it('embeds a JSON-parseable findings schema block', async () => {
-    const manifest = await bundledWebReviewManifest()
+  it('embeds the ADVICE schema for the advice-workflow team', async () => {
+    const manifest = await bundledNjcbTeamManifest() // workflow: advice
+    const body = composeTeamSkill(manifest, await readWorkflowTemplate('advice'))
+    const match = body.match(/```json\n(\{[\s\S]*?\n\})\n```/)
+    assert.notEqual(match, null)
+    assert.deepEqual(JSON.parse(match[1]), ADVICE_SCHEMA)
+  })
+
+  it('wiki read policy toggles with options.wikiReadEnabled', async () => {
+    const manifest = await bundledNjcbTeamManifest()
+    const template = await readWorkflowTemplate('advice')
+    const on = composeTeamSkill(manifest, template, { wikiReadEnabled: true })
+    assert.match(on, /较新条目优先/)
+    assert.match(on, /注明条目日期/)
+    const off = composeTeamSkill(manifest, template, { wikiReadEnabled: false })
+    assert.match(off, /Wiki 知识库当前已停用/)
+    assert.match(off, /一律忽略其内容/)
+    assert.doesNotMatch(off, /较新条目优先/)
+    // default (no options) stays on
+    assert.match(composeTeamSkill(manifest, template), /较新条目优先/)
+  })
+
+  it('still embeds the FINDINGS schema through the review template (compat)', async () => {
+    // 生产路径 template 与 manifest.workflow 始终配对；此处用 review workflow 的清单模拟旧团队
+    const adviceManifest = await bundledNjcbTeamManifest()
+    const manifest = Object.freeze({ ...adviceManifest, workflow: 'review' })
     const body = composeTeamSkill(manifest, await readWorkflowTemplate('review'))
     const match = body.match(/```json\n(\{[\s\S]*?\n\})\n```/)
     assert.notEqual(match, null)
-    const parsed = JSON.parse(match[1])
-    assert.deepEqual(parsed, FINDINGS_SCHEMA)
+    assert.deepEqual(JSON.parse(match[1]), FINDINGS_SCHEMA)
   })
 })
 

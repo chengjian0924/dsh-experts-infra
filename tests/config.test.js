@@ -12,6 +12,20 @@ describe('resolveConfig', () => {
     assert.equal(resolved.includeBundledTeams, true)
   })
 
+  it('wiki keys default as documented', () => {
+    const resolved = resolveConfig({})
+    assert.equal(resolved.wikiEnabled, true)
+    assert.equal(resolved.wikiPath, 'wiki.md')
+    assert.equal(resolved.wikiModel, 'follow')
+    assert.equal(resolved.wikiTriggerScope, 'expert-label')
+    assert.equal(resolved.wikiReadEnabled, true)
+  })
+
+  it('wikiReadEnabled rejects wrong types and null', () => {
+    assert.throws(() => resolveConfig({ wikiReadEnabled: 'yes' }), (e) => e.code === 'INVALID_CONFIG')
+    assert.throws(() => resolveConfig({ wikiReadEnabled: null }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('wikiReadEnabled'))
+  })
+
   it('rejects non-object config', () => {
     for (const bad of [null, 'x', 42, []]) {
       assert.throws(() => resolveConfig(bad), (error) => error.code === 'INVALID_CONFIG')

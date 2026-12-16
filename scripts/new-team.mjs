@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * Scaffold a new expert team from an existing one (default: the bundled
- * web-review example). Writes into a teams root (default: <dshHome>/experts).
+ * njcb-digital-banking example). Writes into a teams root (default: <dshHome>/experts).
  *
  * Usage:
- *   node scripts/new-team.mjs --name my-team [--from web-review] [--root <dir>]
+ *   node scripts/new-team.mjs --name my-team [--from njcb-digital-banking] [--root <dir>]
  */
 
 import { cp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -26,7 +26,7 @@ function usage(code = 1) {
   process.stdout.write(
     'Usage: node scripts/new-team.mjs --name <kebab-team-name> [--from <source-team>] [--root <teams-root-dir>]\n' +
       '  --name  new team name (kebab-case, required)\n' +
-      '  --from  team to copy (default: web-review; bundled teams or a team dir path)\n' +
+      '  --from  team to copy (default: njcb-digital-banking; bundled teams or a team dir path)\n' +
       '  --root  destination teams root (default: <dshHome>/experts, i.e. $DSH_HOME or ~/.dsh)\n',
   )
   process.exit(code)
@@ -63,7 +63,7 @@ function dshHome() {
 }
 
 async function resolveSourceTeam(from) {
-  if (from === undefined) return join(PACKAGE_ROOT, 'teams', 'web-review')
+  if (from === undefined) return join(PACKAGE_ROOT, 'teams', 'njcb-digital-banking')
   if (existsSync(from)) return resolve(from)
   const bundled = join(PACKAGE_ROOT, 'teams', from)
   if (existsSync(bundled)) return bundled

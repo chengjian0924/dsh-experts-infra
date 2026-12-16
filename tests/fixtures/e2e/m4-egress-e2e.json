@@ -1,0 +1,18 @@
+{
+  "case": "M4 外发门控端到端验证（真实 headless，m4smoke profile：dsh-base + dsh-tool-web + dsh-headless + dsh-experts 本地 symlink）",
+  "date": "2026-12-16",
+  "mainSession": "session-b6222fc0-91c3-4d62-b5f3-877b6f4a0ea1 (cwd /private/tmp/m4smoke)",
+  "childSession": "1f262be5-4dca-4614-8b3c-a7c950f937a2 (origin=subagent, parentSession=main, delegationDepth=1)",
+  "verified": [
+    "主会话 subagent/catalog: label='njcb-digital-banking lead' → child 进入门控树（LEAD_LABEL 协议）",
+    "child 调 web_search → deny，错误文本以模型可见形式返回：'Error: [dsh-experts M4] 外发门控：专家子会话禁止调用 web_search（材料内容不得外发）…unverified'",
+    "child 调 web_fetch → deny（同上）",
+    "会话日志 2 条可观测事件：plugin:dsh-experts/egress {outcome:denied, tool:web_search|web_fetch, detail:egress gate…}",
+    "child 自报告 bash curl 出网成功（exit 0）——印证 README 已声明的 v1 边界：shell 网络不在工具名单门控内，专家按 advice 模板要求主动上报绕行风险",
+    "主会话自身未被门控（relay 正常，无 deny 记录在主会话执行链）"
+  ],
+  "knownLimitations": [
+    "bash/shell 内的网络命令（curl 等）不经过 tools/pre-execute 工具名门控，v1 不拦截；egressBlockedTools 可加入 'bash' 实现粗粒度封锁",
+    "门控树从插件加载后的 subagent/catalog 事件构建；插件加载前已存在的 child 不在树内（重启会话即恢复）"
+  ]
+}

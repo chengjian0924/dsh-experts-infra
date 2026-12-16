@@ -74,11 +74,11 @@ describe('discoverTeams', () => {
 
   it('includes the bundled example team at rank 600', async () => {
     const candidates = await discoverTeams(testConfig({ includeBundledTeams: true }), {})
-    const bundled = candidates.find((c) => c.name === 'experts-web-review')
+    const bundled = candidates.find((c) => c.name === 'experts-njcb-digital-banking')
     assert.notEqual(bundled, undefined)
     assert.equal(bundled.rank, 600)
     assert.equal(bundled.source, 'bundled')
-    assert.equal(bundled.locator.teamDir, join(bundledTeamsDir(), 'web-review'))
+    assert.equal(bundled.locator.teamDir, join(bundledTeamsDir(), 'njcb-digital-banking'))
   })
 
   it('a malformed team fails loud with INVALID_TEAM naming the manifest', async () => {

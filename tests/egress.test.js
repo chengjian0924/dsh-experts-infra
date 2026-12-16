@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { createEgressGuard } from '../src/egress.js'
+import { resolveConfig } from '../src/config.js'
+
+function session(id) {
+  const appended = []
+  return { header: { id }, appended, append: (type, data) => appended.push({ type, data }) }
+}
+
+function guard(overrides = {}) {
+  const resolved = resolveConfig({ dshHome: '/home/u', wikiPath: 'wiki.md', ...overrides })
+  return createEgressGuard({ resolved, dshHome: '/home/u' })
+}
+
+function execOf(g, toolName, args, sessionId = 'lead-1') {
+  return { name: toolName, arguments: args, agent: { session: session(sessionId) } }
+}
+
+const catalog = (childId, label) => ({ type: 'subagent/catalog', data: { childId, label } })
+const allow = async () => ({ kind: 'allow' })
+
+describe('egress registry (subagent/catalog lineage)', () => {
+  it('gates lead/expert-labelled children and their descendants, not the main session', () => {
+    const g = guard()
+    const main = session('main')
+    g.onEvent(main, catalog('lead-1', 'njcb-digital-banking lead'))
+    g.onEvent(main, catalog('other-1', 'general helper'))
+    g.onEvent(session('lead-1'), catalog('spec-1', 'njcb-digital-banking expert:director'))
+    g.onEvent(session('other-1'), catalog('nested-1', 'anything at all'))
+    assert.equal(g.isGatedSession('main'), false)
+    assert.equal(g.isGatedSession('lead-1'), true)
+    assert.equal(g.isGatedSession('spec-1'), true) // label-free descendants inside a gated tree
+    assert.equal(g.isGatedSession('other-1'), false)
+    assert.equal(g.isGatedSession('nested-1'), false) // ungated parent: label protocol still applies
+  })
+
+  it('any-subagent scope gates every delegated child', () => {
+    const g = guard({ wikiTriggerScope: 'any-subagent' })
+    g.onEvent(session('main'), catalog('any-1', 'bankApp points'))
+    assert.equal(g.isGatedSession('any-1'), true)
+    assert.equal(g.isGatedSession('main'), false)
+  })
+
+  it('malformed events are ignored, not thrown', () => {
+    const g = guard()
+    for (const bad of [undefined, {}, { type: 'subagent/catalog' }, { type: 'subagent/catalog', data: { childId: 7 } }]) {
+      g.onEvent(session('main'), bad)
+    }
+    g.onEvent(undefined, catalog('x', 'a lead'))
+    assert.equal(g.gatedCount(), 0)
+  })
+})
+
+describe('egress gate (tools/pre-execute)', () => {
+  it('denies blocked web tools inside expert sessions, case-insensitively', async () => {
+    const g = guard()
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    for (const tool of ['web_search', 'web_fetch', 'WEB_SEARCH']) {
+      const decision = await g.onPreExecute(execOf(g, tool, { q: 'x' }, 'lead-1'), allow)
+      assert.equal(decision.kind, 'deny', tool)
+      assert.match(decision.reason, /外发门控/)
+    }
+  })
+
+  it('records one plugin:dsh-experts/egress entry per denial', async () => {
+    const g = guard()
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const s = session('lead-1')
+    await g.onPreExecute({ name: 'web_fetch', arguments: { url: 'https://x' }, agent: { session: s } }, allow)
+    assert.equal(s.appended.length, 1)
+    assert.equal(s.appended[0].type, 'plugin:dsh-experts/egress')
+    assert.equal(s.appended[0].data.outcome, 'denied')
+    assert.equal(s.appended[0].data.tool, 'web_fetch')
+  })
+
+  it('lets the same tools through in non-expert sessions', async () => {
+    const g = guard()
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const mainS = session('main')
+    const decision = await g.onPreExecute({ name: 'web_search', arguments: {}, agent: { session: mainS } }, allow)
+    assert.equal(decision.kind, 'allow') // from next()
+    assert.equal(mainS.appended.length, 0)
+  })
+
+  it('honours a custom blocked list', async () => {
+    const g = guard({ egressBlockedTools: ['bash'] })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const denied = await g.onPreExecute(execOf(g, 'bash', { command: 'curl http://x' }, 'lead-1'), allow)
+    const web = await g.onPreExecute(execOf(g, 'web_search', { q: 'a' }, 'lead-1'), allow)
+    assert.equal(denied.kind, 'deny')
+    assert.equal(web.kind, 'allow')
+  })
+
+  it('fail-open: a broken exec object still reaches next()', async () => {
+    const g = guard()
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const circular = {}
+    circular.self = circular
+    const decision = await g.onPreExecute({ name: 'read', arguments: circular, agent: { session: session('lead-1') } }, allow)
+    assert.equal(decision.kind, 'allow') // our bug must not wedge the pipeline
+  })
+})
+
+describe('egress wiki-read gate (wikiReadEnabled=false hard block)', () => {
+  const wikiPath = '/home/u/experts/wiki.md'
+
+  it('denies expert reads/greps/bash touching the wiki file when reads are disabled', async () => {
+    const g = guard({ wikiReadEnabled: false })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const cases = [
+      ['read', { file_path: wikiPath }],
+      ['grep', { path: '/home/u/experts', pattern: '结论' }],
+      ['bash', { command: `cat ${wikiPath}` }],
+    ]
+    for (const [tool, args] of cases) {
+      const decision = await g.onPreExecute(execOf(g, tool, args, 'lead-1'), allow)
+      assert.equal(decision.kind, 'deny', tool)
+      assert.match(decision.reason, /wiki 知识库已停用/)
+    }
+  })
+
+  it('leaves other files and other sessions alone', async () => {
+    const g = guard({ wikiReadEnabled: false })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const other = await g.onPreExecute(execOf(g, 'read', { file_path: '/tmp/report.md' }, 'lead-1'), allow)
+    assert.equal(other.kind, 'allow')
+    const mainRead = await g.onPreExecute(execOf(g, 'read', { file_path: wikiPath }, 'main'), allow)
+    assert.equal(mainRead.kind, 'allow') // main session (the user) keeps wiki access
+  })
+
+  it('allows wiki reads inside expert sessions when the switch stays on', async () => {
+    const g = guard({ wikiReadEnabled: true })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const decision = await g.onPreExecute(execOf(g, 'read', { file_path: wikiPath }, 'lead-1'), allow)
+    assert.equal(decision.kind, 'allow')
+  })
+})
+
+describe('egress config validation', () => {
+  it('defaults: enabled with the documented web tool blacklist', () => {
+    const resolved = resolveConfig({})
+    assert.equal(resolved.egressEnabled, true)
+    assert.deepEqual(resolved.egressBlockedTools, ['web_search', 'web_fetch'])
+  })
+
+  it('rejects wrong types loudly', () => {
+    assert.throws(() => resolveConfig({ egressEnabled: 'yes' }), (e) => e.code === 'INVALID_CONFIG')
+    assert.throws(() => resolveConfig({ egressEnabled: null }), (e) => e.code === 'INVALID_CONFIG')
+    assert.throws(() => resolveConfig({ egressBlockedTools: 'web_search' }), (e) => e.code === 'INVALID_CONFIG')
+    assert.throws(() => resolveConfig({ egressBlockedTools: ['ok', ''] }), (e) => e.code === 'INVALID_CONFIG')
+    assert.throws(() => resolveConfig({ egressBlockedTools: null }), (e) => e.code === 'INVALID_CONFIG')
+  })
+})

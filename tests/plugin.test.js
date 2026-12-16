@@ -4,6 +4,7 @@ import { apply } from '../src/index.js'
 
 function fakeContext() {
   const registrations = []
+  const listeners = []
   const ctx = {
     skills: {
       registerProvider(create) {
@@ -11,8 +12,17 @@ function fakeContext() {
         registrations.push(provider)
       },
     },
+    workingDirectory: { get: () => undefined },
+    llm: { stream: async function* () {} },
+    llm: { stream: async function* () {} },
+    llm: { stream: async function* () {} },
+    logger: { warn() {} },
+    on(event, handler) {
+      listeners.push({ event, handler })
+      return () => {}
+    },
   }
-  return { ctx, registrations }
+  return { ctx, registrations, listeners }
 }
 
 describe('apply (plugin entry)', () => {
@@ -37,14 +47,38 @@ describe('apply (plugin entry)', () => {
     assert.equal(registrations.length, 0)
   })
 
+  it('wiki enabled wires a session/event listener; missing ctx.llm.stream fails loud', () => {
+    const { ctx, listeners } = fakeContext()
+    apply(ctx, {})
+    assert.ok(listeners.some((l) => l.event === 'session/event'))
+
+    const noLlm = fakeContext()
+    delete noLlm.ctx.llm
+    assert.throws(() => apply(noLlm.ctx, {}), (error) => error.code === 'MODEL_UNAVAILABLE')
+
+    // egress (on by default) also rides session/event for subagent lineage,
+    // so only turning BOTH off removes the shared dispatcher listener.
+    const { ctx: offCtx, listeners: offListeners } = fakeContext()
+    apply(offCtx, { wikiEnabled: false, egressEnabled: false })
+    assert.ok(!offListeners.some((l) => l.event === 'session/event'))
+    assert.ok(!offListeners.some((l) => l.event === 'tools/pre-execute'))
+  })
+
+  it('egress enabled wires tools/pre-execute and keeps the event dispatcher', () => {
+    const { ctx, listeners } = fakeContext()
+    apply(ctx, { wikiEnabled: false, egressEnabled: true })
+    assert.ok(listeners.some((l) => l.event === 'tools/pre-execute'))
+    assert.ok(listeners.some((l) => l.event === 'session/event'))
+  })
+
   it('list() surfaces the bundled team end-to-end through the provider closure', async () => {
     const { ctx, registrations } = fakeContext()
     apply(ctx, { includeDefaultRoots: false, includeBundledTeams: true })
     const candidates = await registrations[0].list({ cwd: undefined })
-    const bundled = candidates.find((c) => c.name === 'experts-web-review')
+    const bundled = candidates.find((c) => c.name === 'experts-njcb-digital-banking')
     assert.notEqual(bundled, undefined)
     const definition = await registrations[0].get(bundled, {})
-    assert.ok(definition.content.includes('# 专家团：web-review'))
+    assert.ok(definition.content.includes('# 专家团：njcb-digital-banking'))
     assert.equal(definition.provider, 'dsh-experts')
   })
 })

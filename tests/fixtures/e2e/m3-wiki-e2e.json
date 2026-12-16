@@ -1,0 +1,28 @@
+{
+  "case": "M3 会话总结 -> LLM Wiki 端到端验证",
+  "date": "2026-12-15",
+  "harness": "dsh 0.3.0-rc.1 headless profile（~/.dsh/profiles/headless，dsh-experts 以 symlink 装载；本包 cordis.patch.yml 修复 mentionAliases 重复键后 bundle 正常加载）",
+  "prompt": "headless @数字银行管理部专家 部门计划推进手机银行适老化改造，请给出三条最优先的要点建议，保持简短。",
+  "session": "session-c2764544-f0b0-4423-b77c-0129111e5975 (cwd /private/tmp)",
+  "verified": [
+    "M1 注入块出现 1 次（source.kind=agent-inject，@别名命中 njcb-digital-banking）",
+    "主会话 subagent/catalog: label='njcb-digital-banking lead'（模板规定的 description 标注通道，映射 tool-subagent 的 args.description -> catalog label）",
+    "model/selection 事件存在于 child 会话（provider=deepseek-official, model=deepseek-flash），wiki follow 模式取用会话选型的机制与真实事件结构一致",
+    "turn/end reason.kind=completed 后 tracker 触发 LLM 总结 -> 脱敏自检通过 -> 追加落盘 /tmp/m3wiki/wiki.md（1635 bytes，1 条记录，无重复）",
+    "落盘内容结构：问题/材料(无引用记为对话)/结论建议(结构化) —— 符合 renderWikiSection 模板"
+  ],
+  "artifact_sha256": "see wiki_md below",
+  "wiki_md": "# 个人 LLM Wiki · 专家交互记录\n\n> 由 dsh-experts（M3）自动生成：每次专家派遣回合结束后追加。材料只记引用，不含敏感原文。\n\n## 2026-12-15 09:55 · njcb-digital-banking 团队 · turn 1\n\n- 会话：`session-c2764544-f0b0-4423-b77c-0129111e5975`\n\n### 问题\n\nheadless @数字银行管理部专家 部门计划推进手机银行适老化改造，请给出三条最优先的要点建议，保持简短。\n\n### 材料\n\n_本轮无材料引用（对话内容）。_\n\n### 结论/建议\n\n### 结论\n- 适老化优先做三件事：精简主流程、人工兜底与反诈、按有效完成情况评估。\n- 建议聚焦转账、缴费、查询等 3–5 个高频场景，流程压缩到 3 步内。\n- 简化模式与原版可一键切换，原版保留。\n- 专家仅口头判断，材料未提交，结论需人工复核。\n\n### 依据\n- 以流程完成率而非字体放大作为验收标准。\n- 一键转人工（免多层菜单，支持语音、视频、亲属陪同授权）可兜底。\n- 大额或可疑交易延时到账、人工核实，并与现有反诈规则打通。\n- 指标含简化模式月活占比、业务完成率、完成时长、转人工率、投诉数、反诈拦截数、单笔成本。\n\n### 风险\n- 将界面上线当成效，核心流程断点未解。\n- 老年客户信息与亲属代办须满足授权、脱敏与合规边界。\n- 客户分层、适老版现状、监管条款口径均待核实。\n\n### 待办\n- 人工复核客户分层、现状与监管条款口径。\n- 合规确认亲属代办与授权边界。\n- 设定季度继续、调整或停止的决策节点。\n",
+  "subagent_catalog_event": {
+    "type": "subagent/catalog",
+    "seq": 27,
+    "data": {
+      "version": 3,
+      "childId": "636e8a15-3d64-4c5f-93aa-fad46594f641",
+      "mode": "continuable",
+      "label": "njcb-digital-banking lead",
+      "name": "njcb-digital-banking-lead"
+    }
+  },
+  "notes": "上一轮失败原因留档：headless 报 'skipping profile bundle dsh-experts' 因旧 cordis.patch.yml 的 !!js ({...}) 流式映射不被 harness YAML 解析且 mention 键重复；已改为 block mapping。"
+}

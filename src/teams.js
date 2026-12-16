@@ -166,7 +166,7 @@ export async function loadTeam(resolved, candidate, options = {}) {
   const availableWorkflows = await listWorkflows()
   const manifest = await validateTeam(locator.teamDir, { availableWorkflows })
   const template = await readWorkflowTemplate(manifest.workflow)
-  const content = composeTeamSkill(manifest, template)
+  const content = composeTeamSkill(manifest, template, { wikiReadEnabled: resolved.wikiReadEnabled })
   return {
     name: `experts-${manifest.name}`,
     description: manifest.description,

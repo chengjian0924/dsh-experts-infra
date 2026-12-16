@@ -1,0 +1,499 @@
+/**
+ * M3 — expert-turn summaries appended to the personal LLM Wiki.
+ *
+ * Detection is event-driven (docs/seams.md §3): a main-session turn that
+ * settled at least one `subagent` tool call whose description matches the
+ * team lead/expert label protocol (`<team> lead` / `<team> expert:<id>`,
+ * the stable tag defined by the workflow templates) counts as an expert
+ * interaction. On `turn/end` (reason completed) the tracker issues ONE
+ * independent small request through the injected llm (never entering any
+ * session log, auto-review precedent) and appends a redacted markdown
+ * section to the wiki file.
+ *
+ * Hard rules:
+ * - idempotency: `(sessionId, turn)` settles at most one section ever;
+ * - redaction: prompt-level prohibition plus pre-write pattern validation;
+ *   a violation REJECTS the write (never a partial leak);
+ * - isolation: every failure path is swallowed into a log line + a
+ *   `plugin:dsh-experts/wiki` session record; the main turn is never blocked;
+ * - serialization: appends run through one in-process queue (no interleave).
+ */
+
+import { appendFile, mkdir, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
+import { pluginError } from './errors.js'
+
+/* ---------------------------- redaction ------------------------------ */
+
+/**
+ * Built-in sensitive patterns for the banking scenario. Matching is on the
+ * SUMMARY text about to be written; violations are reported by NAME only —
+ * matched原文 never reaches logs or session events.
+ */
+export const DEFAULT_REDACTIONS = Object.freeze([
+  { name: 'id-card', source: '(?<![0-9Xx])\\d{17}[0-9Xx](?![0-9Xx])' },
+  { name: 'phone-cn', source: '(?<!\\d)1[3-9]\\d{9}(?!\\d)' },
+  { name: 'bank-card', source: '(?<!\\d)\\d{16,19}(?!\\d)' },
+  { name: 'bank-card-spaced', source: '\\d{4}(?:[ -]\\d{4}){3,4}' },
+  { name: 'credential-assignment', source: '(?:密码|口令|api[_ -]?key|token|密钥|账号|卡号)\\s*[:：=]\\s*\\S{4,}', 'flags': 'i' },
+])
+
+function compilePatterns(extra = []) {
+  const compiled = DEFAULT_REDACTIONS.map((p) => ({ name: p.name, re: new RegExp(p.source, p.flags ?? '') }))
+  for (const [index, source] of extra.entries()) {
+    let re
+    try {
+      re = new RegExp(source, 'i')
+    } catch (cause) {
+      throw pluginError(`dsh-experts: wikiRedactPatterns[${index}] is not a valid regex: ${source}`, 'INVALID_CONFIG', { cause })
+    }
+    compiled.push({ name: `custom-${index + 1}`, re })
+  }
+  return compiled
+}
+
+/**
+ * Validate summary text against the redaction set.
+ * @returns `{ allowed, violations: string[] }` — violation NAMES only, never matches.
+ */
+export function redactCheck(text, patterns) {
+  const violations = []
+  for (const { name, re } of patterns) {
+    if (re.test(text)) violations.push(name)
+  }
+  return { allowed: violations.length === 0, violations }
+}
+
+/* ----------------------------- rendering ----------------------------- */
+
+const WIKI_HEADER = [
+  '# 个人 LLM Wiki · 专家交互记录',
+  '',
+  '> 由 dsh-experts（M3）自动生成：每次专家派遣回合结束后追加。材料只记引用，不含敏感原文。',
+  '',
+].join('\n')
+
+/**
+ * Render one wiki section. `facts` are already-materialized strings/arrays;
+ * the summary text (LLM output) arrives via `summary`.
+ */
+export function renderWikiSection(entry) {
+  const lines = [
+    `## ${entry.time} · ${entry.teamLabel || '专家团队'} · turn ${entry.turn}`,
+    '',
+    `- 会话：\`${entry.sessionId}\``,
+    '',
+    '### 问题',
+    '',
+    entry.question || '_未捕获_',
+    '',
+    '### 材料',
+    '',
+  ]
+  if (entry.materials.length === 0) lines.push('_本轮无材料引用（对话内容）。_')
+  else for (const m of entry.materials) lines.push(`- ${m}`)
+  lines.push('', '### 结论/建议', '', entry.summary.trim(), '')
+  if (entry.todos && entry.todos.length > 0) {
+    lines.push('### 待办', '')
+    for (const t of entry.todos) lines.push(`- [ ] ${t}`)
+    lines.push('')
+  }
+  return lines.join('\n')
+}
+
+/**
+ * Extract the material file references (paths only) from a turn's user
+ * messages: harness mention/file blocks plus any `@/abs-or-rel/path.ext` style
+ * references in the prompt text. Content is never copied.
+ */
+export function extractMaterials(messages) {
+  const found = new Set()
+  for (const message of messages) {
+    for (const block of message.content ?? []) {
+      if (block.type === 'file' || block.type === 'image') {
+        const ref = block.path ?? block.url ?? block.name
+        if (typeof ref === 'string' && ref !== '') found.add(`附件引用：${ref}`)
+      }
+      if (block.type !== 'text') continue
+      for (const match of block.text.matchAll(/(?:^|[\s(（])@([/~][^\s)），,，;；]{3,}|[^\s@()（）]{1,60}?\.(?:md|txt|docx?|xlsx?|pptx?|pdf|json|csv|png|jpe?g))/gi)) {
+        found.add(`材料引用：${match[1]}`)
+      }
+    }
+  }
+  return [...found].slice(0, 20)
+}
+
+/* ---------------------------- wiki writer ---------------------------- */
+
+/** Resolve `wikiPath`: absolute or ~-prefixed; empty => <dshHome>/experts/wiki.md. */
+export function resolveWikiPath(wikiPath, dshHome) {
+  const raw = wikiPath.trim()
+  if (raw === '') return join(dshHome, 'experts', 'wiki.md')
+  if (raw === '~') return join(homedir(), 'wiki.md')
+  if (raw.startsWith('~/')) return join(homedir(), raw.slice(2))
+  if (raw === '.' || raw === '..' || raw.startsWith('./') || raw.startsWith('../')) return join(dshHome, 'experts', raw)
+  if (/^([A-Za-z]:[\\/]|\/)/.test(raw)) return raw // absolute (posix or windows drive)
+  return join(dshHome, 'experts', raw) // bare relative: anchor under the dsh home
+}
+
+/**
+ * Create the serialized appender for one wiki file. Node fs has no lock primitive;
+ * a single process serializes through a promise chain. Cross-process contention
+ * (two dsh sessions writing) can still interleave appends — documented v1 limitation
+ * (wiki path is per-user by default, one interactive session per user profile).
+ */
+export function createWikiAppender(path) {
+  let queue = Promise.resolve()
+  let headerEnsured = false
+  function task(fn) {
+    const run = queue.then(fn, fn)
+    queue = run.catch(() => undefined)
+    return run
+  }
+  return {
+    get queue() {
+      return queue
+    },
+    append(section) {
+      return task(async () => {
+        await mkdir(dirname(path), { recursive: true })
+        if (!headerEnsured) {
+          const { readFile, stat } = await import('node:fs/promises')
+          let exists = true
+          try {
+            const info = await stat(path)
+            exists = info.size > 0
+          } catch {
+            exists = false
+          }
+          if (!exists) await writeFile(path, WIKI_HEADER, 'utf8')
+          headerEnsured = true
+        }
+        await appendFile(path, '\n' + section, 'utf8')
+      })
+    },
+  }
+}
+
+/* --------------------------- llm small call -------------------------- */
+
+/** Minimal stream-to-text reader: collects the final text block, errors on abort/failure. */
+export async function readStreamText(stream) {
+  let text = ''
+  let finished = false
+  for await (const chunk of stream) {
+    if (chunk.type === 'text-delta') text += chunk.text
+    else if (chunk.type === 'block-end' && chunk.block?.type === 'text') text = chunk.block.text
+    else if (chunk.type === 'finish') {
+      finished = true
+      const kind = chunk.reason?.kind
+      if (kind === 'error' || kind === 'aborted') {
+        const failure = chunk.reason.failure ?? {}
+        throw pluginError(`wiki: summary stream ended with ${kind}: ${failure.message ?? failure.code ?? 'unknown'}`, 'WIKI_FAILED')
+      }
+    }
+  }
+  if (!finished) throw pluginError('wiki: summary stream produced no terminal finish', 'WIKI_FAILED')
+  return text.trim()
+}
+
+/**
+ * Build the summary request options. `provider`/`model` come from the caller's
+ * selection; the prompt hard-prohibits sensitive原文 (layer 1 of redaction).
+ */
+export function buildSummaryOptions({ provider, model, maxTokens, sessionId, signal, facts }) {
+  const system = [
+    '你是会议记录员。基于给定的一轮专家交互材料，输出一节 Markdown 总结，供个人知识库复用。',
+    '严格遵守：',
+    '1. 禁止出现任何客户姓名、账号、证件号、卡号、手机号、密钥等敏感信息原文；需要提及时写脱敏统计（如"客户A"、"证件号已脱敏"）。',
+    '2. 材料只写引用与要点，不拷贝长段原文。',
+    '3. 输出恰好四个小节，标题固定为：### 结论 / ### 依据 / ### 风险 / ### 待办；每节 1-4 条要点，总字数不超过 300 字。',
+    '4. 没有内容的节写"无"。只输出这四节，不要寒暄。',
+  ].join('\n')
+  const user = [
+    '【用户问题】', facts.question || '（未捕获）',
+    '', '【材料引用】', facts.materials.length > 0 ? facts.materials.join('\n') : '（无）',
+    '', '【专家最终回复】', facts.finalText || '（未捕获）',
+  ].join('\n')
+  return {
+    provider,
+    model,
+    system,
+    messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+    maxTokens,
+    temperature: 0.2,
+    sessionId,
+    purpose: 'dsh-experts-wiki',
+    signal,
+  }
+}
+
+/* ---------------------------- turn tracker --------------------------- */
+
+const SETTLED_LIMIT = 256
+export const LEAD_LABEL = /^([a-z0-9]+(?:-[a-z0-9]+)*)\s+(?:lead|expert:\S+)$/
+
+function turnKey(sessionId, turn) {
+  return `${sessionId}:${turn}`
+}
+
+/**
+ * Create the `session/event` listener state machine.
+ *
+ * @param services - `{ resolved, dshHome, llm: {stream}, logger, model,
+ *   now?, signalFactory? }`; `model()` must return `{provider, model}` or
+ *   undefined; returns `{ onEvent, settledCount }`.
+ */
+export function createWikiTracker(services) {
+  const { resolved, llm, logger } = services
+  const dshHome = services.dshHome ?? join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), '')
+  const now = services.now ?? (() => new Date())
+  const patterns = compilePatterns(resolved.wikiRedactPatterns)
+  const path = resolveWikiPath(resolved.wikiPath, dshHome)
+  const appender = createWikiAppender(path)
+  const settled = new Set() // (sessionId, turn) idempotency keys
+  let warnedNoModel = false
+
+  const state = new Map() // sessionId -> current turn record
+  const liveModel = new Map() // sessionId -> last durable model/selection {provider, model}
+
+  function settleSize() {
+    return settled.size
+  }
+  function rememberSettled(key) {
+    if (settled.size >= SETTLED_LIMIT) settled.delete(settled.values().next().value)
+    settled.add(key)
+  }
+
+  function recordWikiEvent(session, outcome, facts = {}) {
+    try {
+      session.append(`plugin:dsh-experts/wiki`, { outcome, ...facts, time: now().getTime?.() ?? Date.now() })
+    } catch {
+      // observability must never break the turn (append may be unavailable on some session views)
+    }
+  }
+
+  function expertCallIn(data) {
+    for (const block of data.message?.content ?? []) {
+      if (block.type !== 'tool-call') continue
+      if (block.name !== 'subagent') continue
+      let description = ''
+      try {
+        description = String(JSON.parse(block.arguments ?? '{}').description ?? '')
+      } catch {
+        continue
+      }
+      if (resolved.wikiTriggerScope === 'any-subagent') return { label: description || 'subagent' }
+      const match = LEAD_LABEL.exec(description)
+      if (match !== null) return { label: `${match[1]} 团队`, description }
+    }
+    return undefined
+  }
+
+  async function runSummary(session, rec) {
+    const sessionIdKey = String(session?.header?.id ?? '')
+    const selection = resolved.wikiModel !== '' && resolved.wikiModel !== 'follow'
+      ? splitModel(resolved.wikiModel, liveModel.get(sessionIdKey)?.provider)
+      : liveModel.get(sessionIdKey) ?? services.model?.()
+    const provider = selection?.provider
+    const model = selection?.model
+    if (provider === undefined || model === undefined) {
+      if (!warnedNoModel) {
+        warnedNoModel = true
+        logger?.warn?.('dsh-experts: wiki summary skipped (no model selection available yet; configure wikiModel as "provider/model" to pin one)')
+      }
+      recordWikiEvent(session, 'skipped-no-model', { turn: rec.turn })
+      return
+    }
+    const key = turnKey(session.header.id, rec.turn)
+    try {
+      const signal = services.signalFactory?.(resolved.wikiTimeoutMs) ?? AbortSignal.timeout(resolved.wikiTimeoutMs)
+      const options = buildSummaryOptions({
+        provider,
+        model,
+        maxTokens: resolved.wikiMaxTokens,
+        sessionId: session.header.id,
+        signal,
+        facts: rec,
+      })
+      const summary = await readStreamText(llm.stream(options))
+      const check = redactCheck(summary, patterns)
+      if (!check.allowed) {
+        logger?.warn?.(`dsh-experts: wiki write REJECTED for turn ${key} by redaction rules: ${check.violations.join(', ')}`)
+        recordWikiEvent(session, 'rejected-redaction', { turn: rec.turn, violations: check.violations })
+        rememberSettled(key) // a rejected summary is still a settled attempt; retried only next turn
+        return
+      }
+      const time = formatLocalTimestamp(now())
+      const section = renderWikiSection({
+        time,
+        sessionId: String(session.header.id),
+        turn: rec.turn,
+        teamLabel: rec.teamLabel,
+        question: clip(rec.question, 400),
+        materials: rec.materials,
+        summary,
+        todos: rec.todos ?? [],
+      })
+      await appender.append(section)
+      rememberSettled(key)
+      recordWikiEvent(session, 'written', { turn: rec.turn, bytes: section.length })
+    } catch (error) {
+      logger?.warn?.(`dsh-experts: wiki summary failed for turn ${key} (main turn unaffected): ${String(error)}`)
+      recordWikiEvent(session, 'failed', { turn: rec.turn })
+    }
+  }
+
+  function onEvent(session, event) {
+    try {
+      const header = session?.header
+      if (header === undefined) return
+      if (header.origin === 'subagent' || header.parentSession !== undefined) return // main sessions only
+      const sessionId = header.id
+      const data = event?.data ?? {}
+      if (event.type === 'model/selection') {
+        if (typeof data.provider === 'string' && typeof data.model === 'string') {
+          liveModel.set(sessionId, { provider: data.provider, model: data.model })
+          services.lastModel = liveModel.get(sessionId)
+        }
+        return
+      }
+      if (event.type === 'turn/start') {
+        state.set(sessionId, { turn: data.turn, question: '', materials: [], teamLabel: '', lastText: '' })
+        return
+      }
+      const rec = state.get(sessionId)
+      if (rec === undefined || rec.turn !== data.turn && event.type !== 'turn/end' && event.type !== 'user/message') {
+        // stale or missing record: only surface events below may still belong to an open turn
+      }
+      if (event.type === 'user/message') {
+        const current = state.get(sessionId) ?? (rec ?? undefined)
+        if (current === undefined) return
+        const sourceKind = data.source?.kind
+        if (sourceKind === 'user') {
+          const text = (data.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim()
+          if (text !== '') current.question = current.question === '' ? text : `${current.question}\n${text}`
+          current.materials = extractMaterials([data])
+        }
+        return
+      }
+      if (event.type === 'assistant/message') {
+        if (data.turn !== rec?.turn) return
+        const hit = expertCallIn(data)
+        if (hit !== undefined && rec.teamLabel === '') rec.teamLabel = hit.label
+        const text = (data.message?.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim()
+        if (text !== '') rec.lastText = text
+        return
+      }
+      if (event.type === 'turn/end') {
+        if (rec === undefined) return
+        state.delete(sessionId)
+        const key = turnKey(sessionId, rec.turn)
+        if (settled.has(key)) return // idempotency: never double-write one turn
+        if (data.reason?.kind !== 'completed') return
+        if (rec.teamLabel === '' && resolved.wikiTriggerScope === 'expert-label') return // no expert dispatch this turn
+        rec.finalText = rec.lastText
+        void runSummary(session, rec) // fire-and-forget: never blocks or rejects the turn
+      }
+    } catch (error) {
+      logger?.warn?.(`dsh-experts: wiki tracker ignored an event: ${String(error)}`)
+    }
+  }
+
+  return { onEvent, settleSize, appender, path, redactionPatterns: patterns }
+}
+
+/** "YYYY-MM-DD HH:mm" in the machine's local timezone (host writes are local). */
+export function formatLocalTimestamp(date) {
+  if (date === null || date === undefined || typeof date.getTime !== 'function') return String(date)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** Split "provider/model" or bare "model" (bare falls back to the live provider). */
+export function splitModel(value, fallbackProvider) {
+  const slash = value.indexOf('/')
+  if (slash > 0) return { provider: value.slice(0, slash), model: value.slice(slash + 1) }
+  return fallbackProvider === undefined ? undefined : { provider: fallbackProvider, model: value }
+}
+
+/* ------------------------- wiki reading (archive) -------------------- */
+
+/**
+ * Split a wiki file into its preamble and `## ` sections. Sections keep their
+ * raw text (headers included) so manual edits round-trip losslessly; the
+ * `{time, team, turn}` fields are best-effort parses of the section header
+ * produced by renderWikiSection and are undefined for hand-written sections.
+ */
+export function parseWikiSections(text) {
+  const lines = text.split('\n')
+  const preamble = []
+  const sections = []
+  let current
+  for (const line of lines) {
+    if (/^##(?!#)\s/.test(line)) {
+      if (current !== undefined) sections.push(finishSection(current))
+      current = { header: line, body: [] }
+    } else if (current === undefined) {
+      preamble.push(line)
+    } else {
+      current.body.push(line)
+    }
+  }
+  if (current !== undefined) sections.push(finishSection(current))
+  return { preamble: preamble.join('\n').replace(/\n+$/, ''), sections }
+}
+
+function finishSection({ header, body }) {
+  const raw = [header, ...body].join('\n').replace(/\n+$/, '') + '\n'
+  const match = /^##\s*(\d{4}-\d{2}-\d{2})[^(·]*?(?:·\s*([^·]+?)\s*)?(?:·\s*turn\s+(\d+))?\s*$/.exec(header)
+  return {
+    raw,
+    ...(match?.[1] !== undefined ? { time: match[1] } : {}),
+    ...(match?.[2] !== undefined ? { team: match[2] } : {}),
+    ...(match?.[3] !== undefined ? { turn: Number(match[3]) } : {}),
+  }
+}
+
+/** Rebuild a wiki document; byte-identical to the input when untouched. */
+export function renderWikiSections(preamble, sections) {
+  const head = preamble.length === 0 ? '' : `${preamble}\n`
+  return `${head}\n${sections.map((s) => s.raw).join('\n')}`
+}
+
+/**
+ * Keep the live wiki bounded: move all but the newest `keep` sections into a
+ * dated archive file (append-only too). Returns null when there is nothing to
+ * archive; otherwise `{ archived, kept, archivePath }` and the caller rewrites
+ * the live file with `text`. Manual hand-written sections count as sections.
+ */
+export async function archiveWiki(text, keep, opts = {}) {
+  if (!Number.isInteger(keep) || keep < 1) {
+    throw pluginError(`dsh-experts: archiveWiki keep must be a positive integer, got ${keep}`, 'INVALID_CONFIG')
+  }
+  const { preamble, sections } = parseWikiSections(text)
+  if (sections.length <= keep) return null
+  const moved = sections.slice(0, sections.length - keep)
+  const kept = sections.slice(sections.length - keep)
+  const now = opts.now ?? (() => new Date())
+  const dir = opts.archiveDir ?? dirname(opts.path ?? join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'experts', 'wiki.md'))
+  const stamp = formatLocalTimestamp(now()).slice(0, 10)
+  let archivePath = join(dir, `wiki-archive-${stamp}.md`)
+  let previous = ''
+  try {
+    previous = await readFile(archivePath, 'utf8')
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+  if (previous === '') {
+    previous = `# 个人 LLM Wiki · 归档 ${stamp}\n\n> 由 scripts/wiki-archive.mjs 从 wiki.md 移入的最旧条目（只追加，不删除）。\n`
+    await mkdir(dir, { recursive: true })
+  }
+  await appendFile(archivePath, '\n' + moved.map((s) => s.raw).join('\n'), 'utf8')
+  return { text: renderWikiSections(preamble, kept), archived: moved.length, kept: kept.length, archivePath }
+}
+
+function clip(text, max) {
+  return text.length <= max ? text : text.slice(0, max) + '……'
+}

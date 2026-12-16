@@ -12,3 +12,28 @@
         dshHome: !!js process.env.DSH_HOME?.trim() || undefined
         teamDirs: !!js (process.env.DSH_EXPERTS_TEAM_DIRS || '').split(/[;,]/).map((s) => s.trim()).filter(Boolean)
         includeBundledTeams: !!js process.env.DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS !== '0'
+        # M1 @专家文本检测（docs/seams.md：bundle 装载路径已端到端验证）
+        mentionEnabled: !!js process.env.DSH_EXPERTS_MENTION !== '0'
+        mentionMatchMode: !!js process.env.DSH_EXPERTS_MENTION_MODE?.trim() || 'exact'
+        # 显式别名 -> 团队名（词典同时自动覆盖技能名/团队名/专家 id/人设卡括注头衔）
+        mentionAliases:
+          数字银行管理部专家: njcb-digital-banking
+          数智部专家: njcb-digital-banking
+          数字银行管理部: njcb-digital-banking
+        mentionExtraTerms: !!js (process.env.DSH_EXPERTS_MENTION_EXTRA_TERMS || '').split(/[,;]/).map((s) => s.trim()).filter(Boolean)
+        mentionRenderBody: !!js process.env.DSH_EXPERTS_MENTION_RENDER_BODY !== '0'
+        # M3 会话总结 -> LLM Wiki（默认写 <dshHome>/experts/wiki.md，先脱敏后落盘）
+        wikiEnabled: !!js process.env.DSH_EXPERTS_WIKI !== '0'
+        # 读取端开关：false 时团队工作流被指示忽略材料中的 wiki 文件（写端不受影响）
+        wikiReadEnabled: !!js process.env.DSH_EXPERTS_WIKI_READ !== '0'
+        wikiPath: !!js process.env.DSH_EXPERTS_WIKI_PATH?.trim() || 'wiki.md'
+        wikiModel: !!js process.env.DSH_EXPERTS_WIKI_MODEL?.trim() || 'follow'
+        wikiMaxTokens: !!js Number(process.env.DSH_EXPERTS_WIKI_MAX_TOKENS || 600)
+        wikiMaxTranscriptChars: !!js Number(process.env.DSH_EXPERTS_WIKI_MAX_CHARS || 16000)
+        wikiTimeoutMs: !!js Number(process.env.DSH_EXPERTS_WIKI_TIMEOUT_MS || 30000)
+        wikiTriggerScope: !!js process.env.DSH_EXPERTS_WIKI_SCOPE?.trim() || 'expert-label'
+        wikiRedactPatterns: !!js (process.env.DSH_EXPERTS_WIKI_REDACT || '').split(/[,;]/).map((s) => s.trim()).filter(Boolean)
+        # M4 外发门控：专家子会话树（subagent/catalog 血缘）内禁用名单工具
+        egressEnabled: !!js process.env.DSH_EXPERTS_EGRESS !== '0'
+        egressBlockedTools: !!js (process.env.DSH_EXPERTS_EGRESS_BLOCKED || 'web_search,web_fetch').split(/[,;]/).map((s) => s.trim()).filter(Boolean)
+

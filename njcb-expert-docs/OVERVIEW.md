@@ -1,0 +1,87 @@
+# NJCB 专家插件 · 需求与开发整理总览
+
+- 整理日期：2026-12-15
+- 来源：`REQUIREMENTS.md`（需求定稿 v1）+ `DEVELOPMENT.md`（开发计划）
+- 基座：dsh-experts fork（远程 `chengjian0924/dsh-experts-infra`），宿主 njcb-harness **零改动**
+- 交付形态：外部 plugin bundle，团队数据纯数据目录，`dsh plugin install github:chengjian0924/dsh-experts-infra`
+
+## 一、一句话目标
+
+用户提交业务材料 → `@专家` / `/experts-<团队>` 触发专家团队（lead + specialist）给出结构化建议 →
+回合结束自动把总结（脱敏后）追加写入个人 LLM Wiki（纯 Markdown）→ 后续会话 `@wiki.md` 复用。
+
+## 二、三条核心诉求 → 模块映射
+
+| 诉求 | 需求条目 | 开发模块 | 状态 |
+|---|---|---|---|
+| 材料 → 专业建议 | FR1 团队定义 / FR3 工作流 | M2 advice 模板、M6 NJCB 阵容 | ✅ 已完成（内置单专家团队 + advice 模板） |
+| 交互总结入 wiki | FR4 | M3 wiki 引擎 | ✅ 已完成（含真实 headless 端到端验证） |
+| `@XX专家` 调用 | FR2 | M1 mention 检测 | ✅ 已完成（headless 端到端验证，见 tests/fixtures/e2e/） |
+| （合规）材料不外发 | FR3/M4 | M4 外发门控 | ✅ 已完成（含 e2e 证据 tests/fixtures/e2e/m4-egress-e2e.json） |
+| 知识复用 | FR5 | 无（走现有 @file） | v1 零开发 |
+| 安装管理 | FR6 | 无（bundle 机制已有） | 已可用 |
+
+## 三、开发模块速查
+
+| 模块 | 优先级 | 新增文件 | 关键 Config | 核心要点 |
+|---|---|---|---|---|
+| M1 @专家文本检测 | P0 ✅ | `src/mention.js` | `mention.enabled` / `matchMode` / `requireMentionLineStart` | `agent/pre-step` 扫 user text，命中花名册注入 skill 指令；最长匹配优先；拼写不命中不触发；同名跨团队报歧义 |
+| M2 advice 模板 | P0 ✅ | `templates/advice.md`、compose 分支 | 无 | 输出 schema：材料摘要/建议（可执行、含依据）/风险提示/待办；不引入 office_render（留待开放问题 2） |
+| M3 wiki 引擎 | P0 ✅ | `src/wiki.js` | `wiki.enabled/path/model/maxTokens/redactPatterns` | 触发=subagent activation 事件（不依赖 @mention）；turn id 幂等；单 writer 队列串行追加；prompt+正则双层脱敏，命中拒写告警；失败不阻塞主回合 |
+| M4 外发门控 | P1 ✅ | `src/egress.js` | `egressEnabled`/`egressBlockedTools` | `tools/pre-execute` 按 catalog 血缘拒绝专家树内名单工具；主会话不受影响；真实 headless e2e 已验证 |
+| M5 引擎增强 | P1 ⬜ | 上游文件 | — | 团队热更新、modelHint 强制化、@ 冲突仲裁 |
+| M6 NJCB 阵容 | P0 | `teams/njcb-<领域>/` | 无 | team.json + 人设卡；validate-team 门禁；**阻塞：业务阵容未确认，先用占位团队** |
+
+## 四、实施顺序
+
+```
+P0: ~~M6 占位团队 → M2 advice 模板 → M1 @检测 → M3 wiki 引擎~~ 已全部完成并通过端到端冒烟；下一步 P1
+P1: ~~M4 外发门控~~ 已完成并通过真实 headless e2e；剩 M5 增强
+```
+
+- M1 依赖 harness seam 验证，风险最高，最先做 spike；失败则回退仅 `/experts-*` + 自然语言。
+- M3 依赖 M2 产生的会话事件形态，排其后。
+- 每个 spike 先在 `docs/seams.md` 登记证据再写实现。
+
+## 五、harness 接点台账（v1 关键不确定项汇总）
+
+| 接点 | 用途 | 状态 |
+|---|---|---|
+| `ctx.skills.registerProvider` | 团队→技能 | 上游已验证 |
+| `agent/pre-step` 可改 prompt | M1 | **待验证（spike 1）** |
+| turn 事件含 subagent activation | M3 | **待验证（spike 2）** |
+| `ctx.llm` 独立小请求 | M3 | **待验证（spike 3）** |
+| `tools/pre-execute` 拒绝 web 工具 | M4 | ✅ 已验证（spike + 真实 headless e2e：deny 文本到达模型、`plugin:dsh-experts/egress` 事件落盘） |
+| `ctx.subagents` continuable child | lead/specialist | 部分已验证 |
+
+## 六、验收标准（v1 DoD）
+
+1. `/experts-<njcb团队>` 可对材料输出结构化建议。
+2. `@花名册专家名` 确定性触发；拼写不命中不误触发。
+3. 专家回合后 wiki 新增一节（问题/材料/结论/待办）；同 turn 重复触发不重复写。
+4. 含证件号/账号的对抗对话落盘无原文。
+5. 专家子会话 web 工具被拒。
+6. CI 双 OS × Node 20/22/24 全绿。
+
+## 七、测试与合规硬约束
+
+- 测试：`node --test` 单文件对应（mention/wiki/egress/advice.test.js）；stub ctx 单测 + headless 端到端冒烟，transcript 存 `tests/fixtures/e2e/`。
+- 幂等：同 turnId 两次触发只写一节，必须验证。
+- 脱敏：客户姓名/账号/证件号禁止原文落盘；漏放采用"宁可拒绝写入"保守策略。
+- 可观测：Model-visible ⟺ logged，wiki 写入/失败/拒绝均落 session 事件。
+- 兼容：wiki 文件格式与 mention 文本协议自 v1 起向后兼容（对齐项目兼容性规则：字段不删不改名）。
+
+## 八、未决事项
+
+**开放问题（业务方确认）**
+1. NJCB 专家阵容清单（阻塞 M6 真实数据）。
+2. Office/PDF 是否进 v1（决定 M2 是否接 office_render）。
+3. Wiki 粒度：一人一份 / 每专家一份 / 按主题目录。
+4. 总结触发范围：仅专家回合是否够用。
+5. 不同专家是否绑定不同模型（上游 modelHint 仅提示）。
+
+**风险与决策**
+1. 不改 harness ⇒ @ 无补全/chip，文本检测方案已被接受；seam 不可用则 M1 降级。
+2. harness API 漂移 ⇒ 接点台账 + README 钉版本 + 升级跑全量测试。
+3. 脱敏误放 ⇒ 保守拒写，规则表由合规评审另行确认。
+4. monorepo 迁移 ⇒ 已决策不做。

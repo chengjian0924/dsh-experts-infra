@@ -1,0 +1,172 @@
+/**
+ * M4 — egress gating for expert sub-sessions (banking compliance).
+ *
+ * Once a team's expert tree is running, none of its sessions (the lead child,
+ * its specialists, and any further descendants) may reach the outside world:
+ * `tools/pre-execute` denies the configured web tools outright. Optionally,
+ * with `wikiReadEnabled=false`, the same gate stops expert sessions from
+ * reading the wiki file through file/shell tools, so the read-side kill switch
+ * is deterministic and not only a prompt policy.
+ *
+ * Session attribution comes from the `subagent/catalog` events observed on the
+ * `session/event` feed (docs/seams.md S2/S4): a catalog entry whose label
+ * matches the team lead/expert protocol seeds a gated tree; every later
+ * catalog emitted by a session already inside the tree extends it. Main
+ * sessions are never gated — the user keeps full web access.
+ *
+ * The guard is best-effort by construction (v1): it fires only for children
+ * created while the plugin was loaded, and matching is on tool name / argument
+ * strings, not sandbox enforcement. Deny messages are model-facing.
+ */
+
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { LEAD_LABEL, resolveWikiPath } from './wiki.js'
+
+const TREE_LIMIT = 1024 // bounded session tree; oldest roots are not evicted, inserts stop instead
+
+const WEB_TOOL_FALLBACK = ['web_search', 'web_fetch'] // documented blacklist names when config stays default
+
+/**
+ * Build the registry + gate pair.
+ *
+ * @param services - `{ resolved, dshHome?, logger?, now? }`.
+ * @returns `{ onEvent, onPreExecute, isGatedSession, gatedCount }` —
+ *   `onEvent` wires into the shared `session/event` listener, `onPreExecute`
+ *   into `ctx.on('tools/pre-execute', …)`.
+ */
+export function createEgressGuard(services) {
+  const { resolved, logger } = services
+  const blocked = (resolved.egressBlockedTools ?? WEB_TOOL_FALLBACK).map((name) => name.toLowerCase())
+  const gateWikiReads = resolved.wikiReadEnabled === false
+  const dshHome = services.dshHome ?? join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), '')
+  const wikiFile = resolveWikiPath(resolved.wikiPath ?? 'wiki.md', dshHome)
+  const wikiReadToolTouchesFile = createWikiReadPredicate(wikiFile)
+  const parentOf = new Map() // childSessionId -> parentSessionId (string keys)
+  const roots = new Set() // expert-tree root session ids (the lead/expert children themselves)
+
+  function noteParent(childId, parentId) {
+    if (parentOf.size >= TREE_LIMIT || childId === parentId) return
+    parentOf.set(childId, parentId)
+  }
+
+  function isGatedSession(sessionId) {
+    let cursor = sessionId === undefined ? undefined : String(sessionId)
+    let hops = 0
+    while (cursor !== undefined && hops < 64) {
+      if (roots.has(cursor)) return true
+      cursor = parentOf.get(cursor)
+      hops += 1
+    }
+    return false
+  }
+
+  function onEvent(session, event) {
+    try {
+      if (event?.type !== 'subagent/catalog') return
+      const emitterId = session?.header?.id
+      const data = event.data ?? {}
+      if (typeof data.childId !== 'string' || emitterId === undefined) return
+      noteParent(data.childId, String(emitterId))
+      const label = typeof data.label === 'string' ? data.label : ''
+      const inside = isGatedSession(emitterId)
+      if (inside) {
+        roots.add(data.childId) // descendants of a gated tree are gated too
+        return
+      }
+      if (resolved.wikiTriggerScope === 'any-subagent') {
+        roots.add(data.childId) // every delegation runs under the egress gate
+        return
+      }
+      if (LEAD_LABEL.test(label)) roots.add(data.childId)
+    } catch (error) {
+      logger?.warn?.(`dsh-experts: egress registry ignored an event: ${String(error)}`)
+    }
+  }
+
+  function deny(reason) {
+    return { kind: 'deny', reason }
+  }
+
+  async function onPreExecute(exec, next) {
+    try {
+      const sessionId = exec?.agent?.session?.header?.id
+      if (sessionId === undefined || !isGatedSession(sessionId)) return await next()
+      const toolName = String(exec?.name ?? '').toLowerCase()
+      if (blocked.includes(toolName)) {
+        recordDenial(exec, `egress gate: tool ${toolName} is not allowed inside expert sub-sessions`)
+        return deny(`[dsh-experts M4] 外发门控：专家子会话禁止调用 ${toolName}（材料内容不得外发）。请改用已读取的本地材料完成分析，并在报告中标注哪些外部信息需要人工另行核实（unverified）。`)
+      }
+      if (gateWikiReads && wikiReadToolTouchesFile(toolName, exec.arguments)) {
+        recordDenial(exec, 'egress gate: wiki reads are disabled (wikiReadEnabled=false)')
+        return deny('[dsh-experts M4] 读取门控：wiki 知识库已停用（wikiReadEnabled=false），专家子会话不得读取 wiki 文件。请基于本次材料作答。')
+      }
+    } catch (error) {
+      logger?.warn?.(`dsh-experts: egress guard failed open for one call: ${String(error)}`)
+      // fail-open on our own bug: a broken gate must not wedge the tool pipeline
+    }
+    return await next()
+  }
+
+  function recordDenial(exec, what) {
+    try {
+      exec?.agent?.session?.append?.('plugin:dsh-experts/egress', { outcome: 'denied', tool: exec?.name, detail: what })
+    } catch {
+      // observability never breaks the gate
+    }
+  }
+
+  return { onEvent, onPreExecute, isGatedSession, gatedCount: () => roots.size, wikiFile, blockedTools: [...blocked] }
+}
+
+const READ_TOOLS = Object.freeze(['read', 'grep', 'glob', 'bash', 'read_image'])
+
+/**
+ * Build a predicate deciding whether a tool call targets the wiki file:
+ * exact resolved path, or the file's basename appearing as a path-like token
+ * in the serialized arguments (covers `~`, relative and quoted forms).
+ * Best-effort string matching — documented v1 limitation.
+ */
+export function createWikiReadPredicate(wikiFile) {
+  const base = wikiFile.split(/[/\\]/).filter(Boolean).pop() ?? ''
+  const baseRe = base === '' ? null : new RegExp(`(^|[\\\'"]|[\\\\/])${escapeRe(base)}($|[\\"'\s,;]|$)`, 'i')
+  return function wikiReadToolTouchesFile(toolName, args) {
+    if (!READ_TOOLS.includes(toolName)) return false
+    let flat
+    try {
+      flat = JSON.stringify(args ?? '')
+    } catch {
+      return false
+    }
+    if (wikiFile !== '' && flat.includes(wikiFile)) return true
+    if (baseRe !== null && baseRe.test(flat.replace(/\\\\/g, '/'))) return true
+    // an argument string that IS the wiki file or one of its ancestor dirs
+    // (grep/glob path=/home/u/experts while the file is .../experts/wiki.md)
+    for (const value of stringLeaves(args)) {
+      const trimmed = value.replace(/[\\/]+$/, '')
+      if (trimmed.length < 4) continue
+      if (trimmed === wikiFile || wikiFile.startsWith(trimmed + '/')) return true
+    }
+    return false
+  }
+}
+
+/** Recursive string leaves of the parsed arguments (bounded depth). */
+function* stringLeaves(value, depth = 0) {
+  if (depth > 4 || value === null || value === undefined) return
+  if (typeof value === 'string') {
+    yield value
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) yield* stringLeaves(item, depth + 1)
+    return
+  }
+  if (typeof value === 'object') {
+    for (const item of Object.values(value)) yield* stringLeaves(item, depth + 1)
+  }
+}
+
+function escapeRe(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}

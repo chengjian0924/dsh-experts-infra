@@ -37,15 +37,17 @@ describe('new-team.mjs scaffold', () => {
     assert.ok(stdout.includes('Created team "my-team"'))
     const manifest = JSON.parse(await readFile(join(root, 'my-team', 'team.json'), 'utf8'))
     assert.equal(manifest.name, 'my-team')
-    const validated = await validateTeam(join(root, 'my-team'), { availableWorkflows: ['review'] })
-    assert.equal(validated.experts.length, 5)
+    const validated = await validateTeam(join(root, 'my-team'), { availableWorkflows: ['review', 'advice'] })
+    const bundled = await validateTeam(join(resolve(fileURLToPath(import.meta.url), '..', '..', 'teams', 'njcb-digital-banking')), { availableWorkflows: ['review', 'advice'] })
+    assert.equal(validated.experts.length, 1)
+    assert.equal(validated.experts.length, bundled.experts.length)
   })
 
   it('can copy from an explicit directory path', async () => {
     const sourceRoot = join(root, 'src-teams')
     await writeTeam(sourceRoot)
     await runNewTeam(['--name', 'copied-team', '--from', join(sourceRoot, 'demo-team'), '--root', root])
-    const validated = await validateTeam(join(root, 'copied-team'), { availableWorkflows: ['review'] })
+    const validated = await validateTeam(join(root, 'copied-team'), { availableWorkflows: ['review', 'advice'] })
     assert.equal(validated.name, 'copied-team')
   })
 

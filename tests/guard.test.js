@@ -91,7 +91,7 @@ describe('guard: source conventions', () => {
     const declared = new Set(ERROR_CODES)
     // Shape-filtered so fs codes compared inline ('ENOENT', 'EACCES', ...) are
     // not mistaken for plugin error codes; every plugin code matches one shape.
-    const CODE_SHAPE = /^(INVALID_[A-Z_]+|[A-Z_]+_FAILED|TEMPLATE_MISSING|DISCOVERY_FAILED)$/
+    const CODE_SHAPE = /^(INVALID_[A-Z_]+|[A-Z_]+_FAILED|TEMPLATE_MISSING|DISCOVERY_FAILED|MODEL_UNAVAILABLE)$/
     const used = new Set()
     const files = await listFiles(join(PACKAGE_ROOT, 'src'), (f) => f.endsWith('.js') && !f.endsWith('errors.js'))
     for (const file of files) {

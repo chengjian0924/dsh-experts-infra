@@ -53,15 +53,19 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
 
 ## 快速开始
 
-1. **用示例团队**：安装后 skill 目录会出现 `experts-web-review`（5 位专家：协调者 tech-lead + 前端 + 后端 + 测试 + 安全）。对 dsh 说：
+1. **内置团队**：安装后 skill 目录出现 `experts-njcb-digital-banking`（数字银行管理部专家团，单专家 director，advice 工作流）。三种触发方式：
 
-   > 用 experts-web-review 评估 owner/repo 的推广就绪度
+   ```text
+   /experts-njcb-digital-banking 评审这份材料        # 显式命令（原生）
+   @数字银行管理部专家 评审这份材料                  # 文本 @（M1 注入，等同显式调用）
+   用数字银行管理部专家看看这份方案                   # 自然语言（模型按 whenToUse 路由）
+   ```
 
 2. **创建你自己的团队**：
 
    ```bash
    node node_modules/dsh-experts/scripts/new-team.mjs --name my-team
-   # 默认从内置 web-review 复制到 <dshHome>/experts/my-team
+   # 默认从内置 njcb-digital-banking 复制到 <dshHome>/experts/my-team
    ```
 
    编辑 `my-team/team.json`（描述、专家、升级路由）和 `experts/*.md` 人设卡，然后校验：
@@ -71,6 +75,68 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
    ```
 
    校验通过后 skill 目录自动多出 `experts-my-team`（新增/修改团队后需重载插件使目录刷新）。
+
+## M1：`@专家` 文本检测
+
+不改 harness 客户端：用户手打的 `@词条` 是普通文本，插件在 `agent/pre-step`（seam 已验证）扫描本轮用户消息，命中花名册词条即注入等价于 user-explicit invocation 的指令 + 技能全文。
+
+- 词条来源（全部由团队 DATA 生成，无硬编码）：技能名 `experts-<team>`、团队名、专家 id、人设卡标题括注（`# 专家：director（数字银行管理部负责人）` → 该括注）、Config `mentionAliases`/`mentionExtraTerms`。
+- 匹配规则：同位置最长词条优先；默认 `exact`（`@director-general` 不命中 `@director`）；邮箱等 `@` 不触发；多团队同名词条 → 注入歧义提示让模型反问，不猜。
+- 幂等：同一 `(agent, turn)` 只注入一次；检测/加载任何异常只透传回合（失败隔离）。
+- 配置：`mentionEnabled`（默认开）/ `mentionMatchMode`（exact|prefix）/ `mentionAliases`（别名→团队名）/ `mentionExtraTerms`（仅单团队时生效的裸词条）。
+
+## M3：专家回合总结 → LLM Wiki
+
+插件监听 `session/event`：当某个回合派遣了专家（`subagent` 调用的 `description` 匹配
+`<团队名> lead` / `<团队名> expert:<id>`，harness 将其冻结为 child label），回合正常结束后
+用 `ctx.llm.stream` 让模型把「用户问题 + @file/@mention 引用 + 专家最终报告」压缩成固定
+四段（结论/依据/风险/待办）的 Markdown 小节，**先过脱敏检查（命中即拒写）再串行追加**到
+`<dshHome>/experts/wiki.md`。每次派遣一个专家回合一条，越用越厚，可 grep 可导航。
+
+- 失败隔离：总结请求任何异常只记 warn 和会话事件（`plugin:dsh-experts/wiki`），绝不影响主回合。
+- 幂等：同一 `(session, turn)` 只落一条；重复 `turn/end` 不会双写。
+- 合规红线：材料只记引用（文件名+大小），正文中的证件/账号等默认脱敏规则兜底；LLM 被明确禁止写出任何敏感原文，规则命中则整条拒写。
+- 端到端已验证：真实 headless 会话（@mention 注入 → lead 派遣 → wiki 落盘，含结构化报告全文）。
+- 增长治理：活动文件保持近期条目，旧章节用 `node scripts/wiki-archive.mjs --wiki <path> --days 90` 逐字节搬入
+  `wiki-archive.md` 并在原位留 LLM 蒸馏索引（LLM 不可用时退化为统计行）；只解析 `## ` 级标题，手工注记不丢失。
+- 读写分离开关：`wikiEnabled` 控制总结落盘（写端），`wikiReadEnabled` 控制专家是否消费 wiki（读端）。
+  读端两层实现：模板层的确定性指令（技能 body 注入"忽略 wiki 内容"条款，对用户 @file 带进来的材料生效）
+  + M4 `tools/pre-execute` 硬拦截（`wikiReadEnabled=false` 时专家子会话对 wiki 文件的
+  read/grep/glob/bash/read_image 直接拒绝）。
+
+### Wiki 增长治理与冲突约定
+
+wiki 是单文件纯追加（一节 = 一个专家回合），长期会超出模型上下文。v1 用两条约定兜底：
+
+- **消费端冲突约定（写进 advice 模板，对模型生效）**：专家阅读 `@wiki.md` 历史时，
+  同一话题**以日期较新的条目为准**；发现结论互相冲突时，报告必须列出两版结论和各自
+  日期、说明采纳了哪条，并建议先跑 `wiki-archive.mjs` 收缩。
+- **归档收缩（离线脚本，人跑）**：`node scripts/wiki-archive.mjs --days 90` 把早于
+  阈值的节**移动**（非复制）到 `wiki-archive.md`，活动文件原位置留一条轻量索引
+  （节数/日期范围/逐条日期+话题+一句结论）。`@wiki.md` 从此不会拖垮上下文；
+  归档后仍可按日期 grep 原文。默认用 `dsh-core/llm` 把旧节压缩成索引行，
+  `--no-llm` 退化为统计行；移动前自动备份 `wiki.md.bak-*`；重写逐字节保真
+  （手工编辑不丢格式）；重复执行幂等；`--dry-run` 只预览。
+
+## M4：外发门控（`src/egress.js`）
+
+银行场景红线：专家看到的客户材料不得外发。插件在 `tools/pre-execute` 挂闸门，
+只对**专家子会话树**生效，主会话（用户本人）不受任何影响。
+
+- 会话归属：监听 `session/event` 的 `subagent/catalog` 事件。标签命中团队 lead/expert 协议
+  （`<团队名> lead` / `<团队名> expert:<id>`）的 child 成为门控树根；该树内后续所有后代 child 传递继承。
+  `wikiTriggerScope=any-subagent` 时全部 subagent 一律入树（更保守）。
+- 拦截范围：树内会话调用 `egressBlockedTools` 名单中的工具（默认 `web_search`、`web_fetch`）直接 deny，
+  deny 文案模型可读，要求改用本地材料作答并把外部信息标为 `unverified`。
+- wiki 读端联动：`wikiReadEnabled=false` 时同一闸门硬拦截树内对 wiki 文件的文件类工具访问。
+- 可观测：每次 deny 落一条 `plugin:dsh-experts/egress` 会话事件（outcome/tool/detail），审计可查。
+- 自身异常 fail-open：闸门 bug 不允许卡死工具管线，只 warn。
+- 端到端已验证：真实 headless 会话（`tests/fixtures/e2e/m4-egress-e2e.json`）——lead child 的
+  web_search/web_fetch 均被 deny 且错误文本回传到模型，deny 事件落盘，主会话不受影响。
+
+**v1 边界（须向合规说明）**：门控按工具名匹配，不覆盖 shell 内网络命令（`bash curl` 等）。
+需要粗粒度封锁时把 `bash` 加进 `egressBlockedTools`；advice 模板要求专家在报告中主动上报绕行风险。
+门控树由插件加载后的 catalog 事件构建，加载前已存在的 child 不在树内（重开会话即恢复）。
 
 ## 团队格式
 
@@ -90,7 +156,7 @@ my-team/
 | `name` | ✓ | kebab-case，必须与目录名一致；技能名为 `experts-<name>` |
 | `description` | ✓ | 技能目录中的一句话描述（≤500 字符） |
 | `whenToUse` |  | 路由提示 |
-| `workflow` | ✓ | 工作流模板名，v0.1 仅 `review` |
+| `workflow` | ✓ | 工作流模板名：`review`（代码评审团）或 `advice`（专家建议团，NJCB 场景） |
 | `experts[]` | ✓ | 1-8 位；`{id, role: coordinator\|specialist, card, modelHint?}`；恰好一位 coordinator（作为 lead child 启动）；card 必须是团队目录内的相对路径 |
 | `escalations[]` |  | `{from, to, when, priority: P0\|P1\|P2}`；from/to 必须引用专家 id，不许自指 |
 | `reportLanguage` |  | `zh`（默认）或 `en` |
@@ -106,15 +172,31 @@ my-team/
 | `dshHome` | `$DSH_HOME` 或 `~/.dsh` | 覆盖 dsh 主目录 |
 | `teamDirs` | `[]` | 额外团队根（rank 300） |
 | `includeBundledTeams` | `true` | 是否暴露随包示例团队 |
+| `mentionEnabled` | `true` | M1：`@专家` 文本检测开关 |
+| `mentionMatchMode` | `exact` | M1：`exact`（边界匹配）或 `prefix` |
+| `mentionAliases` | `{}` | M1：别名 → 团队名（YAML 块映射写法） |
+| `mentionExtraTerms` | `[]` | M1：额外裸词条（仅单团队命中时生效） |
+| `mentionRenderBody` | `true` | M1：注入块是否附带技能全文 |
+| `wikiEnabled` | `true` | M3：专家回合总结写入 LLM Wiki 开关 |
+| `wikiPath` | `wiki.md` | M3：落盘路径（裸相对名锚定到 `<dshHome>/experts/` 下） |
+| `wikiModel` | `follow` | M3：`follow` 跟随会话模型，或钉死 `provider/model` |
+| `wikiMaxTokens` | `600` | M3：总结请求的最大输出 token |
+| `wikiRedactPatterns` | `[]` | M3：追加脱敏正则（内置身份证/手机号/卡号/凭据赋值） |
+| `wikiMaxTranscriptChars` | `16000` | M3：送入总结 prompt 的转写截断 |
+| `wikiTimeoutMs` | `30000` | M3：单次总结请求超时 |
+| `wikiTriggerScope` | `expert-label` | M3：`expert-label`（仅专家派遣回合）或 `any-subagent` |
+| `wikiReadEnabled` | `true` | 读取端开关：false 时模板指示模型忽略 wiki，且 M4 闸门硬拦截专家树内的 wiki 文件读取 |
+| `egressEnabled` | `true` | M4：专家子会话外发门控开关 |
+| `egressBlockedTools` | `web_search,web_fetch` | M4：专家树内禁止的工具名（逗号/分号分隔，大小写不敏感；可加 `bash` 粗封 shell 网络） |
 
-环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_EXPERTS_INCLUDE_DEFAULT_ROOTS=0`、`DSH_HOME`、`DSH_EXPERTS_TEAM_DIRS`（分号/逗号分隔）、`DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS=0`。
+环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_EXPERTS_INCLUDE_DEFAULT_ROOTS=0`、`DSH_HOME`、`DSH_EXPERTS_TEAM_DIRS`（分号/逗号分隔）、`DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS=0`、`DSH_EXPERTS_MENTION=0`、`DSH_EXPERTS_MENTION_MODE`、`DSH_EXPERTS_MENTION_EXTRA_TERMS`、`DSH_EXPERTS_MENTION_RENDER_BODY=0`、`DSH_EXPERTS_WIKI=0`、`DSH_EXPERTS_WIKI_PATH`、`DSH_EXPERTS_WIKI_MODEL`、`DSH_EXPERTS_WIKI_MAX_TOKENS`、`DSH_EXPERTS_WIKI_MAX_CHARS`、`DSH_EXPERTS_WIKI_TIMEOUT_MS`、`DSH_EXPERTS_WIKI_SCOPE`、`DSH_EXPERTS_WIKI_REDACT`、`DSH_EXPERTS_EGRESS=0`、`DSH_EXPERTS_EGRESS_BLOCKED`、`DSH_EXPERTS_WIKI_READ=0`。
 
 ## 开发
 
 ```bash
 npm test                        # 全量测试（单元 + 守护）
 npm run guard                   # 只跑宪法守护测试
-npm run validate-team teams/web-review   # 校验内置示例团队
+npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 ```
 
 零运行时依赖、零 devDependencies；Node ≥18；plain ESM JavaScript 无构建步骤。工程约定见 [CLAUDE.md](CLAUDE.md)（宪法：每条约定都标注"违反时什么会红"）。
@@ -125,16 +207,20 @@ npm run validate-team teams/web-review   # 校验内置示例团队
 - **改了团队没生效**：v0.1 无文件 watcher，重载插件（重启会话或触发插件重载）。
 - **专家派遣失败**：看 lead 的调度记录；无 subagent 或 report 工具时必须明确标记团队运行时不可用，不得伪装成专家已经工作。
 - **确定性排查**：`list()`/`get()` 的行为由 `src/teams.js` 覆盖测试锁定（层级、rank、契约形状）。
+- **wiki 没写**：确认该回合确实派遣了专家（`subagent` 的 `description` 以 `<团队名> lead`/`expert:` 开头）；再查会话事件 `plugin:dsh-experts/wiki` 的 outcome（`skipped-no-model` / `rejected-redaction` / `failed` / `written`）。
 
 ## 已知问题（v0.1）
 
 - 无文件 watcher：新增/修改团队需重载插件。
 - 每次 `list()` 全量重扫并重校验所有团队（无缓存）；团队数量上千时目录刷新开销可观。
-- 仅 `review` 工作流模板；`develop` 模板（patch 化输出 + 绿灯门禁 + 人工 PR）在路线图上。
+- `develop` 模板（patch 化输出 + 绿灯门禁 + 人工 PR）在路线图上；已交付 `review` 与 `advice` 两种工作流。
 - 未扫描 `.agents` 系根目录（`.dsh` 覆盖项目与用户两层）。
 - `modelHint` 只是模板提示，不强制路由模型。
 - `FINDINGS_SCHEMA` 使用保守 JSON Schema 子集，当前作为 specialist prompt 的文本协议，不是每次 subagent 调用的结构化输出参数。
 - 一个坏团队（且无低 rank 同名遮蔽）会让本提供方整体报错（fail loud 设计）；修复该团队即恢复。
+- M3 总结跟随会话模型（`wikiModel: follow`）；headless 一次性会话在回合结束即拆 LLM 时，总结会被超时/中断保护为 failed 事件，主回合无感（生产 TUI 长会话不受影响）。
+- M4 外发门控按工具名匹配，不拦截 shell 内网络命令（`bash curl`），也不做沙箱级强制；见「M4：外发门控」的 v1 边界。
+- M5 引擎增强（团队热更新 / modelHint 强制路由 / @ 冲突仲裁）尚未实现。
 
 ## License
 

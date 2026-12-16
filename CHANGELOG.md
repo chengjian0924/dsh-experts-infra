@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- 内置团队改为 `njcb-digital-banking`（数字银行管理部，匿名单专家「部门负责人（一把手）」，`advice` 工作流）；删除示例团队 `web-review`。
+- M2 `advice` 工作流模板：只读咨询、结构化建议报告（结论/依据/风险/待办）、合规立场与脱敏红线；`src/compose.js` 按 `manifest.workflow` 选择 schema。
+- M1 `@专家` 文本检测（`src/mention.js`）：`agent/pre-step` 扫描本轮用户消息，命中花名册词条（技能名/团队名/专家 id/人设头衔括注/别名）注入等价 invocation + 技能全文；exact/prefix 匹配、最长优先、歧义反问、回合幂等、失败隔离。端到端已在真实 headless 会话验证（`tests/fixtures/e2e/`）。
+- Wiki 增长治理：消费端冲突约定（advice 模板：同话题以较新条目为准，冲突必须双列报告）+ 离线归档脚本 `scripts/wiki-archive.mjs`（旧节移入 wiki-archive.md，活动文件留 LLM 压缩索引，自动备份、幂等、--dry-run）。
+- M3 会话总结 → LLM Wiki（`src/wiki.js`）：专家派遣回合完成后，用 `ctx.llm.stream` 生成结构化总结，硬规则脱敏自检（身份证/手机号/银行卡/凭据赋值 + 自定义正则）通过后追加到 `<dshHome>/experts/wiki.md`；串行写队列、turn 幂等、失败只 warn 不影响主回合。端到端已在真实 headless 会话验证（@mention 注入 → lead 派遣 → wiki 落盘）。
+- M4 外发门控（`src/egress.js`）：`tools/pre-execute` 按 `subagent/catalog` 血缘构建专家会话树，树内 deny `egressBlockedTools`（默认 web_search/web_fetch），主会话不受影响；deny 以模型可读中文说明返回并落 `plugin:dsh-experts/egress` 会话事件；`wikiReadEnabled=false` 时同一门控硬拦截专家子会话对 wiki 文件的 read/grep/glob/bash 访问；自身异常 fail-open 不卡工具管线。真实 headless e2e 已验证（tests/fixtures/e2e/m4-egress-e2e.json）。
+- wiki 增长治理与消费端约定：`scripts/wiki-archive.mjs` 归档 CLI（时间阈值逐字节搬移旧章节 + LLM 蒸馏索引 + 备份/幂等）；advice 模板新增 wiki 冲突处理条款（较新条目优先、冲突显式列两版）；新增 `wikiReadEnabled` 读取端开关（false 时工作流指示忽略 wiki 材料，写端不受影响）。
 - 工作流改为 lead-first：当前会话启动真实 lead subagent，由 lead 根据任务按需启动 specialist，并通过 `report` 返回最终报告。
 - 修正工作流对 dsh `subagent` 工具的调用约定：人设与发现结构作为 prompt 协议传入，不再声称每次调用可动态传入不存在的 `persona`/`outputSchema` 参数。
 

@@ -110,7 +110,7 @@
 | # | 接点 | 结论 |
 |---|---|---|
 | S5 | registerProvider 的 control = {signal, invalidate} 可驱动技能目录热更新 | **可行（M5-1 已实现）** |
-| S6 | 派遣 subagent 时强制绑定 provider/model（modelHint 强制化） | **上限：插件侧无法硬强制**，只能要求显式传参 + 事后审计 |
+| S6 | 派遣 subagent 时强制绑定 provider/model（modelHint 强制化） | **上限：插件侧无法硬强制**，只能要求显式传参 + 事后审计；**审计链路已实证（M5-2 终裁，见 §S6）** |
 | S7 | fs.watch 在本机/沙箱的可用性 | **不可假设可用**：必须降级轮询（已实现） |
 
 ### S5 provider 失效通道
@@ -131,21 +131,64 @@
   时才进入工具 schema（<harness-checkout>/packages/subagent/tool-subagent/src/index.ts）。
 - 拦截层无法补位：PreToolDecision 只有 allow | deny | cancel | ask，契约明文排除入参改写
   （"Input rewriting is excluded"，packages/core/tools/lib/types/contracts.d.ts）。
-- 结论：插件侧可做的是 (a) 模板要求 lead 显式传 provider/model；(b) 监听 subagent/descriptor
-  （含 agentProvider/agentModel）做事后一致性审计与偏差告警。真强制需 host 开 modelSelection，属 seam 上限。
+- 结论：插件侧可做的是 (a) 模板要求 lead 显式传 provider/model；(b) 事后审计实际派遣模型做事后一致性审计与偏差告警。真强制需 host 开 modelSelection，属 seam 上限。
 - 未发现可枚举工具 schema 的公开接口（ToolsService 无 list/definitions），故无法先验探测 modelSelection
-  是否开启，只能由 descriptor 观测反推。
+  是否开启，只能由实际派遣观测反推。
 
-补充核查（M5-2 实现前的最终确认，均经 harness 实码核实）：
+补充核查（M5-2 实现前最终确认，均经 harness 实码核实；2026-12-16 按装机版修订）：
 
-- descriptor 字段形态：仅 continuability=continuable 的任务 descriptor 携带
-  agentProvider/agentModel/agentReasoningEffort；one-shot descriptor 无模型字段，审计只能
-  跳过而不能报偏差。descriptor.label 自含身份（"<team> lead" / "<team> expert:<id>"
-  由 compose 注入），审计无需依赖 catalog 血缘即可定位专家。
-- child 会话事件可见性未实证：wiki.js 的 origin==='subagent' 过滤只是间接证据。
-  审计器必须设计为"收不到事件即静默"，fail-open，实现前需一次真实 headless 验证。
-- 插件侧前置缺口：metadata.expertRoster 目前仅含 id/role/card，不含 modelHint
-  （src/teams.js 两处映射）；审计对照前需先补该字段（增量字段，兼容旧消费者）。
+- **descriptor 字段形态随 harness 版本分叉**（此前"continuable descriptor 携带
+  agentProvider/agentModel"的结论出自旧快照，对当前装机版为假）：
+  - 0.2.2-rc.5 快照（njcb-harness 检出 f6913dafc0，2026-12-15）：manager.ts:344 在
+    agentOptions 有值时把 agentProvider/agentModel/agentReasoningEffort 写入 descriptor；
+  - 装机 0.3.0-rc.1（`@deepseek-ai/dsh-subagent`）：manager.ts `startLocalNamed` 只传
+    `{mode:'continuable', provider: spec.provider, label: spec.label}`——agentOptions 仍经
+    resolveChildAgentOptions 解析为 initialModel（requireInitialModel），但不进 descriptor。
+    真实 child 会话日志佐证：descriptor data 仅 `{version, mode, provider:"spawn", label}`。
+    读端 `agentModel` 仍在（descriptor.ts 解析路径、model-selection resume 逻辑），属前向兼容字段。
+  - 审计器实现为双路径：descriptor 带 agentModel 立即审（兼容旧版/未来版）；不带则等该 child
+    会话自己的 `request/context` 事件（data.model / data.provider），首个即审、多轮不重复。
+- **实际模型信号源 = child 会话自身的 `request/context` 事件**：事件类型与字段
+  （contextWindow/model/provider/systemPromptUpdate）经真实会话日志核实——child 3d7a3f59 的
+  该事件携带 `model:"deepseek-flash", provider:"deepseek-official"`，与 descriptor 同在
+  child 日志内且晚于 descriptor 追加。
+- descriptor.label 自含身份（"<team> lead" / "<team> expert:<id>" 由 compose 注入），
+  审计无需依赖 catalog 血缘即可定位专家。
+- child 会话事件可见性——**已实证（2026-12-16，M5-2 headless 终裁）**：depth-1 与 depth-2
+  child 的 `subagent/descriptor` 和 `request/context` 事件均到达根挂载插件的 `session/event`
+  监听器（m5-feed-probe 插件逐事件记录 /tmp/m5feed/feed.log；dsh-scope "events flow up"
+  机制如预期）。此前 run2 child 日志 0 条 `plugin:` 记录的真因不是 feed 不可见，而是下一条
+  seam（记录通道），与可见性无关。
+- **plugin: 记录通道（appendPluginRecord）两条硬约束**（dsh-session-store lib/index.js
+  publicationEntry / appendPluginRecord，800-866 行）：
+  1. 重入守卫：`session/event` 监听器内同步 append 必被拒（"cannot reenter while another
+     append is being published"，守卫按会话独立）。记录必须在 dispatch 边界关闭后提交——
+     本插件以 queueMicrotask 延迟实现，run4 实测落地。
+  2. 类型约束：`plugin:` 前缀类型不能走普通 session.append（会因非事件表键被拒），必须经
+     `appendPluginRecord` 提交，事件带 `ignorable: true` 标记（"loss cannot affect
+     reconstruction"）。
+- **外部插件的 import 可解析性 seam**：profile node_modules 里的插件是 symlink，Node ESM
+  realpath 后裸说明符从插件检出目录向上解析。检出目录无 node_modules（本仓库零依赖是
+  刻意的），`import '@deepseek-ai/dsh-session-store'` 失败 → 记录通道降级（一次性 warn，
+  审计结论只留在日志缓冲）。run3（无链，0 记录）与 run4（插件副本自带 node_modules
+  symlink 指向宿主包，4 条记录全落地）的差分实证。**产品含义**：以 symlink 检出方式装载的
+  dsh-experts，M5-2 审计无持久记录；宿主把包链暴露给插件时（或插件被实体安装）才落记录。
+- **maxDepth seam（嵌套派遣的产品级前提）**：dsh-subagent `maxDepth` volatile 配置默认 1
+  （"Default delegation depth for tools without an explicit limit"），模型可见工具 schema
+  无 maxDepth 参数。lead→specialist 属 depth-2，默认配置下 lead 会直接拒绝派遣（run2 实测：
+  lead 自述 "delegation depth is 1 with remaining levels 0"）。宿主需 subagent.maxDepth≥2
+  （headless 可用 `--patch` overlay 改 `@deepseek-ai/dsh-subagent` config；run3 实测生效）。
+  模型可见的 subagent 工具 per-call 深度参数需要 provider capabilities.depthLimit，路径未验证。
+- headless 下插件 `ctx.logger.warn` 无控制台输出端：cordis 内建 LoggerService 的默认
+  exporter 只写内存环形缓冲（bufferSize 1000，cordis lib/index.js LoggerService），stderr
+  因此为空。审计的持久输出应依赖 plugin: 记录通道而非日志；logger.warn 只在挂了 console
+  logger exporter 的宿主（GUI 等）可见。
+- 终裁证据（真实派遣链 main→lead→risk，profile m5feed，njcb 网关 qwen3.6-plus，roster
+  hint deepseek-v4-pro 制造真实偏差）归档于 `tests/fixtures/e2e/m5-2-modelhint-e2e.json`
+  与两份 child 日志切片；risk child 的记录序列为 observed(seq4) → request/context(seq14)
+  → drift(seq15)，lead child 只落 observed 记录（按设计跳过 lead 标签审计）。
+- 插件侧前置缺口（已补）：metadata.expertRoster 的 modelHint 透传已交付（src/teams.js 两处映射，
+  3505d2d）。
 
 ### S7 fs.watch 环境事实
 

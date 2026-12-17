@@ -1,0 +1,41 @@
+{
+  "case": "M5-2 modelHint 偏差审计端到端终裁（真实 headless 嵌套派遣 main→lead→risk，m5feed profile：dsh-base + dsh-headless + dsh-llm-pi-ai(njcb 网关) + dsh-experts + m5-feed-probe，--patch 提升 subagent maxDepth=2）",
+  "date": "2026-12-16",
+  "harness": "dsh 0.3.0-rc.1（装机版）",
+  "sessions": {
+    "main": "session-00c92447（run3）/ session-6c5e3398（run4）",
+    "lead": "0aa4c44c（run3）/ 29e1f6b2（run4），depth=1，label='mb-spike lead'",
+    "risk": "323a19a7（run3）/ 62b04315（run4），depth=2，parent=lead，label='mb-spike expert:risk'"
+  },
+  "driftSetup": "roster risk modelHint='deepseek-v4-pro'（真实存在的模型名）；实际派遣继承默认 qwen3.6-plus（provider njcb）",
+  "verified": [
+    "run2（默认 maxDepth=1）：lead 拒绝派遣 risk，自述 delegation depth 1 / remaining levels 0——嵌套派遣被宿主深度默认挡死",
+    "run3（--patch overlay config.maxDepth=2）：lead 真实派遣 risk，depth-2 child 创建成功",
+    "depth-1 与 depth-2 child 的 subagent/descriptor 与 request/context 事件都到达根挂载插件 session/event 监听器（probe feed.log 逐事件佐证）",
+    "request/context 携带 {provider:'njcb', model:'qwen3.6-plus'}——实际模型信号源坐实",
+    "descriptor data 仅 {version, mode, provider:'spawn', label}，无模型字段（0.3.0-rc.1 形态，与 seams §S6 静态结论一致）",
+    "run3（插件 symlink 装载，检出目录无 node_modules）：import '@deepseek-ai/dsh-session-store' 失败 → 0 条 plugin 记录（按设计降级；logger.warn 只进 cordis 内存环形缓冲，stderr 为空）",
+    "run4（插件副本自带 node_modules/@deepseek-ai/dsh-session-store symlink 指向宿主包）：risk child 落 2 条记录（observed seq4 → drift seq15），lead child 落 1 条 observed 记录；全部 ignorable:true，数据脱敏（不含原始模型名/标签原文）",
+    "重入守卫实证：run4 记录 seq 与源事件错开（descriptor seq0 → 记录 seq4；request/context seq14 → 记录 seq15），queueMicrotask 延迟提交通过 dsh-session-store publicationEntry 检查"
+  ],
+  "records": [
+    "run4 risk child: {outcome:'observed', mode:'continuable', labelKind:'expert', modelFields:false} ignorable:true",
+    "run4 risk child: {outcome:'drift', labelKind:'expert'} ignorable:true",
+    "run4 lead child: {outcome:'observed', mode:'continuable', labelKind:'lead', modelFields:false} ignorable:true"
+  ],
+  "evidence": [
+    "tests/fixtures/e2e/m5-2-risk-child.jsonl（run4 risk child 日志切片 4 行）",
+    "tests/fixtures/e2e/m5-2-lead-child.jsonl（run4 lead child 日志切片 3 行）",
+    "tests/modelhint-fixture.test.js（回放真实日志切片断言审计输出与脱敏）"
+  ],
+  "seams": [
+    "外部插件裸导入宿主包不可解析（symlink realpath 链）：审计持久记录仅在宿主暴露包链/实体安装时可用，其余降级为仅日志",
+    "宿主 subagent.maxDepth 默认 1，专家团 lead→specialist 需要 ≥2（headless --patch overlay 可调）",
+    "cordis headless 无 console logger exporter，插件 warn 不进 stderr；审计以 plugin: 记录为持久输出",
+    "plugin: 类型必须走 appendPluginRecord（ignorable 标记），且不得在 session/event 监听器内同步提交（重入守卫）"
+  ],
+  "knownLimitations": [
+    "fixture 冻结的是 2026-12-16 装机版的事件形态；harness 升级后字段形态漂移需重新实证（回放测试只能证明插件代码兼容旧形态）",
+    "run4 的 import 链是 spike 专用副本（~/.dsh/profiles/m5feed/m5experts-copy），仓库本体保持零依赖；产品化路径待定（宿主暴露包链，或发布时实体安装）"
+  ]
+}

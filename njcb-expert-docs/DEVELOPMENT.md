@@ -1,7 +1,7 @@
 # NJCB 专家插件 · 开发文档
 
 - 日期：2026-12-15
-- 复核更新：2026-12-16（M1–M4、M5 全部完成；剩 M6 业务阵容与开放问题）
+- 复核更新：2026-12-16（M1–M5 全部完成且 M5-2 headless 终裁闭环；剩 M6 业务阵容与开放问题）
 - 配套文档：[REQUIREMENTS.md](REQUIREMENTS.md)（需求定稿 v1）
 - 代码位置：fork 仓库 `<repo-checkout>`（远程 `chengjian0924/dsh-experts-infra`，master `d064d05`）
 - 硬约束：**njcb-harness 主仓零改动**，全部功能落在插件仓库；插件是外部 Cordis bundle，通过 `dsh plugin install` 装载。
@@ -59,9 +59,10 @@
 - ✅ M5-1 团队 watcher（`src/watch.js`）：`SkillProviderControl.invalidate()` + `node:fs` 分层非递归监听，同时失效技能目录缓存与 @ 词典缓存；`fs.watch` 不可用时退化为 mtime 指纹轮询。开关 `teamWatchEnabled`。
 - ✅ M5-3 @ 冲突仲裁（`src/mention.js`）：新增限定语法 `@团队名/专家id`（仅空白/行首边界识别，邮箱不误判）；同名词条命中多团队时 `mentionArbitration=ask`（默认，反问并给可复制限定写法）或 `nearest`（按 rank 确定性收敛）。歧义走注入反问而非抛 INVALID_TEAM——运行期歧义不是团队数据错误，抛错会中断用户回合。
 - ✅ M5-2① `expertRoster` 补 `modelHint`：`src/teams.js` 两处映射（`toCandidate` / `loadTeam`）增量透传可选字段，旧消费端不受影响；已交付（`3505d2d`，`tests/teams.test.js` 锁定「只在花名册声明时才有该键」）。
-- ✅ M5-2②③ descriptor 偏差审计器（`src/modelhint.js`）：监听子会话自身的 `subagent/descriptor`（事件形态对 harness 快照实码核实，continuable 含 `agentProvider`/`agentModel`），仅审 `<团队> expert:<id>` 且花名册声明 modelHint 的派遣；不一致每会话一条警告（仅团队名/expert id/模型名，无会话内容）；one-shot 无字段跳过、收不到事件静默、内部异常 fail-open；已在 `src/index.js` 接入共享 `session/event` 分发器，`modelHintAuditEnabled`（默认 true，env `DSH_EXPERTS_MODEL_HINT_AUDIT=0`）三处配置同步；单测 7 例 + plugin 接线断言更新。**遗留**：真实 headless 下 child descriptor 事件是否到达插件尚未实证（seams §10 S6），审计器按“收不到即静默”设计，不影响主回合。
+- ✅ M5-2②③ 派遣模型偏差审计器（`src/modelhint.js`，v2 按装机 0.3.0-rc.1 修订）：**descriptor 不再携带模型字段**（0.2.2-rc.5 快照会写 agentProvider/agentModel，0.3.0-rc.1 起只写 version/mode/provider/label——manager.ts startLocalNamed 实码 + 真实 child 日志双证）；身份靠 `subagent/descriptor` 的 label（`<团队> expert:<id>`，compose 注入），实际派遣模型取 child 会话自身的 `request/context` 事件（data.model/data.provider，首个即审、多轮不重复），descriptor 带 agentModel 的旧形态保留立即审路径（版本前向兼容）。仅审花名册声明 modelHint 的派遣；不一致每会话一条警告 + 每会话掩码记录（observed + outcome:drift/consistent/no-hint，仅协议枚举，无会话内容），记录走宿主 `appendPluginRecord` 通道（`plugin:` 类型必须带 ignorable 标记提交，且在 `session/event` 监听器内同步提交会被重入守卫拒绝 → `queueMicrotask` 延迟落盘）；lead/无 hint/无关 label 跳过、收不到事件静默、内部异常 fail-open；`src/index.js` 共享 `session/event` 分发器接入，`modelHintAuditEnabled`（默认 true，env `DSH_EXPERTS_MODEL_HINT_AUDIT=0`）三处配置同步；单测 12 例 + fixture 回放 3 例。
+  **headless 终裁已闭环（2026-12-16，四跑实证，证据 `tests/fixtures/e2e/m5-2-modelhint-e2e.json` + 两份 child 日志切片 + `tests/modelhint-fixture.test.js` 回放）**：真实嵌套派遣链 main→lead→risk（maxDepth=2 patch）下，depth-1/depth-2 child 的 descriptor 与 request/context 事件均到达根插件监听器；risk 派遣 qwen3.6-plus vs 花名册 hint deepseek-v4-pro → drift 记录与警告按设计落地（observed→drift 两条，ignorable:true，数据脱敏）。同时钉死三条产品级 seam（详见 docs/seams.md §10 S6 终裁段）：(1) 外部插件裸 import 宿主包不可解析（symlink realpath 链）→ 审计持久记录仅在宿主暴露包链/实体安装时可用，否则降级仅日志（run3/run4 差分实证）；(2) 宿主 `subagent.maxDepth` 默认 1，lead→specialist 嵌套需要 ≥2（默认配置下 lead 会直接拒绝派遣，run2 实证）；(3) headless 无 console logger exporter，插件 warn 不进 stderr（cordis 内建 logger 只写内存环形缓冲），审计以 plugin: 记录为持久输出。
   seam 上限不变（docs/seams.md §10 S6）：`subagent` 的 provider/model 仅在 host `modelSelection: true`（默认 false）时进入 schema，`PreToolDecision` 契约明文排除入参改写，所以插件只能「模板要求显式传参 + 事后审计告警」，不能硬强制。
-  实现约束（核查已定，2026-12-16 静态实码）：靠 `descriptor.label` 定位专家；one-shot descriptor 无模型字段只能跳过不能报偏差；child 事件可见性未实证 → 审计器必须 fail-open（收不到事件即静默），接线后需跑一次真实 headless 验证。
+  one-shot descriptor 无模型字段只能跳过不能报偏差（形态随版本分叉，读端已按双路径兼容）。
 
 ### M6 NJCB 阵容数据（P0，等业务输入）
 - **位置**：fork 仓库 `teams/njcb-<领域>/`（内置）+ 交付形态支持项目 `.dsh/experts`。
@@ -89,7 +90,7 @@ P1: ~~M4 外发门控~~ ✅；~~M5-1/M5-2/M5-3~~ ✅ 全部完成；下一步 M6
 | `ctx.llm`（插件内发起独立小请求） | M3 总结 | ✅ 已验证（seams §8-S3，`ctx.llm.stream`） |
 | `tools/pre-execute` | M4 门控 | ✅ 已验证（seams §8-S4 + §6-R4 真实 headless e2e） |
 | `ctx.subagents` 派遣/continuable child | lead/specialist 编排 | ✅ 已验证（seams §6-R1：lead child 真实启动，`mode=continuable`） |
-| `subagent/descriptor` 模型字段可见性 | M5-2② 审计 | 🔶 部分验证（continuable descriptor 含 `agentProvider`/`agentModel`，one-shot 不含；child 事件能否到达插件 ctx 未实证，seams §10 S6） |
+| `subagent/descriptor` + child 会话 `request/context` 模型信号 | M5-2② 审计 | ✅ 已实证（2026-12-16 headless 终裁：descriptor 仅 version/mode/provider/label，实际模型在 child 自身 `request/context` 的 data.model/provider；depth-1/depth-2 child 事件均到达根插件监听器，drift 记录落地；`plugin:` 记录通道与 maxDepth 两条 seam 见 seams §10 S6） |
 
 每个接点验证后在本表补 harness commit/文件引用；harness 预稳定 API 漂移时以本表为回归清单。验证基线记在 `docs/seams.md` 抬头：njcb-harness `f6913dafc0`（v0.2.2-rc.5）+ 本机全局 dsh 0.3.0-rc.1 headless profile。
 **版本策略缺口**：原计划「README 钉住已验证的 njcb-harness 版本范围」尚未落地——README 目前无任何 harness 版本声明，版本约束只存在于 seams.md。

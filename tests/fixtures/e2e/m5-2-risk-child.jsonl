@@ -1,0 +1,4 @@
+{"type":"subagent/descriptor","seq":0,"time":1797415321077,"data":{"version":3,"mode":"continuable","provider":"spawn","label":"mb-spike expert:risk"}}
+{"type":"plugin:dsh-experts/modelhint","seq":4,"time":1797415321079,"data":{"outcome":"observed","mode":"continuable","labelKind":"expert","modelFields":false},"ignorable":true}
+{"type":"request/context","seq":14,"time":1797415321133,"data":{"provider":"njcb","model":"qwen3.6-plus","contextWindow":1000000}}
+{"type":"plugin:dsh-experts/modelhint","seq":15,"time":1797415321137,"data":{"outcome":"drift","labelKind":"expert"},"ignorable":true}

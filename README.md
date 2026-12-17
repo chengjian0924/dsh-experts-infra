@@ -102,12 +102,20 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
 - 读写分离开关：`wikiEnabled` 控制总结落盘（写端），`wikiReadEnabled` 控制专家是否消费 wiki（读端）。
   读端两层实现：模板层的确定性指令（技能 body 注入"忽略 wiki 内容"条款，对用户 @file 带进来的材料生效）
   + M4 `tools/pre-execute` 硬拦截（`wikiReadEnabled=false` 时专家子会话对 wiki 文件的
-  read/grep/glob/bash/read_image 直接拒绝）。
+  read/grep/glob/bash/read_image 直接拒绝；`wikiSink=mnemon` 时改拦记忆召回工具，见下条 P2）。
 - 写入端目的地（P1）：`wikiSink: 'mnemon'` 时脱敏后的章节不再写 wiki 文件，而是经外部
   `mnemon` CLI 写入 dsh-mnemon 记忆空间（单条 `remember`，回执含 action/id，落
   `plugin:dsh-experts/wiki` 会话事件）；CLI 缺失/超时/回执异常只 warn + 会话事件，
-  **绝不静默回退文件写入**。读端（专家消费 wiki）切换到 `mnemon_recall` 属后续里程碑，
-  在此之前 `wikiReadEnabled` 仍指 wiki 文件。
+  **绝不静默回退文件写入**。
+- 读端来源（P2）：`wikiSink=mnemon` 时技能 body 的 WIKI_READ_POLICY 注入记忆召回纪律——
+  lead 在综合与派遣前调 `mnemon_recall`（`limit 3–6`，合法 store id 时 `memoryBodyIds`
+  传 `["<store>"]`，否则省略）检索 llmwiki 空间，命中条目按历史参考处理（`createdAt`
+  较新优先、冲突双列并注明日期）；lead 蒸馏后注入 specialist prompt，specialist 不自行
+  调用记忆工具；召回类工具不可用时 blockers 记「记忆召回通道不可用」需人工复核。旧
+  `wiki.md` 文件在两种 sink 下都按历史参考对待。`wikiReadEnabled=false` 的硬闸门随之
+  迁移：M4 改拦 `mnemon_recall`/`mnemon_related`/`mnemon_memory_bodies`/`mnemon_view_route`/
+  `mnemon_view_action` 五个召回类工具（写侧 `mnemon_remember` 照常放行）；file sink
+  维持原文件读门。
 
 ### Wiki 增长治理与冲突约定
 
@@ -153,7 +161,9 @@ wiki 是单文件纯追加（一节 = 一个专家回合），长期会超出模
   `wikiTriggerScope=any-subagent` 时全部 subagent 一律入树（更保守）。
 - 拦截范围：树内会话调用 `egressBlockedTools` 名单中的工具（默认 `web_search`、`web_fetch`）直接 deny，
   deny 文案模型可读，要求改用本地材料作答并把外部信息标为 `unverified`。
-- wiki 读端联动：`wikiReadEnabled=false` 时同一闸门硬拦截树内对 wiki 文件的文件类工具访问。
+- wiki 读端联动：`wikiReadEnabled=false` 时同一闸门硬拦截树内的 wiki 读路径——file sink
+  拦文件类工具（read/grep/glob/bash/read_image），`wikiSink=mnemon` 拦五个 `mnemon_*`
+  召回类工具（写侧 `mnemon_remember` 不拦）。
 - MCP 放行名单（M6）：`egressMcpAllowServers` 设置后，树内仅放行名单内 MCP 服务器（`mcp__<server>__<tool>` 名字空间，见 M6 节），其余一律 deny；不设置则 MCP 工具照常通过（v0.1 兼容）。
 - 可观测：每次 deny 落一条 `plugin:dsh-experts/egress` 会话事件（outcome/tool/detail），审计可查。
 - 自身异常 fail-open：闸门 bug 不允许卡死工具管线，只 warn。
@@ -269,7 +279,7 @@ my-team/
 | `wikiMemoryStore` | （`wikiSink=mnemon` 时必填） | P1：目标记忆空间的 store id（dsh-mnemon GUI「记忆空间」创建；库不存在时 CLI 自动创建） |
 | `wikiMemoryBin` | `mnemon` | P1：mnemon 可执行名或绝对路径（GUI 环境 PATH 不含安装目录时用绝对路径） |
 | `wikiMemoryDataDir` | （不设置） | P1：mnemon 基础数据目录（注意 CLI 自行追加 `data/`；不设置走 CLI 默认 `~/.mnemon`） |
-| `wikiReadEnabled` | `true` | 读取端开关：false 时模板指示模型忽略 wiki，且 M4 闸门硬拦截专家树内的 wiki 文件读取 |
+| `wikiReadEnabled` | `true` | 读取端开关：false 时模板指示模型忽略 wiki，且 M4 闸门硬拦截专家树内的读路径——file sink 拦 wiki 文件读取，`wikiSink=mnemon` 拦五个 mnemon 召回类工具（见 M3 节 P2 条） |
 | `egressEnabled` | `true` | M4：专家子会话外发门控开关 |
 | `egressBlockedTools` | `web_search,web_fetch` | M4：专家树内禁止的工具名（逗号/分号分隔，大小写不敏感；可加 `bash` 粗封 shell 网络） |
 | `egressMcpAllowServers` | （不设置） | M6：MCP 服务器放行名单（逗号/分号分隔，大小写不敏感）。设置后专家树内仅放行名单内的 `mcp__<server>__<tool>` 工具；不设置不拦 MCP（v0.1 兼容） |

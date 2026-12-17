@@ -260,3 +260,25 @@
 - 固定目录：发现层只有随包 `teams/`，面板即全部阵容（用户自定义通道已于 2026-12-17 移除）。
 - 人设卡摘要用纯字符串切分（首个 `## ` 小节的第一个非标题段），非 markdown 渲染；展开后原文 `pre-wrap` 显示。
 - `immediately: true` 让模块随 web 启动即载（侧栏常驻图标需要）；不加 `engines.dsh`（版本声明格式未验证，避免装机被卡——后续单独决策）。
+
+## 12. P2 读端接点核查（S9，mnemon 召回路径 2026-12-17）
+
+**结论：读端迁移成立。专家 lead 在子会话内可直接调 `mnemon_recall`；M4 闸门按工具名
+硬拦五个召回工具；模板纪律由 compose 注入。**
+
+- `mnemon_*` 工具面（dsh-mnemon v0.5.69，`~/.dsh/.profiles/desktop/node_modules`）：全部
+  `mnemon_*` 工具经 `ctx.tools.register` 应用级注册，无 `mcp__` 前缀；对任意会话 scope
+  可见（含 subagent child 会话）；child 会话继承父会话的 pinned 记忆图。⇒ 专家 lead 调
+  `mnemon_recall` 无需宿主额外接线；同时也意味着召回路径必须纳入 egress 门。
+- `mnemon_recall` 契约：省略 `memoryBodyIds` 时搜索全部 pinned 活跃空间；结果条目含
+  `createdAt`/tags/entities/memoryBodyName（本机实测命中 llmwiki 空间）。技能 body 的召回
+  纪律按「合法 store id（`/^[A-Za-z0-9][A-Za-z0-9_-]*$/`）→ `memoryBodyIds:["<store>"]`，
+  否则省略」给出确定性参数指引。
+- 读写闸门边界：读门拦 `mnemon_recall`/`mnemon_related`/`mnemon_memory_bodies`/
+  `mnemon_view_route`/`mnemon_view_action`（按工具名匹配）；`mnemon_remember` 是写路径
+  永不入读门——M3 的 mnemon 写端本身走外部 CLI spawn（不经过工具管线），工具形态的
+  `mnemon_remember` 也只受写侧约束。
+- 已知上限：`wikiReadEnabled=true` 时「specialist 不自调记忆工具」是模板层纪律（prompt
+  约定），非硬闸门——召回工具对树内所有会话技术可达；需要硬隔离时用
+  `wikiReadEnabled=false` 或 `egressBlockedTools` 叠加。召回质量取决于 mnemon 语义排序，
+  无确定性保证（模板纪律已要求按历史参考处理并注明日期）。

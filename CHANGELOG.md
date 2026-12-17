@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- P2 读端切换 mnemon（FR5 记忆召回）：`wikiSink=mnemon` 时技能 body 的 WIKI_READ_POLICY
+  注入记忆召回纪律——lead 综合与派遣前调 `mnemon_recall`（`limit 3–6`，合法 store id 时
+  `memoryBodyIds` 传 `["<store>"]`）检索 llmwiki 空间，命中条目按历史参考处理
+  （`createdAt` 较新优先、冲突双列并注明日期），lead 蒸馏后注入 specialist prompt、
+  specialist 不自调记忆工具，通道不可用上报 blockers；旧 `wiki.md` 两种 sink 下都按
+  历史参考对待。`wikiReadEnabled=false` 硬闸门同步迁移——M4 egress 在 mnemon sink 下
+  改拦 `mnemon_recall`/`mnemon_related`/`mnemon_memory_bodies`/`mnemon_view_route`/
+  `mnemon_view_action` 五个召回工具（写侧 `mnemon_remember` 放行；file sink 维持文件
+  读门不变）。读策略仅 advice 模板（review 模板无读策略占位符）。测试 +7 例；
+  接点核查记入 docs/seams.md §12。
 - 移除用户自定义团队通道（2026-12-17 拍板）：团队发现只保留随包 `teams/` 一个固定层
   （rank 600，`source: 'bundled'`）；项目 `.dsh/experts`、用户 `<dshHome>/experts`、
   `teamDirs` 三条通道与配置键 `includeDefaultRoots`/`teamDirs`/`includeBundledTeams`

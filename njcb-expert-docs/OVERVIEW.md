@@ -1,6 +1,6 @@
 # NJCB 专家插件 · 需求与开发整理总览
 
-- 整理日期：2026-12-15 · 复核更新：2026-12-16（对齐 master `d064d05`、`docs/seams.md` 实测结论与本地 `npm test` 结果）
+- 整理日期：2026-12-15 · 复核更新：2026-12-17（对齐 `6465dec`：bundled-only 单层发现、M6 知识通道、llmwiki→dsh-mnemon P0–P2 全链路）
 - 来源：`REQUIREMENTS.md`（需求定稿 v1）+ `DEVELOPMENT.md`（开发计划）
 - 基座：dsh-experts fork（远程 `chengjian0924/dsh-experts-infra`），宿主 njcb-harness **零改动**
 - 交付形态：外部 plugin bundle，团队数据纯数据目录，`dsh plugin install github:chengjian0924/dsh-experts-infra`
@@ -18,7 +18,7 @@
 | 交互总结入 wiki | FR4 | M3 wiki 引擎 | ✅ 已完成（含真实 headless 端到端验证） |
 | `@XX专家` 调用 | FR2 | M1 mention 检测 | ✅ 已完成（headless 端到端验证，见 tests/fixtures/e2e/） |
 | （合规）材料不外发 | FR3/M4 | M4 外发门控 | ✅ 已完成（含 e2e 证据 tests/fixtures/e2e/m4-egress-e2e.json） |
-| 知识复用 | FR5 | M6 知识通道（引擎）：team.json 声明 MCP 服务器 + 模板知识纪律 + egress 放行名单 | ✅ 已完成（引擎侧；MCP 服务器本体由宿主配置） |
+| 知识复用 | FR5 | M6 知识通道（MCP 服务器声明 + 模板纪律 + egress 放行名单）+ P2 记忆召回（`wikiSink=mnemon` 时 lead 用 `mnemon_recall` 检索 llmwiki 空间，M4 同步拦召回工具） | ✅ 已完成（引擎侧；MCP 服务器本体由宿主配置） |
 | 安装管理 | FR6 | 无（bundle 机制已有） | 已可用 |
 
 ## 三、开发模块速查
@@ -37,9 +37,9 @@
 
 ```
 P0: ~~M6 占位团队 → M2 advice 模板 → M1 @检测 → M3 wiki 引擎~~ 已全部完成并通过端到端冒烟；下一步 P1
-P1: ~~M4 外发门控~~、~~M5-1 热更新~~、~~M5-3 @ 冲突仲裁~~、~~M5-2① expertRoster 补 modelHint~~、~~M5-2② descriptor 偏差审计~~（已接线+单测 7 例，工作区内未提交）
+P1: ~~M4 外发门控~~、~~M5-1 热更新~~、~~M5-3 @ 冲突仲裁~~、~~M5-2① expertRoster 补 modelHint~~、~~M5-2②③ descriptor 偏差审计~~（已交付并经 headless 四跑终裁闭环，`a94aaf9`）
     —— 插件侧上限已用满，真强制仍需 host 开 `modelSelection`
-仍未收口：M6 真实阵容（阻塞＝开放问题 1，现为占位团队 njcb-digital-banking）；DoD#6 的 CI 绿灯证据缺失（见 §六）
+仍未收口：DoD#6 的 CI 绿灯证据缺失（见 §六）；M6 阵容已按 2026-12-17 业务决策收窄为单 director 团队，开放问题 1 关闭
 ```
 
 - M1 依赖 harness seam 验证，风险最高，最先做 spike；失败则回退仅 `/experts-*` + 自然语言。
@@ -68,7 +68,7 @@ P1: ~~M4 外发门控~~、~~M5-1 热更新~~、~~M5-3 @ 冲突仲裁~~、~~M5-2�
 5. 专家子会话 web 工具被拒。
 6. CI 双 OS × Node 18/20/22 全绿（`.github/workflows/ci.yml` 的实际矩阵是 18/20/22，文档早期口径 20/22/24 已按实码修正）。
    **未达成**：fork（`chengjian0924/dsh-experts-infra`）最近一次 Actions 记录停在 2026-08-16，12 月的 11 个提交没有对应 run；
-   当前唯一的绿灯证据是本地 `npm test` 243/243（2026-12-17 实测，含 M6 知识通道与工作树内并行的 M7-1 web 面板用例；2026-12-16 曾实测 198/198）。
+   当前唯一的绿灯证据是本地 `npm test` 257/257（2026-12-17 实测，含 M6 知识通道、M7-1 web 面板、bundled-only 收编与 P2 mnemon 读端；2026-12-16 曾实测 198/198）。
 
 ## 七、测试与合规硬约束
 

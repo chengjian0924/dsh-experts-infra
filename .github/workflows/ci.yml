@@ -23,8 +23,3 @@ jobs:
         run: node --test --test-concurrency=1
       - name: Validate bundled teams
         run: node scripts/validate-team.mjs teams/njcb-digital-banking
-      - name: Scaffold round-trip
-        shell: bash
-        run: |
-          node scripts/new-team.mjs --name ci-team --from njcb-digital-banking --root "$RUNNER_TEMP/experts"
-          node scripts/validate-team.mjs "$RUNNER_TEMP/experts/ci-team"

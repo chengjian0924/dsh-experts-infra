@@ -64,10 +64,10 @@
   seam 上限不变（docs/seams.md §10 S6）：`subagent` 的 provider/model 仅在 host `modelSelection: true`（默认 false）时进入 schema，`PreToolDecision` 契约明文排除入参改写，所以插件只能「模板要求显式传参 + 事后审计告警」，不能硬强制。
   one-shot descriptor 无模型字段只能跳过不能报偏差（形态随版本分叉，读端已按双路径兼容）。
 
-### M6 NJCB 阵容数据（P0，等业务输入）
+### M6 NJCB 阵容数据（P0，已按业务决策收窄）
 - **位置**：fork 仓库 `teams/njcb-<领域>/`（内置）+ 交付形态支持项目 `.dsh/experts`。
 - **产出**：每个团队 `team.json` + `experts/*.md` 人设卡，workflow 选 `advice`；用 `scripts/validate-team.mjs` 门禁校验。
-- **阻塞项**：开放问题 1（阵容清单）——业务方未确认前只能先用占位团队跑通链路。
+- **业务决策（2026-12-17，用户拍板）**：其他专家**暂不添加**，保持现有单 director 团队（`teams/njcb-digital-banking/`）交付；后续需要时再更新阵容——新增团队目录或 `.dsh/experts` 项目级交付即可，M5-1 watcher 会热失效目录缓存，无需重载插件。开放问题 1 就此关闭（答案：当前只有 director，其余后续补充）。
 
 ## 3. 开发顺序与依赖
 

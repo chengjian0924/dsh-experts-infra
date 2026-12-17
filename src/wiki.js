@@ -17,12 +17,17 @@
  * - isolation: every failure path is swallowed into a log line + a
  *   `plugin:dsh-experts/wiki` session record; the main turn is never blocked;
  * - serialization: appends run through one in-process queue (no interleave).
+ * - sink: `wikiSink: 'mnemon'` (config) routes the redacted section into a
+ *   dsh-mnemon memory space through the external `mnemon` CLI instead of the
+ *   wiki file (src/memory.js; contract in the CLAUDE.md 接点台账); failures
+ *   stay loud via logs + session records, never a silent file fallback.
  */
 
 import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { pluginError } from './errors.js'
+import { createMnemonAppender } from './memory.js'
 
 /* ---------------------------- redaction ------------------------------ */
 
@@ -242,8 +247,9 @@ function turnKey(sessionId, turn) {
  * Create the `session/event` listener state machine.
  *
  * @param services - `{ resolved, dshHome, llm: {stream}, logger, model,
- *   now?, signalFactory? }`; `model()` must return `{provider, model}` or
- *   undefined; returns `{ onEvent, settledCount }`.
+ *   now?, signalFactory?, spawn? }`; `model()` must return `{provider, model}`
+ *   or undefined; `spawn` overrides the mnemon CLI spawner for tests;
+ *   returns `{ onEvent, settledCount }`.
  */
 export function createWikiTracker(services) {
   const { resolved, llm, logger } = services
@@ -251,7 +257,15 @@ export function createWikiTracker(services) {
   const now = services.now ?? (() => new Date())
   const patterns = compilePatterns(resolved.wikiRedactPatterns)
   const path = resolveWikiPath(resolved.wikiPath, dshHome)
-  const appender = createWikiAppender(path)
+  const appender = resolved.wikiSink === 'mnemon'
+    ? createMnemonAppender({
+        bin: resolved.wikiMemoryBin,
+        store: resolved.wikiMemoryStore,
+        dataDir: resolved.wikiMemoryDataDir,
+        timeoutMs: resolved.wikiTimeoutMs,
+        spawnImpl: services.spawn,
+      })
+    : createWikiAppender(path)
   const settled = new Set() // (sessionId, turn) idempotency keys
   let warnedNoModel = false
 
@@ -336,9 +350,14 @@ export function createWikiTracker(services) {
         summary,
         todos: rec.todos ?? [],
       })
-      await appender.append(section)
+      const receipt = await appender.append(section)
       rememberSettled(key)
-      recordWikiEvent(session, 'written', { turn: rec.turn, bytes: section.length })
+      if (receipt !== undefined) {
+        // mnemon sink: the CLI receipt is the durable record (action + insight id)
+        recordWikiEvent(session, 'written', { turn: rec.turn, memoryAction: receipt.action, memoryId: receipt.id })
+      } else {
+        recordWikiEvent(session, 'written', { turn: rec.turn, bytes: section.length })
+      }
     } catch (error) {
       logger?.warn?.(`dsh-experts: wiki summary failed for turn ${key} (main turn unaffected): ${String(error)}`)
       recordWikiEvent(session, 'failed', { turn: rec.turn })

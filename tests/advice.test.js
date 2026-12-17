@@ -14,7 +14,7 @@ async function bundledTeamManifest() {
 describe('advice workflow template', () => {
   it('loads and declares all engine placeholders ({{SPECIALIST_COUNT}} removed on purpose)', async () => {
     const text = await readWorkflowTemplate('advice')
-    for (const key of ['{{TEAM_NAME}}', '{{COORDINATOR_ID}}', '{{FINDINGS_SCHEMA}}', '{{REPORT_LANGUAGE}}']) {
+    for (const key of ['{{TEAM_NAME}}', '{{COORDINATOR_ID}}', '{{FINDINGS_SCHEMA}}', '{{REPORT_LANGUAGE}}', '{{WIKI_READ_POLICY}}', '{{KNOWLEDGE_POLICY}}']) {
       assert.ok(text.includes(key), `advice.md lost ${key}`)
     }
     assert.ok(!text.includes('{{SPECIALIST_COUNT}}'), 'specialist-count placeholder must not return (single-expert teams)')
@@ -43,6 +43,27 @@ describe('advice workflow template', () => {
     const body = composeTeamSkill(manifest, await readWorkflowTemplate('review'))
     assert.ok(body.includes('## 阶段 2：Lead 准备'))
     assert.ok(!/\{\{[A-Z_]+\}\}/.test(body))
+  })
+})
+
+describe('advice knowledge policy (M6)', () => {
+  it('template keeps the knowledge policy as stage-2 list item 2', async () => {
+    const text = await readWorkflowTemplate('advice')
+    assert.ok(text.includes('2. {{KNOWLEDGE_POLICY}}'))
+  })
+
+  it('njcb team declares the njcb-kb MCP channel in the composed body', async () => {
+    const manifest = await bundledTeamManifest()
+    const body = composeTeamSkill(manifest, await readWorkflowTemplate('advice'))
+    assert.match(body, /2\. \*\*知识库（MCP）\*\*/)
+    assert.ok(body.includes('mcp__njcb-kb__'))
+  })
+
+  it('teams without a knowledge channel get the absent-policy line', async () => {
+    const manifest = await bundledTeamManifest()
+    const bare = { ...manifest, knowledge: undefined }
+    const body = composeTeamSkill(bare, await readWorkflowTemplate('advice'))
+    assert.match(body, /2\. \*\*知识库\*\*：本团队未声明知识库通道/)
   })
 })
 

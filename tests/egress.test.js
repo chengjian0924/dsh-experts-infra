@@ -137,6 +137,46 @@ describe('egress wiki-read gate (wikiReadEnabled=false hard block)', () => {
   })
 })
 
+describe('egress memory-recall gate (P2: wikiSink=mnemon, wikiReadEnabled=false)', () => {
+  it('denies dsh-mnemon read tools inside expert sessions', async () => {
+    const g = guard({ wikiSink: 'mnemon', wikiMemoryStore: 'default', wikiReadEnabled: false })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    for (const tool of ['mnemon_recall', 'mnemon_related', 'mnemon_memory_bodies', 'mnemon_view_route', 'mnemon_view_action']) {
+      const decision = await g.onPreExecute(execOf(g, tool, { query: 'x' }, 'lead-1'), allow)
+      assert.equal(decision.kind, 'deny', tool)
+      assert.match(decision.reason, /wiki 记忆召回已停用/)
+    }
+  })
+
+  it('leaves write-side mnemon tools alone (M3 writes via the external CLI)', async () => {
+    const g = guard({ wikiSink: 'mnemon', wikiMemoryStore: 'default', wikiReadEnabled: false })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const decision = await g.onPreExecute(execOf(g, 'mnemon_remember', { content: 'x' }, 'lead-1'), allow)
+    assert.equal(decision.kind, 'allow')
+  })
+
+  it('keeps recall reachable while the switch is on', async () => {
+    const g = guard({ wikiSink: 'mnemon', wikiMemoryStore: 'default', wikiReadEnabled: true })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const decision = await g.onPreExecute(execOf(g, 'mnemon_recall', { query: 'x' }, 'lead-1'), allow)
+    assert.equal(decision.kind, 'allow')
+  })
+
+  it('does not gate mnemon tools when the sink stays file', async () => {
+    const g = guard({ wikiReadEnabled: false })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const decision = await g.onPreExecute(execOf(g, 'mnemon_recall', { query: 'x' }, 'lead-1'), allow)
+    assert.equal(decision.kind, 'allow')
+  })
+
+  it('never gates the main session', async () => {
+    const g = guard({ wikiSink: 'mnemon', wikiMemoryStore: 'default', wikiReadEnabled: false })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const decision = await g.onPreExecute(execOf(g, 'mnemon_recall', { query: 'x' }, 'main'), allow)
+    assert.equal(decision.kind, 'allow')
+  })
+})
+
 describe('egress config validation', () => {
   it('defaults: enabled with the documented web tool blacklist', () => {
     const resolved = resolveConfig({})
@@ -150,6 +190,13 @@ describe('egress config validation', () => {
     assert.throws(() => resolveConfig({ egressBlockedTools: 'web_search' }), (e) => e.code === 'INVALID_CONFIG')
     assert.throws(() => resolveConfig({ egressBlockedTools: ['ok', ''] }), (e) => e.code === 'INVALID_CONFIG')
     assert.throws(() => resolveConfig({ egressBlockedTools: null }), (e) => e.code === 'INVALID_CONFIG')
+  })
+
+  it('blocked list accepts trailing-* wildcards, rejects bare and misplaced stars', () => {
+    const resolved = resolveConfig({ egressBlockedTools: ['web_*', 'bash'] })
+    assert.deepEqual(resolved.egressBlockedTools, ['web_*', 'bash'])
+    assert.throws(() => resolveConfig({ egressBlockedTools: ['*'] }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('would block every tool'))
+    assert.throws(() => resolveConfig({ egressBlockedTools: ['we*arch'] }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('trailing'))
   })
 })
 
@@ -183,5 +230,67 @@ describe('createWikiReadPredicate (separator portability)', () => {
   it('is case-insensitive on the basename token (windows is case-preserving)', () => {
     const touches = createWikiReadPredicate(winWiki)
     assert.equal(touches('read', { file_path: 'C:\\Users\\u\\.dsh\\experts\\WIKI.md' }), true)
+  })
+})
+
+describe('egress MCP allowlist (M6: egressMcpAllowServers)', () => {
+  it('denies non-allowlisted mcp servers, allows allowlisted ones', async () => {
+    const g = guard({ egressMcpAllowServers: ['njcb-kb'] })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const denied = await g.onPreExecute(execOf(g, 'mcp__other-kb__query', { q: 'x' }, 'lead-1'), allow)
+    assert.equal(denied.kind, 'deny')
+    assert.match(denied.reason, /MCP 门控/)
+    const allowed = await g.onPreExecute(execOf(g, 'mcp__njcb-kb__search', { q: 'x' }, 'lead-1'), allow)
+    assert.equal(allowed.kind, 'allow')
+  })
+
+  it('server-segment matching is case-insensitive', async () => {
+    const g = guard({ egressMcpAllowServers: ['NJCB-KB'] })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const allowed = await g.onPreExecute(execOf(g, 'mcp__njcb-kb__search', {}, 'lead-1'), allow)
+    assert.equal(allowed.kind, 'allow')
+  })
+
+  it('empty allowlist blocks every mcp tool; non-mcp tools still pass the list gate', async () => {
+    const g = guard({ egressMcpAllowServers: [] })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const denied = await g.onPreExecute(execOf(g, 'mcp__njcb-kb__search', {}, 'lead-1'), allow)
+    assert.equal(denied.kind, 'deny')
+    const plain = await g.onPreExecute(execOf(g, 'bash', { command: 'ls' }, 'lead-1'), allow)
+    assert.equal(plain.kind, 'allow')
+  })
+
+  it('no allowlist configured: mcp tools pass through (v0.1 compatibility)', async () => {
+    const g = guard()
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const decision = await g.onPreExecute(execOf(g, 'mcp__anything__goes', {}, 'lead-1'), allow)
+    assert.equal(decision.kind, 'allow')
+  })
+
+  it('the main session is never gated by the MCP allowlist', async () => {
+    const g = guard({ egressMcpAllowServers: ['njcb-kb'] })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const decision = await g.onPreExecute(execOf(g, 'mcp__other__query', {}, 'main'), allow)
+    assert.equal(decision.kind, 'allow')
+  })
+
+  it('mcp denial lands a plugin:dsh-experts/egress event naming the server', async () => {
+    const g = guard({ egressMcpAllowServers: ['njcb-kb'] })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const s = session('lead-1')
+    await g.onPreExecute({ name: 'mcp__other__query', arguments: {}, agent: { session: s } }, allow)
+    assert.equal(s.appended.length, 1)
+    assert.equal(s.appended[0].data.outcome, 'denied')
+    assert.equal(s.appended[0].data.tool, 'mcp__other__query')
+    assert.ok(JSON.stringify(s.appended[0].data).includes('MCP server'))
+  })
+
+  it('wildcard blocked entries deny by prefix inside expert sessions', async () => {
+    const g = guard({ egressBlockedTools: ['web_*'] })
+    g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
+    const denied = await g.onPreExecute(execOf(g, 'web_search', { q: 'x' }, 'lead-1'), allow)
+    assert.equal(denied.kind, 'deny')
+    const allowed = await g.onPreExecute(execOf(g, 'websocket', {}, 'lead-1'), allow)
+    assert.equal(allowed.kind, 'allow') // 'web_' prefix does not match 'websocket'
   })
 })

@@ -6,10 +6,7 @@ describe('resolveConfig', () => {
   it('applies documented defaults', () => {
     const resolved = resolveConfig({})
     assert.equal(resolved.providerName, 'dsh-experts')
-    assert.equal(resolved.includeDefaultRoots, true)
     assert.equal(resolved.dshHome, undefined)
-    assert.deepEqual(resolved.teamDirs, [])
-    assert.equal(resolved.includeBundledTeams, true)
   })
 
   it('wiki keys default as documented', () => {
@@ -34,23 +31,28 @@ describe('resolveConfig', () => {
 
   it('rejects unknown keys with the allowed list in the message (typo protection)', () => {
     assert.throws(
-      () => resolveConfig({ teamDir: ['/x'] }),
-      (error) => error.code === 'INVALID_CONFIG' && error.message.includes('teamDir') && error.message.includes('teamDirs'),
+      () => resolveConfig({ mentionEnbled: true }),
+      (error) => error.code === 'INVALID_CONFIG' && error.message.includes('mentionEnbled') && error.message.includes('mentionEnabled'),
     )
+  })
+
+  it('removed custom-team keys fail loud as unknown keys (2026-12-17 decision)', () => {
+    for (const removed of ['includeDefaultRoots', 'teamDirs', 'includeBundledTeams']) {
+      assert.throws(
+        () => resolveConfig({ [removed]: true }),
+        (error) => error.code === 'INVALID_CONFIG' && error.message.includes(removed),
+      )
+    }
   })
 
   it('rejects wrong types per key', () => {
     assert.throws(() => resolveConfig({ providerName: '' }), (e) => e.code === 'INVALID_CONFIG')
     assert.throws(() => resolveConfig({ providerName: 7 }), (e) => e.code === 'INVALID_CONFIG')
-    assert.throws(() => resolveConfig({ includeDefaultRoots: 'yes' }), (e) => e.code === 'INVALID_CONFIG')
     assert.throws(() => resolveConfig({ dshHome: '  ' }), (e) => e.code === 'INVALID_CONFIG')
-    assert.throws(() => resolveConfig({ teamDirs: 'not-an-array' }), (e) => e.code === 'INVALID_CONFIG')
-    assert.throws(() => resolveConfig({ teamDirs: ['ok', ''] }), (e) => e.code === 'INVALID_CONFIG')
-    assert.throws(() => resolveConfig({ includeBundledTeams: 1 }), (e) => e.code === 'INVALID_CONFIG')
   })
 
   it('null values fail loud instead of silently defaulting (YAML `key:` produces null)', () => {
-    for (const key of ['providerName', 'includeDefaultRoots', 'dshHome', 'teamDirs', 'includeBundledTeams']) {
+    for (const key of ['providerName', 'dshHome']) {
       assert.throws(() => resolveConfig({ [key]: null }), (error) => error.code === 'INVALID_CONFIG' && error.message.includes(key))
     }
   })
@@ -84,5 +86,51 @@ describe('resolveConfig: M5-3 mentionArbitration', () => {
     assert.equal(resolveConfig({ mentionArbitration: 'nearest' }).mentionArbitration, 'nearest')
     assert.throws(() => resolveConfig({ mentionArbitration: 'rank' }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('nearest'))
     assert.throws(() => resolveConfig({ mentionArbitration: null }), (e) => e.code === 'INVALID_CONFIG')
+  })
+})
+
+describe('resolveConfig: M6 knowledge channel keys', () => {
+  it('egressMcpAllowServers defaults to undefined (no MCP gating)', () => {
+    assert.equal(resolveConfig({}).egressMcpAllowServers, undefined)
+  })
+
+  it('accepts MCP server names and freezes the list', () => {
+    const resolved = resolveConfig({ egressMcpAllowServers: ['njcb-kb', 'second-server'] })
+    assert.deepEqual(resolved.egressMcpAllowServers, ['njcb-kb', 'second-server'])
+    assert.ok(Object.isFrozen(resolved.egressMcpAllowServers))
+  })
+
+  it('rejects non-arrays, non-strings, and invalid server names', () => {
+    assert.throws(() => resolveConfig({ egressMcpAllowServers: 'njcb-kb' }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('array of MCP server names'))
+    assert.throws(() => resolveConfig({ egressMcpAllowServers: [42] }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('array of MCP server names'))
+    assert.throws(() => resolveConfig({ egressMcpAllowServers: ['bad name'] }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('MCP server name'))
+    assert.throws(() => resolveConfig({ egressMcpAllowServers: [''] }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('MCP server name'))
+    assert.throws(() => resolveConfig({ egressMcpAllowServers: null }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('egressMcpAllowServers'))
+  })
+})
+
+describe('resolveConfig: P1 mnemon sink keys', () => {
+  it('defaults to the file sink and the mnemon bin', () => {
+    const resolved = resolveConfig({})
+    assert.equal(resolved.wikiSink, 'file')
+    assert.equal(resolved.wikiMemoryStore, undefined)
+    assert.equal(resolved.wikiMemoryDataDir, undefined)
+    assert.equal(resolved.wikiMemoryBin, 'mnemon')
+  })
+
+  it('wikiSink enum and the cross-field store requirement fail loud', () => {
+    assert.equal(resolveConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'default' }).wikiSink, 'mnemon')
+    assert.throws(() => resolveConfig({ wikiSink: 'csv' }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('wikiSink'))
+    assert.throws(() => resolveConfig({ wikiSink: 'mnemon' }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('wikiMemoryStore'))
+  })
+
+  it('wikiMemory* strings reject null/empty/non-string and accept values', () => {
+    for (const field of ['wikiMemoryStore', 'wikiMemoryDataDir', 'wikiMemoryBin']) {
+      assert.throws(() => resolveConfig({ [field]: null }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes(field))
+      assert.throws(() => resolveConfig({ [field]: '' }), (e) => e.code === 'INVALID_CONFIG')
+      assert.throws(() => resolveConfig({ [field]: 42 }), (e) => e.code === 'INVALID_CONFIG')
+    }
+    assert.equal(resolveConfig({ wikiMemoryDataDir: '/base' }).wikiMemoryDataDir, '/base')
+    assert.equal(resolveConfig({ wikiMemoryBin: '/opt/homebrew/bin/mnemon' }).wikiMemoryBin, '/opt/homebrew/bin/mnemon')
   })
 })

@@ -12,9 +12,10 @@
  * M3 listens on `session/event` to append redacted, LLM-written expert
  * turn summaries to the local wiki (see src/wiki.js).
  *
- * M5-1 watches the team roots so roster edits (new team, edited team.json or
- * persona card) take effect without a plugin restart: the skill provider calls
- * SkillProviderControl.invalidate() and the mention lexicon cache is dropped.
+ * M5-1 watches the bundled teams root so edits (team.json or persona card)
+ * take effect without a plugin restart while developing the plugin: the skill
+ * provider calls SkillProviderControl.invalidate() and the mention lexicon
+ * cache is dropped. Shipped rosters change with the plugin version.
  *
  * M7-1 registers a read-only JSON route on the optional `webServer` service
  * (see src/web.js) feeding the Web UI expert panel (see client.js).
@@ -39,7 +40,7 @@ import { registerTeamsRoute } from './web.js'
 
 export const version = '0.1.0'
 export const name = 'dsh-experts'
-export const inject = ['skills', 'workingDirectory', 'llm']
+export const inject = ['skills', 'llm']
 
 /**
  * Plugin entry. Cordis passes the patch-layer `config` object; invalid config
@@ -49,11 +50,10 @@ export function apply(ctx, config = {}) {
   const resolved = resolveConfig(config)
 
   // ---------- M5-1 team hot reload ----------
-  // The harness caches completed skill catalogs, so a roster edit stays invisible
+  // The harness caches completed skill catalogs, so an edit stays invisible
   // until the provider calls SkillProviderControl.invalidate(). One watcher drives
   // every consumer of team data: the harness catalog and the M1 mention lexicon.
-  // Roots grow lazily because the project root depends on a session cwd, which is
-  // only known once list() runs for that session.
+  // The bundled root is fixed, so roots are attached once at registration.
   const invalidators = new Set()
   let injector = null
   let watcher = null
@@ -68,19 +68,10 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  const notifyRoots = async (cwd) => {
-    if (watcher === null) return
-    try {
-      await watcher.addRoots(await teamRoots(resolved, typeof cwd === 'string' && cwd !== '' ? cwd : undefined))
-    } catch (error) {
-      ctx.logger?.warn?.(`dsh-experts: team root refresh failed: ${String(error)}`)
-    }
-  }
-
   if (resolved.mentionEnabled) {
     injector = createMentionInjector({
       resolved,
-      discover: (options) => discoverTeams(resolved, { ...options, cwd: sessionCwd(ctx, options) }),
+      discover: (options) => discoverTeams(resolved, options),
       load: (candidate) => loadTeam(resolved, candidate, {}),
       logger: ctx.logger,
       now: () => Date.now(),
@@ -109,7 +100,7 @@ export function apply(ctx, config = {}) {
 
     if (resolved.teamWatchEnabled && watcher === null) {
       watcher = createTeamWatcher({
-        roots: [],
+        roots: teamRoots(),
         onChange: invalidateAll,
         signal: control.signal,
         debounceMs: resolved.teamWatchDebounceMs,
@@ -120,13 +111,11 @@ export function apply(ctx, config = {}) {
       void watcher
         .refresh()
         .catch((error) => ctx.logger?.warn?.(`dsh-experts: team watcher start failed: ${String(error)}`))
-      void notifyRoots(undefined)
     }
 
     return {
       name: resolved.providerName,
       list: async (options = {}) => {
-        await notifyRoots(options.cwd ?? sessionCwd(ctx, options))
         return discoverTeams(resolved, options)
       },
       get: async (candidate, options = {}) => loadTeam(resolved, candidate, options),
@@ -211,18 +200,6 @@ function defaultDshHome() {
   const env = process.env.DSH_HOME
   if (typeof env === 'string' && env.trim() !== '') return env.trim()
   return undefined // wiki.js falls back to homedir()/.dsh
-}
-
-/** Best-effort session cwd; discovery degrades to the provider default. */
-function sessionCwd(ctx, options) {
-  if (typeof options.cwd === 'string' && options.cwd !== '') return options.cwd
-  try {
-    const agent = options.agent
-    if (agent?.session !== undefined) return ctx.workingDirectory.get(agent.session)
-  } catch {
-    // working directory unavailable: fall through to default discovery roots
-  }
-  return options.cwd
 }
 
 function randomUuid() {

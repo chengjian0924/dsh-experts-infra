@@ -11,13 +11,13 @@
 | 模块 | 文件 | 职责 |
 |---|---|---|
 | 插件入口 | `src/manifest.js`（`apply(ctx, config)`） | `inject: ['skills']`，调 `ctx.skills.registerProvider(create)` 注册团队技能 |
-| 团队发现 | `src/teams.js` | 四层优先级扫描：项目 `.dsh/experts` > `teamDirs` > `$DSH_HOME/experts` > 内置 `teams/`；`loadTeam` 组装技能体 |
+| 团队发现 | `src/teams.js` | 仅内置 `teams/` 一个固定发现层（rank 600；自定义通道 2026-12-17 移除，层内同名团队 fail loud）；`loadTeam` 组装技能体 |
 | 团队校验 | `src/manifest.js`（team.json 校验部分） | 封闭字段集、未知键拒绝、卡片路径防逃逸（symlink/绝对路径/盘符）、大小上限、fail loud |
 | 技能合成 | `src/compose.js` | 工作流模板 + 花名册 + 内联人设卡 + 升级矩阵 + `FINDINGS_SCHEMA`（结构化输出 schema 已存在） |
 | 配置 | `src/config.js` | 白名单 27 键（上游 5 键 + M1/M3/M4/M5 逐项追加，见 README 配置表）；守护测试校验 config.js / cordis.patch.yml / README 三处同步 |
-| 路径 | `src/paths.js` | `dshHome()`（$DSH_HOME 或 ~/.dsh）、`findGitRoot()`、包内目录定位 |
+| 路径 | `src/paths.js` | `dshHome()`（$DSH_HOME 或 ~/.dsh，M3 wiki 锚点）、包内目录定位 |
 | 数据 | `teams/njcb-digital-banking/`、`templates/review.md` + `templates/advice.md` | 上游示例团队 `web-review` 已删除（`304ff0a`）；内置团队换成 NJCB 数字银行管理部（匿名单专家 director，advice 工作流）；两种工作流模板 |
-| 脚本 | `scripts/new-team.mjs`、`validate-team.mjs`、`wiki-archive.mjs` | 团队脚手架 / 独立校验 / wiki 归档收缩（M3 增长治理） |
+| 脚本 | `scripts/validate-team.mjs`、`wiki-archive.mjs`、`wiki-compact.mjs` | 独立校验 / wiki 归档收缩（M3 增长治理） |
 | 测试 | `tests/*.test.js`（node:test）+ CI 双 OS × Node 18/20/22 | 14 个测试文件、198 例（本地全绿，2026-12-16） |
 
 ## 2. 开发模块与落地状态
@@ -65,12 +65,12 @@
   one-shot descriptor 无模型字段只能跳过不能报偏差（形态随版本分叉，读端已按双路径兼容）。
 
 ### M6 NJCB 阵容数据（P0，已按业务决策收窄）
-- **位置**：fork 仓库 `teams/njcb-<领域>/`（内置）+ 交付形态支持项目 `.dsh/experts`。
+- **位置**：fork 仓库 `teams/njcb-<领域>/`（内置发现层唯一入口；项目 `.dsh/experts` 交付形态已随 2026-12-17 移除自定义团队通道一并删除）。
 - **产出**：每个团队 `team.json` + `experts/*.md` 人设卡，workflow 选 `advice`；用 `scripts/validate-team.mjs` 门禁校验。
-- **业务决策（2026-12-17，用户拍板）**：其他专家**暂不添加**，保持现有单 director 团队（`teams/njcb-digital-banking/`）交付；后续需要时再更新阵容——新增团队目录或 `.dsh/experts` 项目级交付即可，M5-1 watcher 会热失效目录缓存，无需重载插件。开放问题 1 就此关闭（答案：当前只有 director，其余后续补充）。
+- **业务决策（2026-12-17，用户拍板）**：其他专家**暂不添加**，保持现有单 director 团队（`teams/njcb-digital-banking/`）交付；后续需要时再更新阵容——在包内 `teams/` 新增团队目录即可（随插件版本交付，开发期 M5-1 watcher 热失效目录缓存，无需重载插件）。开放问题 1 就此关闭（答案：当前只有 director，其余后续补充）。
 
 ### M7 Web 面板（P1）
-- ✅ M7-1 只读专家面板（`src/web.js` + `client.js`，2026-12-17 交付）：Host 侧在可选 `webServer` 服务上注册 `GET /api/dsh-experts/teams`（`WebResourceRoute`，`ctx.inject(['webServer'])` 接线，headless profile 自动缺席）；每次请求重跑发现，与 M5-1 热更新天然联动。浏览器侧新增 `dsh.client` 清单段（`platform: web`、内联 zh/en 词典、零构建）注册侧栏图标 + `main` 槽面板：花名册卡片（主持/专家徽章、modelHint 徽片、人设卡摘要与展开）、来源/工作流徽片、错误态显式重试、扫描中断 incomplete 横幅。样式只用 `--dsw-alias-*` 主题 token，暗色自动跟随；文本全走 Client locale 服务。接口契约（含 405/500 fail-loud 与 `?cwd=` 项目层支持）与接点实证见 `docs/seams.md` §10 S8。已知上限：v1 客户端不传 `cwd`（项目层团队暂不上面板），人设卡摘要为纯文本切分非 markdown 渲染。
+- ✅ M7-1 只读专家面板（`src/web.js` + `client.js`，2026-12-17 交付）：Host 侧在可选 `webServer` 服务上注册 `GET /api/dsh-experts/teams`（`WebResourceRoute`，`ctx.inject(['webServer'])` 接线，headless profile 自动缺席）；每次请求重跑发现，与 M5-1 热更新天然联动，路由不接受任何查询参数（带参 400）。浏览器侧新增 `dsh.client` 清单段（`platform: web`、内联 zh/en 词典、零构建）注册侧栏图标 + `main` 槽面板：花名册卡片（主持/专家徽章、modelHint 徽片、人设卡摘要与展开）、来源/工作流徽片、错误态显式重试、扫描中断 incomplete 横幅。样式只用 `--dsw-alias-*` 主题 token，暗色自动跟随；文本全走 Client locale 服务。接口契约（含 405/500 fail-loud 与参数拒绝）与接点实证见 `docs/seams.md` §10 S8。已知上限：发现层仅随包 `teams/`（面板即全部阵容），人设卡摘要为纯文本切分非 markdown 渲染。
 
 ## 3. 开发顺序与依赖
 
@@ -126,7 +126,7 @@ templates/
   review.md       # 上游
   advice.md       # M2 ✅
 scripts/
-  new-team.mjs validate-team.mjs wiki-archive.mjs   # 上游 + M3 归档
+  validate-team.mjs wiki-archive.mjs wiki-compact.mjs   # 校验 + M3 归档
 tests/
   *.test.js helpers.js fixtures/e2e/   # 14 文件 / 198 例
 docs/

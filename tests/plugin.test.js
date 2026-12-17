@@ -15,9 +15,6 @@ function fakeContext() {
         registrations.push(provider)
       },
     },
-    workingDirectory: { get: () => undefined },
-    llm: { stream: async function* () {} },
-    llm: { stream: async function* () {} },
     llm: { stream: async function* () {} },
     logger: { warn() {} },
     on(event, handler) {
@@ -99,7 +96,7 @@ describe('apply (plugin entry)', () => {
 
   it('list() surfaces the bundled team end-to-end through the provider closure', async () => {
     const { ctx, registrations } = fakeContext()
-    apply(ctx, { includeDefaultRoots: false, includeBundledTeams: true })
+    apply(ctx, {})
     const candidates = await registrations[0].list({ cwd: undefined })
     const bundled = candidates.find((c) => c.name === 'experts-njcb-digital-banking')
     assert.notEqual(bundled, undefined)

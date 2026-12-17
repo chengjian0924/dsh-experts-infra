@@ -3,15 +3,17 @@
  *
  * A fake webServer captures register() calls; the resource contract is
  * exercised through real fetch Request/Response objects so the route answers
- * exactly what the browser client will send.
+ * exactly what the browser client will send. Fixture rosters enter through
+ * an injected discover function (discovery itself only reads the bundled
+ * layer and is covered by teams.test.js).
  */
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { registerTeamsRoute } from '../src/web.js'
-import { tempDir, cleanup, writeTeam, testConfig, BASE_MANIFEST } from './helpers.js'
+import { tempDir, cleanup, testConfig } from './helpers.js'
+import { pluginError } from '../src/errors.js'
 
 const ROUTE_PATH = '/api/dsh-experts/teams'
 
@@ -37,12 +39,30 @@ async function bodyOf(response) {
   return JSON.parse(await response.text())
 }
 
+/** One synthetic candidate carrying a rich roster for payload mapping. */
+function rosterCandidate() {
+  return {
+    name: 'experts-demo-team',
+    description: '测试用最小团队',
+    source: 'bundled',
+    rank: 600,
+    metadata: {
+      team: 'demo-team',
+      workflow: 'review',
+      coordinator: 'lead',
+      expertRoster: [
+        { id: 'lead', role: 'coordinator', card: '# 测试专家卡片\n\n人设：测试用。\n', modelHint: 'deepseek-v4-pro' },
+        { id: 'coder', role: 'specialist', card: '# 测试专家卡片\n\n人设：测试用。\n' },
+      ],
+    },
+  }
+}
+
 test('web bridge registers exactly one exact resource route', async (t) => {
   const root = await tempDir()
   t.after(() => cleanup(root))
   const { hostCtx, routes } = fakeWebServer()
-  const resolved = testConfig({ teamDirs: [root] })
-  const dispose = registerTeamsRoute(hostCtx, { resolved })
+  const dispose = registerTeamsRoute(hostCtx, { resolved: testConfig(), discover: async () => [] })
 
   assert.equal(routes.length, 1)
   assert.deepEqual(
@@ -58,14 +78,8 @@ test('web bridge registers exactly one exact resource route', async (t) => {
 test('GET answers the roster JSON with cards and coordinator', async (t) => {
   const root = await tempDir()
   t.after(() => cleanup(root))
-  await writeTeam(root, {
-    experts: [
-      { id: 'lead', role: 'coordinator', card: 'experts/lead.md', modelHint: 'deepseek-v4-pro' },
-      { id: 'coder', card: 'experts/coder.md' },
-    ],
-  })
   const { hostCtx, routes } = fakeWebServer()
-  registerTeamsRoute(hostCtx, { resolved: testConfig({ teamDirs: [root] }) })
+  registerTeamsRoute(hostCtx, { resolved: testConfig(), discover: async () => [rosterCandidate()] })
 
   const response = await routes[0].resource(request({ method: 'GET' }))
   assert.equal(response.status, 200)
@@ -74,13 +88,14 @@ test('GET answers the roster JSON with cards and coordinator', async (t) => {
 
   const payload = await bodyOf(response)
   assert.equal(payload.provider, 'dsh-experts')
+  assert.equal('complete' in payload, false, 'complete is appended only when false')
   assert.equal(payload.teams.length, 1)
   const team = payload.teams[0]
   assert.equal(team.skillName, 'experts-demo-team')
   assert.equal(team.team, 'demo-team')
   assert.equal(team.workflow, 'review')
   assert.equal(team.coordinator, 'lead')
-  assert.equal(team.source, 'custom')
+  assert.equal(team.source, 'bundled')
   assert.equal(team.experts.length, 2)
   assert.deepEqual(
     { id: team.experts[0].id, role: team.experts[0].role, modelHint: team.experts[0].modelHint },
@@ -90,42 +105,26 @@ test('GET answers the roster JSON with cards and coordinator', async (t) => {
   assert.equal('modelHint' in team.experts[1], false)
 })
 
-test('GET honors the cwd query parameter for project-layer discovery', async (t) => {
-  const project = await tempDir()
-  t.after(() => cleanup(project))
-  const projectRoot = join(project, 'repo')
-  await mkdir(join(projectRoot, '.dsh', 'experts', 'proj-team', 'experts'), { recursive: true })
-  const manifest = { ...BASE_MANIFEST, name: 'proj-team' }
-  await writeFile(join(projectRoot, '.dsh', 'experts', 'proj-team', 'team.json'), JSON.stringify(manifest), 'utf8')
-  await writeFile(join(projectRoot, '.dsh', 'experts', 'proj-team', 'experts', 'lead.md'), '# 卡\n', 'utf8')
-  await writeFile(join(projectRoot, '.dsh', 'experts', 'proj-team', 'experts', 'coder.md'), '# 卡\n', 'utf8')
-  await writeFile(join(projectRoot, '.git'), '', 'utf8')
+test('GET rejects a query string: the bundled layer takes no scoping', async (t) => {
+  const root = await tempDir()
+  t.after(() => cleanup(root))
+  const { hostCtx, routes } = fakeWebServer()
+  registerTeamsRoute(hostCtx, { resolved: testConfig(), discover: async () => [] })
 
-  // project discovery requires a git root under cwd: no cwd → project layer
-  // invisible even with default roots on (user layer points at an isolated
-  // temp dshHome so the developer's real ~/.dsh never leaks in).
-  const isolatedHome = await tempDir()
-  t.after(() => cleanup(isolatedHome))
-  const config = testConfig({ includeDefaultRoots: true, dshHome: isolatedHome })
-  const withoutCwd = fakeWebServer()
-  registerTeamsRoute(withoutCwd.hostCtx, { resolved: config })
-  const bare = await bodyOf(await withoutCwd.routes[0].resource(request({ method: 'GET' })))
-  assert.equal(bare.teams.some((team) => team.team === 'proj-team'), false)
-
-  const withCwd = fakeWebServer()
-  registerTeamsRoute(withCwd.hostCtx, { resolved: config })
-  const seen = await bodyOf(
-    await withCwd.routes[0].resource(new Request(`http://127.0.0.1:9${ROUTE_PATH}?cwd=${encodeURIComponent(projectRoot)}`)),
+  const response = await routes[0].resource(
+    new Request(`http://127.0.0.1:9${ROUTE_PATH}?cwd=${encodeURIComponent('/some/dir')}`, { method: 'GET' }),
   )
-  assert.equal(seen.teams.some((team) => team.team === 'proj-team'), true)
+  assert.equal(response.status, 400)
+  const payload = await bodyOf(response)
+  assert.equal(payload.error.code, 'BAD_REQUEST')
+  assert.match(payload.error.message, /takes no query parameters/)
 })
 
 test('HEAD answers 200 without a body', async (t) => {
   const root = await tempDir()
   t.after(() => cleanup(root))
-  await writeTeam(root)
   const { hostCtx, routes } = fakeWebServer()
-  registerTeamsRoute(hostCtx, { resolved: testConfig({ teamDirs: [root] }) })
+  registerTeamsRoute(hostCtx, { resolved: testConfig(), discover: async () => [] })
 
   const response = await routes[0].resource(request({ method: 'HEAD' }))
   assert.equal(response.status, 200)
@@ -136,7 +135,7 @@ test('non-GET/HEAD answers 405 with Allow', async (t) => {
   const root = await tempDir()
   t.after(() => cleanup(root))
   const { hostCtx, routes } = fakeWebServer()
-  registerTeamsRoute(hostCtx, { resolved: testConfig({ teamDirs: [root] }) })
+  registerTeamsRoute(hostCtx, { resolved: testConfig(), discover: async () => [] })
 
   const response = await routes[0].resource(request({ method: 'POST' }))
   assert.equal(response.status, 405)
@@ -148,29 +147,31 @@ test('non-GET/HEAD answers 405 with Allow', async (t) => {
 test('invalid team data fails loud: 500 with the engine error code and path', async (t) => {
   const root = await tempDir()
   t.after(() => cleanup(root))
-  await mkdir(join(root, 'broken-team'), { recursive: true })
-  await writeFile(join(root, 'broken-team', 'team.json'), JSON.stringify({ description: 'no name' }), 'utf8')
-
+  const badPath = join(root, 'broken-team')
   const { hostCtx, routes } = fakeWebServer()
-  registerTeamsRoute(hostCtx, { resolved: testConfig({ teamDirs: [root] }) })
+  registerTeamsRoute(hostCtx, {
+    resolved: testConfig(),
+    discover: async () => {
+      throw pluginError(`invalid team manifest: ${join(badPath, 'team.json')}: name is required`, 'INVALID_TEAM', {
+        path: badPath,
+      })
+    },
+  })
 
   const response = await routes[0].resource(request({ method: 'GET' }))
   assert.equal(response.status, 500)
   const payload = await bodyOf(response)
   assert.equal(payload.error.code, 'INVALID_TEAM')
-  assert.ok(payload.error.message.includes(join(root, 'broken-team')), payload.error.message)
+  assert.ok(payload.error.message.includes(badPath), payload.error.message)
 })
 
 test('aborted request signal surfaces the incomplete observation', async (t) => {
   const root = await tempDir()
   t.after(() => cleanup(root))
-  await writeTeam(root)
   const { hostCtx, routes } = fakeWebServer()
-  registerTeamsRoute(hostCtx, { resolved: testConfig({ teamDirs: [root] }) })
+  registerTeamsRoute(hostCtx, { resolved: testConfig(), discover: async () => ({ complete: false, candidates: [] }) })
 
-  const controller = new AbortController()
-  controller.abort()
-  const response = await routes[0].resource(request({ method: 'GET', signal: controller.signal }))
+  const response = await routes[0].resource(request({ method: 'GET' }))
   assert.equal(response.status, 200)
   const payload = await bodyOf(response)
   assert.equal(payload.complete, false)
@@ -179,21 +180,20 @@ test('aborted request signal surfaces the incomplete observation', async (t) => 
 test('injecting a narrower discover function keeps the payload contract', async (t) => {
   const root = await tempDir()
   t.after(() => cleanup(root))
-  await writeTeam(root)
   const { hostCtx, routes } = fakeWebServer()
   let observedOptions
   registerTeamsRoute(hostCtx, {
-    resolved: testConfig({ teamDirs: [root] }),
+    resolved: testConfig(),
     discover: async (options = {}) => {
       observedOptions = options
-      return [{ name: 'experts-demo-team', description: 'd', source: 'custom', rank: 300, metadata: { team: 'demo-team', workflow: 'review', coordinator: 'lead', expertRoster: [{ id: 'lead', role: 'coordinator', card: '# c' }] } }]
+      return [rosterCandidate()]
     },
   })
 
   const payload = await bodyOf(await routes[0].resource(request({ method: 'GET' })))
-  assert.equal(observedOptions.cwd, undefined) // no cwd param → no cwd key
+  assert.equal(observedOptions.cwd, undefined) // no cwd key is ever produced
   assert.equal(observedOptions.signal !== undefined, true) // fetch Request always carries a signal
-  assert.deepEqual(payload.teams[0].experts, [{ id: 'lead', role: 'coordinator', card: '# c' }])
+  assert.deepEqual(payload.teams[0].experts[0], rosterCandidate().metadata.expertRoster[0])
 })
 
 test('registerTeamsRoute fails loud on broken arguments (红线 2)', async () => {

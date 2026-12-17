@@ -1,27 +1,20 @@
 /**
  * Team discovery and loading.
  *
- * Roots mirror the dsh skills precedence convention (lower rank wins a
- * duplicate name within one layer):
- *   100 project  <projectRoot>/.dsh/experts   (source 'project-dsh')
- *   300 custom   config.teamDirs, in order    (source 'custom')
- *   400 user     <dshHome>/experts            (source 'user-dsh')
- *   600 bundled  <packageRoot>/teams          (source 'bundled')
- *
- * A missing root is the absence of teams (skipped); an unreadable root and a
- * malformed team both fail loud with the precise path.
+ * Only the bundled <packageRoot>/teams layer is discovered (rank 600, source
+ * 'bundled'); user-configured team channels were removed by product decision
+ * (2026-12-17) — rosters ship with the plugin. An unreadable root and a
+ * malformed team both fail loud with the precise path, and two bundled teams
+ * claiming the same name are an authoring bug that fails loud too.
  */
 
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pluginError } from './errors.js'
-import { bundledTeamsDir, dshHome, findGitRoot, templatesDir } from './paths.js'
+import { bundledTeamsDir, templatesDir } from './paths.js'
 import { validateTeam } from './manifest.js'
 import { composeTeamSkill, readWorkflowTemplate } from './compose.js'
 
-const PROJECT_RANK = 100
-const CUSTOM_RANK = 300
-const USER_RANK = 400
 const BUNDLED_RANK = 600
 
 async function listWorkflows() {
@@ -80,35 +73,21 @@ async function readTeamName(teamDir) {
 }
 
 /**
- * Discover all teams across roots and return skill candidates (or an
- * incomplete observation when `signal` aborted mid-scan).
+ * Enumerate the discovery roots. Shared by discoverTeams and the M5 team
+ * watcher so both see the same layout. `cwd` is accepted for call-shape
+ * compatibility and intentionally ignored: no project-scoped layer exists.
  */
-/**
- * Enumerate the discovery roots for one cwd, lowest rank wins on a name clash.
- * Shared by discoverTeams and the M5 team watcher so both see the same layout.
- */
-export async function teamRoots(resolved, cwd) {
-  const roots = []
-  if (resolved.includeDefaultRoots) {
-    const projectRoot = typeof cwd === 'string' && cwd !== '' ? await findGitRoot(cwd) : null
-    if (projectRoot !== null) roots.push({ path: join(projectRoot, '.dsh', 'experts'), source: 'project-dsh', rank: PROJECT_RANK })
-    roots.push({ path: join(dshHome(resolved.dshHome), 'experts'), source: 'user-dsh', rank: USER_RANK })
-  }
-  for (const dir of resolved.teamDirs) roots.push({ path: resolve(dir), source: 'custom', rank: CUSTOM_RANK })
-  if (resolved.includeBundledTeams) {
-    roots.push({ path: bundledTeamsDir(), source: 'bundled', rank: BUNDLED_RANK })
-  }
-  return roots
+export function teamRoots() {
+  return [{ path: bundledTeamsDir(), source: 'bundled', rank: BUNDLED_RANK }]
 }
 
 export async function discoverTeams(resolved, options = {}) {
-  const cwd = typeof options.cwd === 'string' ? resolve(options.cwd) : undefined
   const signal = options.signal
-  const roots = await teamRoots(resolved, cwd)
+  const roots = teamRoots()
 
   const availableWorkflows = await listWorkflows()
-  const byName = new Map()
   let aborted = false
+  const scanned = []
   scan: for (const root of roots) {
     for (const team of await scanRoot(root.path, root.source, root.rank)) {
       if (signal !== undefined && signal.aborted) {
@@ -116,12 +95,10 @@ export async function discoverTeams(resolved, options = {}) {
         break scan
       }
       const name = await readTeamName(team.teamDir)
-      const existing = byName.get(name)
-      if (existing === undefined || team.rank < existing.rank) {
-        byName.set(name, team)
-      }
+      scanned.push({ name, team })
     }
   }
+  const byName = dedupeBundledTeams(scanned)
   const candidates = []
   for (const team of byName.values()) {
     const manifest = await validateTeam(team.teamDir, { availableWorkflows })
@@ -129,6 +106,28 @@ export async function discoverTeams(resolved, options = {}) {
   }
   candidates.sort((a, b) => a.name.localeCompare(b.name))
   return aborted ? { candidates, complete: false } : candidates
+}
+
+/**
+ * Single-layer dedupe: same-name bundled teams are an authoring bug, not a
+ * precedence question, so the collision fails loud (红线 2) with both paths.
+ * Pure and exported for direct unit tests with synthetic entries.
+ */
+export function dedupeBundledTeams(scanned) {
+  const byName = new Map()
+  for (const { name, team } of scanned) {
+    const existing = byName.get(name)
+    if (existing === undefined) {
+      byName.set(name, team)
+      continue
+    }
+    throw pluginError(
+      `dsh-experts: two bundled teams claim the name ${JSON.stringify(name)}: ${existing.teamDir} and ${team.teamDir}`,
+      'INVALID_TEAM',
+      { name, first: existing.teamDir, second: team.teamDir },
+    )
+  }
+  return byName
 }
 
 function toCandidate(resolved, manifest, source, rank) {
@@ -178,7 +177,11 @@ export async function loadTeam(resolved, candidate, options = {}) {
   const availableWorkflows = await listWorkflows()
   const manifest = await validateTeam(locator.teamDir, { availableWorkflows })
   const template = await readWorkflowTemplate(manifest.workflow)
-  const content = composeTeamSkill(manifest, template, { wikiReadEnabled: resolved.wikiReadEnabled })
+  const content = composeTeamSkill(manifest, template, {
+    wikiReadEnabled: resolved.wikiReadEnabled,
+    wikiSink: resolved.wikiSink,
+    wikiMemoryStore: resolved.wikiMemoryStore,
+  })
   return {
     name: `experts-${manifest.name}`,
     description: manifest.description,

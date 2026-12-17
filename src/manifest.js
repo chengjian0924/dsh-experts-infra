@@ -11,12 +11,15 @@
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pluginError } from './errors.js'
+import { MCP_SERVER_NAME } from './mcp.js'
 
 const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const PRIORITIES = ['P0', 'P1', 'P2']
 const EXPERT_KEYS = ['id', 'role', 'card', 'modelHint']
 const ESCALATION_KEYS = ['from', 'to', 'when', 'priority']
-const MANIFEST_KEYS = ['name', 'description', 'whenToUse', 'workflow', 'experts', 'escalations', 'reportLanguage']
+const MANIFEST_KEYS = ['name', 'description', 'whenToUse', 'workflow', 'knowledge', 'experts', 'escalations', 'reportLanguage']
+const KNOWLEDGE_KEYS = ['mcp']
+const KNOWLEDGE_MCP_KEYS = ['server']
 const MAX_EXPERTS = 8
 const MAX_DESCRIPTION = 500
 const MAX_CARD_BYTES = 32 * 1024
@@ -226,6 +229,20 @@ export async function validateTeam(teamDir, { availableWorkflows }) {
     fail(teamDir, `reportLanguage must be "zh" or "en", got ${JSON.stringify(parsed.reportLanguage)}`)
   }
 
+  const knowledge = parsed.knowledge
+  if (knowledge !== undefined) {
+    if (!isPlainObject(knowledge)) fail(teamDir, 'knowledge must be an object')
+    rejectUnknownKeys(teamDir, knowledge, KNOWLEDGE_KEYS, 'knowledge')
+    const mcp = knowledge.mcp
+    if (mcp !== undefined) {
+      if (!isPlainObject(mcp)) fail(teamDir, 'knowledge.mcp must be an object')
+      rejectUnknownKeys(teamDir, mcp, KNOWLEDGE_MCP_KEYS, 'knowledge.mcp')
+      if (typeof mcp.server !== 'string' || !MCP_SERVER_NAME.test(mcp.server)) {
+        fail(teamDir, `knowledge.mcp.server must be an MCP server name ([A-Za-z0-9_-]{1,32}), got ${JSON.stringify(mcp.server)}`)
+      }
+    }
+  }
+
   let teamProse = ''
   const prosePath = join(teamDir, 'TEAM.md')
   let proseStat
@@ -255,6 +272,7 @@ export async function validateTeam(teamDir, { availableWorkflows }) {
     whenToUse: whenToUse === undefined ? undefined : whenToUse.trim(),
     workflow,
     reportLanguage,
+    knowledge: knowledge === undefined ? undefined : Object.freeze({ mcp: knowledge.mcp === undefined ? undefined : Object.freeze({ server: knowledge.mcp.server }) }),
     experts: Object.freeze(
       experts.map((expert) => ({
         id: expert.id,

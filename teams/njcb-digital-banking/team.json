@@ -3,6 +3,11 @@
   "description": "南京银行数字银行管理部专家团队：由一位部门负责人视角的专家（一把手）对用户提交的务虚汇报、工作方案、发言稿、PPT 等材料给出结构化建议，统筹战略、数据、模型、智能体、治理与人才全局。",
   "whenToUse": "用户请数字银行管理部专家（部门负责人视角）评审、把关或建议业务材料时使用。",
   "workflow": "advice",
+  "knowledge": {
+    "mcp": {
+      "server": "njcb-kb"
+    }
+  },
   "reportLanguage": "zh",
   "experts": [
     {

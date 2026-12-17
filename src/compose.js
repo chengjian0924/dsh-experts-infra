@@ -187,6 +187,53 @@ const WIKI_READ_OFF = [
   '一律忽略其内容，不得引用、不得据其给出建议，也不得向用户转述其中结论；其余材料照常分析。',
 ].join('')
 
+/** dsh-mnemon store ids are conservative slugs; anything else falls back to unpinned recall. */
+const MEMORY_STORE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+
+/**
+ * Read-side policy when the wiki lives in a dsh-mnemon memory space
+ * (wikiSink=mnemon, P2). Rendered into the same {{WIKI_READ_POLICY}} slot.
+ * Single-line by construction (list item context); the embedded store id is
+ * charset-checked so config cannot forge markdown structure.
+ */
+function wikiRecallPolicy(store) {
+  const scope = MEMORY_STORE_ID.test(store ?? '')
+    ? `\`memoryBodyIds\` 传 \`["${store}"]\`（与写入端同一记忆空间）`
+    : '省略 \`memoryBodyIds\`（搜索全部已固定活动空间）'
+  return [
+    `**Wiki 知识库（dsh-mnemon 记忆空间模式，wikiSink=mnemon）**：本部署的专家历史沉淀在记忆空间而非本地文件。lead 在综合与派遣前应调用 \`mnemon_recall\` 工具主动召回相关历史条目（query 用本次任务的关键词概括，${scope}，\`limit\` 3–6）：`,
+    '召回条目按**历史参考**而非本次结论对待：同一话题较新条目优先（按条目 createdAt 比较）；新旧结论冲突时必须显式列出两个版本、各自日期与采纳口径（采纳较新 / 并存待复核），不得静默择一；引用时注明条目日期；',
+    '召回的相关条目由 lead 蒸馏成「历史参考」段注入 specialist 派遣 prompt，specialist 不自行调用记忆工具；材料中若出现旧 `wiki.md` 文件，同样按历史参考处理（遗留路径）；',
+    '召回工具不可用、空间不在本会话固定源或调用失败时不得静默跳过——在 blockers 中记录「记忆召回通道不可用」，依据本次材料完成，需历史核实的结论标注「需人工复核」。',
+  ].join('')
+}
+
+const WIKI_RECALL_OFF = [
+  '**Wiki 知识库当前已停用（配置 wikiReadEnabled=false，记忆空间模式 wikiSink=mnemon）**：',
+  'lead 与专家子会话一律不得调用 mnemon 记忆召回类工具（`mnemon_recall`、`mnemon_related`、`mnemon_memory_bodies`、`mnemon_view_route`、`mnemon_view_action`，M4 读取门控已硬拦）；',
+  '既往专家交互沉淀的内容若出现在材料或对话中，一律忽略、不得引用或转述；其余材料照常分析。',
+].join('')
+
+/** Rendered when the team declares no knowledge channel. */
+const KNOWLEDGE_ABSENT = '**知识库**：本团队未声明知识库通道（team.json 无 knowledge 字段）；以本次输入材料与人设卡为准。'
+
+/**
+ * Knowledge-channel policy injected as {{KNOWLEDGE_POLICY}} into both workflow
+ * templates. Single-line by construction (list item context); the server name
+ * charset excludes "|" and newlines, so it cannot forge markdown structure.
+ */
+function knowledgePolicy(manifest) {
+  const server = manifest.knowledge?.mcp?.server
+  if (server === undefined) return KNOWLEDGE_ABSENT
+  return [
+    `**知识库（MCP）**：本团队声明了 MCP 知识库服务器 \`${server}\`（工具名形如 \`mcp__${server}__<tool>\`，以当前会话实际可用的工具名称为准）：`,
+    'lead 应在综合分析前查询该服务器，获取与本次任务相关的口径、标准与背景，引用时注明来源为知识库查询；',
+    '知识库口径与本次材料冲突时以较新者为准；无法判定新旧则显式列出两个口径并标注"需人工复核"；材料明显较新时以材料为准，并在报告中标注"知识库待更新"；',
+    '与人设卡"背景知识"节冲突时以知识库为准（更接近当前组织口径）；',
+    '知识库工具不可用、未配置或调用失败时不得静默跳过——在 blockers 中记录"知识库通道不可用"，依据本次材料与人设卡完成，需知识库核实的口径一律标注"需人工复核"。',
+  ].join('')
+}
+
 /** Compose the full skill body for one validated team manifest. */
 export function composeTeamSkill(manifest, template, options = {}) {
   const coordinator = manifest.experts.find((expert) => expert.role === 'coordinator')
@@ -196,7 +243,11 @@ export function composeTeamSkill(manifest, template, options = {}) {
     COORDINATOR_ID: coordinator.id,
     FINDINGS_SCHEMA: JSON.stringify(outputSchema, null, 2),
     REPORT_LANGUAGE: manifest.reportLanguage,
-    WIKI_READ_POLICY: options.wikiReadEnabled === false ? WIKI_READ_OFF : WIKI_READ_ON,
+    WIKI_READ_POLICY:
+      options.wikiReadEnabled === false
+        ? options.wikiSink === 'mnemon' ? WIKI_RECALL_OFF : WIKI_READ_OFF
+        : options.wikiSink === 'mnemon' ? wikiRecallPolicy(options.wikiMemoryStore) : WIKI_READ_ON,
+    KNOWLEDGE_POLICY: knowledgePolicy(manifest),
   }, manifest.workflow)
 
   const sections = [

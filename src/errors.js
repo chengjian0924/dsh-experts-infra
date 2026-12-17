@@ -19,6 +19,7 @@ export const ERROR_CODES = Object.freeze([
   'DISCOVERY_FAILED', // scanning a team root or rendering a template failed
   'MODEL_UNAVAILABLE', // an injected model provider is required but missing
   'WIKI_FAILED', // an M3 summary request or its stream contract failed (never surfaces to the user turn)
+  'MNEMON_WRITE_FAILED', // an M3 mnemon-sink CLI write failed (never surfaces to the user turn)
 ])
 
 export function pluginError(message, code, details = {}) {

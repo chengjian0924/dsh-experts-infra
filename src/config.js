@@ -5,8 +5,9 @@
  */
 
 import { pluginError } from './errors.js'
+import { MCP_SERVER_NAME } from './mcp.js'
 
-const ALLOWED_KEYS = ['providerName', 'includeDefaultRoots', 'dshHome', 'teamDirs', 'includeBundledTeams', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiReadEnabled', 'egressEnabled', 'egressBlockedTools', 'teamWatchEnabled', 'teamWatchDebounceMs', 'teamWatchPollIntervalMs', 'teamWatchMaxWatchers', 'mentionArbitration', 'modelHintAuditEnabled']
+const ALLOWED_KEYS = ['providerName', 'dshHome', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiSink', 'wikiMemoryStore', 'wikiMemoryDataDir', 'wikiMemoryBin', 'wikiReadEnabled', 'egressEnabled', 'egressBlockedTools', 'egressMcpAllowServers', 'teamWatchEnabled', 'teamWatchDebounceMs', 'teamWatchPollIntervalMs', 'teamWatchMaxWatchers', 'mentionArbitration', 'modelHintAuditEnabled']
 
 function nonEmptyString(value, fallback, field) {
   const resolved = value === null ? invalidNull(field) : value ?? fallback
@@ -36,6 +37,53 @@ function invalidNull(field) {
   throw pluginError(`dsh-experts: ${field} must not be null (omit the key to use the default)`, 'INVALID_CONFIG')
 }
 
+/** M4 blocked-tool entries: exact names or `prefix*` wildcards (trailing star only). */
+function blockedTools(value) {
+  const resolved = value === null ? invalidNull('egressBlockedTools') : value ?? ['web_search', 'web_fetch']
+  if (!Array.isArray(resolved) || resolved.some((item) => typeof item !== 'string' || item.trim() === '')) {
+    throw pluginError('dsh-experts: egressBlockedTools must be an array of non-empty strings', 'INVALID_CONFIG')
+  }
+  for (const entry of resolved) {
+    const star = entry.indexOf('*')
+    if (star === -1) continue
+    if (star !== entry.length - 1) {
+      throw pluginError(
+        `dsh-experts: egressBlockedTools wildcard must be a trailing "*": ${JSON.stringify(entry)}`,
+        'INVALID_CONFIG',
+      )
+    }
+    if (star === 0) {
+      throw pluginError(
+        'dsh-experts: egressBlockedTools entry "*" would block every tool; name concrete tools or prefixes instead',
+        'INVALID_CONFIG',
+      )
+    }
+  }
+  return resolved.map((entry) => entry.trim())
+}
+
+/**
+ * M4 MCP allowlist (egressMcpAllowServers): undefined = no MCP gating (v0.1
+ * compatibility); an array = only these MCP server names may be called inside
+ * expert trees (empty array = block every mcp__* tool).
+ */
+function mcpAllowServers(value) {
+  const resolved = value === null ? invalidNull('egressMcpAllowServers') : value
+  if (resolved === undefined) return undefined
+  if (!Array.isArray(resolved) || resolved.some((item) => typeof item !== 'string')) {
+    throw pluginError('dsh-experts: egressMcpAllowServers must be an array of MCP server names', 'INVALID_CONFIG')
+  }
+  for (const server of resolved) {
+    if (!MCP_SERVER_NAME.test(server)) {
+      throw pluginError(
+        `dsh-experts: egressMcpAllowServers entry must be an MCP server name ([A-Za-z0-9_-]{1,32}), got ${JSON.stringify(server)}`,
+        'INVALID_CONFIG',
+      )
+    }
+  }
+  return Object.freeze(resolved.map((server) => server.trim()))
+}
+
 /** Validate and normalize raw plugin config into a frozen options object. */
 export function resolveConfig(config = {}) {
   if (config === null || typeof config !== 'object' || Array.isArray(config)) {
@@ -50,12 +98,19 @@ export function resolveConfig(config = {}) {
   }
   if (config.dshHome !== undefined) nonEmptyString(config.dshHome, undefined, 'dshHome') // null is rejected here too
   const dshHome = config.dshHome === undefined ? undefined : config.dshHome.trim()
+  const wikiSink = sinkMode(config.wikiSink)
+  const wikiMemoryStore = optionalNonEmptyString(config.wikiMemoryStore, 'wikiMemoryStore')
+  const wikiMemoryDataDir = optionalNonEmptyString(config.wikiMemoryDataDir, 'wikiMemoryDataDir')
+  const wikiMemoryBin = config.wikiMemoryBin === undefined ? 'mnemon' : optionalNonEmptyString(config.wikiMemoryBin, 'wikiMemoryBin')
+  if (wikiSink === 'mnemon' && wikiMemoryStore === undefined) {
+    throw pluginError(
+      'dsh-experts: wikiSink "mnemon" requires wikiMemoryStore (the dsh-mnemon memory-space store id to write into)',
+      'INVALID_CONFIG',
+    )
+  }
   return Object.freeze({
     providerName: nonEmptyString(config.providerName, 'dsh-experts', 'providerName'),
-    includeDefaultRoots: strictBoolean(config.includeDefaultRoots, true, 'includeDefaultRoots'),
     dshHome,
-    teamDirs: stringArray(config.teamDirs, [], 'teamDirs'),
-    includeBundledTeams: strictBoolean(config.includeBundledTeams, true, 'includeBundledTeams'),
     mentionEnabled: strictBoolean(config.mentionEnabled, true, 'mentionEnabled'),
     mentionMatchMode: matchMode(config.mentionMatchMode),
     mentionExtraTerms: stringArray(config.mentionExtraTerms, [], 'mentionExtraTerms'),
@@ -69,9 +124,14 @@ export function resolveConfig(config = {}) {
     wikiMaxTranscriptChars: positiveInt(config.wikiMaxTranscriptChars, 16000, 'wikiMaxTranscriptChars'),
     wikiTimeoutMs: positiveInt(config.wikiTimeoutMs, 30000, 'wikiTimeoutMs'),
     wikiTriggerScope: triggerScope(config.wikiTriggerScope),
+    wikiSink,
+    wikiMemoryStore,
+    wikiMemoryDataDir,
+    wikiMemoryBin,
     wikiReadEnabled: strictBoolean(config.wikiReadEnabled, true, 'wikiReadEnabled'),
     egressEnabled: strictBoolean(config.egressEnabled, true, 'egressEnabled'),
-    egressBlockedTools: stringArray(config.egressBlockedTools, ['web_search', 'web_fetch'], 'egressBlockedTools'),
+    egressBlockedTools: blockedTools(config.egressBlockedTools),
+    egressMcpAllowServers: mcpAllowServers(config.egressMcpAllowServers),
     teamWatchEnabled: strictBoolean(config.teamWatchEnabled, true, 'teamWatchEnabled'),
     teamWatchDebounceMs: positiveInt(config.teamWatchDebounceMs, 300, 'teamWatchDebounceMs'),
     teamWatchPollIntervalMs: positiveInt(config.teamWatchPollIntervalMs, 5000, 'teamWatchPollIntervalMs'),
@@ -102,6 +162,21 @@ function triggerScope(value) {
     throw pluginError(`dsh-experts: wikiTriggerScope must be "expert-label" or "any-subagent", got ${JSON.stringify(value)}`, 'INVALID_CONFIG')
   }
   return resolved
+}
+
+/** Wiki write destination: the local wiki file (default) or a dsh-mnemon memory space. */
+function sinkMode(value) {
+  const resolved = value === null ? invalidNull('wikiSink') : value ?? 'file'
+  if (resolved !== 'file' && resolved !== 'mnemon') {
+    throw pluginError(`dsh-experts: wikiSink must be "file" or "mnemon", got ${JSON.stringify(value)}`, 'INVALID_CONFIG')
+  }
+  return resolved
+}
+
+/** Optional string key: undefined passes through; null/empty/non-string fail loud. */
+function optionalNonEmptyString(value, field) {
+  if (value === undefined) return undefined
+  return nonEmptyString(value, undefined, field)
 }
 
 /** Positive integer tunable with a bounded default. */

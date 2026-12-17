@@ -34,6 +34,14 @@ describe('validateTeam (happy paths)', () => {
     const manifest = await validateTeam(teamDir, WORKFLOWS)
     assert.equal(manifest.teamProse, '')
   })
+
+  it('accepts a declared knowledge channel and freezes it', async () => {
+    const teamDir = await writeTeam(root, { name: 'demo-knowledge', knowledge: { mcp: { server: 'njcb-kb' } } })
+    const manifest = await validateTeam(teamDir, WORKFLOWS)
+    assert.deepEqual(manifest.knowledge, { mcp: { server: 'njcb-kb' } })
+    assert.ok(Object.isFrozen(manifest.knowledge))
+    assert.ok(Object.isFrozen(manifest.knowledge.mcp))
+  })
 })
 
 const BASE_MANIFEST_TEXT = '# 测试专家卡片\n\n人设：测试用。\n'
@@ -155,6 +163,17 @@ describe('validateTeam (fail-loud violations)', () => {
   it('unknown escalation key rejected', () =>
     expectInvalid({ name: 't-esckey', escalations: [{ from: 'coder', to: 'lead', when: 'x', priority: 'P1', ttl: 5 }] }, (m) => m.includes('unknown key')))
   it('bad reportLanguage rejected', () => expectInvalid({ name: 't-lang', reportLanguage: 'fr' }, (m) => m.includes('reportLanguage')))
+  // ---- knowledge channel (M6 MCP) ----
+  it('knowledge must be an object', () =>
+    expectInvalid({ name: 't-kn', knowledge: 'mcp' }, (m) => m.includes('knowledge must be an object')))
+  it('knowledge.mcp must be an object', () =>
+    expectInvalid({ name: 't-knmcp', knowledge: { mcp: 'kb' } }, (m) => m.includes('knowledge.mcp must be an object')))
+  it('unknown knowledge.mcp key rejected', () =>
+    expectInvalid({ name: 't-mcpkey', knowledge: { mcp: { server: 'kb', extra: 1 } } }, (m) => m.includes('knowledge.mcp')))
+  it('knowledge.mcp.server must match MCP server name rules', () =>
+    expectInvalid({ name: 't-mcpsrv', knowledge: { mcp: { server: 'kb server' } } }, (m) => m.includes('mcp.server must be an MCP server name')))
+  it('blank knowledge.mcp.server rejected', () =>
+    expectInvalid({ name: 't-mcpblank', knowledge: { mcp: { server: '   ' } } }, (m) => m.includes('mcp.server must be an MCP server name')))
   it('oversized card rejected', async () => {
     const teamDir = await writeTeam(root, { name: 't-bigcard' })
     await writeFile(join(teamDir, 'experts', 'lead.md'), 'x'.repeat(32 * 1024 + 1), 'utf8')

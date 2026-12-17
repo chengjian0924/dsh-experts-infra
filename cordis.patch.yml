@@ -1,6 +1,6 @@
-# Registers the dsh-experts skill provider. Every discovered team directory
-# (project .dsh/experts, user <dshHome>/experts, extra teamDirs, plus the
-# bundled example teams) appears in the skill catalog as `experts-<team>`.
+# Registers the dsh-experts skill provider. Every team in the bundled teams/
+# directory appears in the skill catalog as `experts-<team>` (custom-team
+# channels were removed 2026-12-17; rosters ship with the plugin).
 # All config keys are optional; !!js expressions allow env overrides.
 
 - insert:
@@ -8,10 +8,7 @@
       name: dsh-experts
       config:
         providerName: !!js process.env.DSH_EXPERTS_PROVIDER_NAME?.trim() || 'dsh-experts'
-        includeDefaultRoots: !!js process.env.DSH_EXPERTS_INCLUDE_DEFAULT_ROOTS !== '0'
         dshHome: !!js process.env.DSH_HOME?.trim() || undefined
-        teamDirs: !!js (process.env.DSH_EXPERTS_TEAM_DIRS || '').split(/[;,]/).map((s) => s.trim()).filter(Boolean)
-        includeBundledTeams: !!js process.env.DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS !== '0'
         # M1 @专家文本检测（docs/seams.md：bundle 装载路径已端到端验证）
         mentionEnabled: !!js process.env.DSH_EXPERTS_MENTION !== '0'
         mentionMatchMode: !!js process.env.DSH_EXPERTS_MENTION_MODE?.trim() || 'exact'
@@ -35,9 +32,19 @@
         wikiTimeoutMs: !!js Number(process.env.DSH_EXPERTS_WIKI_TIMEOUT_MS || 30000)
         wikiTriggerScope: !!js process.env.DSH_EXPERTS_WIKI_SCOPE?.trim() || 'expert-label'
         wikiRedactPatterns: !!js (process.env.DSH_EXPERTS_WIKI_REDACT || '').split(/[,;]/).map((s) => s.trim()).filter(Boolean)
+        # P1 写入端目的地：file=追加 wiki.md；mnemon=经外部 mnemon CLI 写入 dsh-mnemon 记忆空间（不落本地文件）
+        # 本部署默认 mnemon（store=default 即 GUI 创建的 llmwiki 空间）；回滚设 DSH_EXPERTS_WIKI_SINK=file
+        wikiSink: !!js process.env.DSH_EXPERTS_WIKI_SINK?.trim() || 'mnemon'
+        wikiMemoryStore: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_STORE?.trim() || 'default'
+        # mnemon 可执行文件（GUI 环境 PATH 不含安装目录时填绝对路径，如 /opt/homebrew/bin/mnemon）
+        wikiMemoryBin: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_BIN?.trim() || 'mnemon'
+        # 可选：mnemon 基础数据目录（CLI 自行追加 data/；不设置走 CLI 默认 ~/.mnemon）
+        wikiMemoryDataDir: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_DATA_DIR?.trim() || undefined
         # M4 外发门控：专家子会话树（subagent/catalog 血缘）内禁用名单工具
         egressEnabled: !!js process.env.DSH_EXPERTS_EGRESS !== '0'
         egressBlockedTools: !!js (process.env.DSH_EXPERTS_EGRESS_BLOCKED || 'web_search,web_fetch').split(/[,;]/).map((s) => s.trim()).filter(Boolean)
+        # M4 MCP 门控：设置后专家树内仅放行名单内 MCP 服务器（mcp__<server>__*）；不设置=不拦（v0.1 兼容）
+        egressMcpAllowServers: !!js process.env.DSH_EXPERTS_EGRESS_MCP_ALLOW && process.env.DSH_EXPERTS_EGRESS_MCP_ALLOW.split(/[,;]/).map((s) => s.trim()).filter(Boolean) || undefined
         # M5-1 团队热更新：监听发现根目录，变更时失效技能目录缓存与 @ 词典缓存
         # fs.watch 不可用时（沙箱拒绝 fd 等）自动退化为 mtime 轮询，热更新只变慢不消失
         teamWatchEnabled: !!js process.env.DSH_EXPERTS_TEAM_WATCH !== '0'
@@ -46,4 +53,3 @@
         teamWatchMaxWatchers: !!js Number(process.env.DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS || 256)
         # M5-2 模型偏差审计：观察 subagent/descriptor 与花名册 modelHint 的不一致，仅告警不阻断
         modelHintAuditEnabled: !!js process.env.DSH_EXPERTS_MODEL_HINT_AUDIT !== '0'
-

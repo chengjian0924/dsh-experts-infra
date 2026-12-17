@@ -5,9 +5,11 @@
  * service so the Web UI expert panel can render the same roster the skill
  * provider serves. Discovery re-runs per request, so M5-1 hot reload plus a
  * panel refresh already shows roster edits — no second cache to invalidate.
+ * Only the bundled layer exists (custom-team channels removed 2026-12-17),
+ * so the route takes no per-request parameters.
  *
  * Route contract:
- *   GET  /api/dsh-experts/teams[?cwd=<dir>]
+ *   GET  /api/dsh-experts/teams
  *     200 {"provider", "teams":[{skillName, team, description, whenToUse?,
  *          workflow, coordinator, source, rank, experts:[{id, role,
  *          modelHint?, card}]}]} — `complete:false` is appended when an abort
@@ -78,18 +80,19 @@ async function teamsResource(request, resolved, discover, logger) {
     }, { allow: 'GET, HEAD' })
   }
 
-  let cwd
   try {
+    // Reject a query string outright: the single bundled layer takes no
+    // per-request scoping, and silently ignoring one would hide caller bugs.
     const url = new URL(request.url)
-    const param = url.searchParams.get('cwd')
-    if (typeof param === 'string' && param.trim() !== '') cwd = param.trim()
+    if (url.search !== '') {
+      return jsonResponse(400, { error: { code: 'BAD_REQUEST', message: `${TEAMS_ROUTE_PATH} takes no query parameters` } })
+    }
   } catch (error) {
     return jsonResponse(400, { error: { code: 'BAD_REQUEST', message: `unreadable request URL: ${String(error?.message ?? error)}` } })
   }
 
   try {
     const result = await discover({
-      ...(cwd === undefined ? {} : { cwd }),
       ...(request?.signal === undefined ? {} : { signal: request.signal }),
     })
     const candidates = Array.isArray(result) ? result : result?.candidates

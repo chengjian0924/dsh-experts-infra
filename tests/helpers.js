@@ -50,12 +50,9 @@ export async function writeTeam(root, overrides = {}, extraFiles = {}) {
   return teamDir
 }
 
-/** Build a resolved config pointing defaults at temp roots, isolated from the
- *  developer machine's real ~/.dsh and any real project root. */
+/** Build a resolved config. Discovery always reads the package's bundled
+ *  teams/ layer (the only layer since 2026-12-17); fixture teams bypass
+ *  discovery and enter through synthetic candidate locators instead. */
 export function testConfig(overrides = {}) {
-  return resolveConfig({
-    includeDefaultRoots: false,
-    includeBundledTeams: false,
-    ...overrides,
-  })
+  return resolveConfig(overrides)
 }

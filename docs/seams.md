@@ -245,7 +245,7 @@
 - 路由用 `WebResourceRoute` 形态：`{kind:'exact', path:'/api/dsh-experts/teams', resource: (request) => Promise<Response>}`。`resource` 收 fetch 标准 `Request`（`method/url/searchParams/signal` 均可用），返回 `Response`（本实现 JSON + `cache-control: no-store`，与 webServer 拒答缓存语义一致）。同 `(kind,path)` 重复注册会抛错（cordis_inspect Service(webServer) 方法契约，2026-12-17）。
 - 鉴权事实：路由不带 `auth` 字段即走默认策略，同源已登录的浏览器页直接可访问（dshmarket `lib/routes.js` 全部 API 路由同样省略 auth 字段的先例）。
 - 发现按请求重跑（无二级缓存）：M5-1 watcher 的 `invalidate` + 面板刷新即可看到阵容编辑。
-- 宪法红线 4 边界说明：该桥只应答 profile 自带 web server 已准入的入站请求，引擎侧无任何出站网络访问、无 fs 写；`?cwd=` 参数透传给 `discoverTeams` 的项目层发现。
+- 宪法红线 4 边界说明：该桥只应答 profile 自带 web server 已准入的入站请求，引擎侧无任何出站网络访问、无 fs 写。路由不接受查询参数（带参请求 400）：发现层自 2026-12-17 起只有随包 `teams/`，`?cwd=` 项目层透传已随自定义团队通道一并移除。
 
 **Client 侧（浏览器模块，client.js）**
 
@@ -257,6 +257,6 @@
 
 **已知上限（v1 面板）**
 
-- 客户端不传 `cwd`：项目层团队（`.dsh/experts`）在 v1 面板里不出现（Host 端已支持 `?cwd=`，等后续接 session 工作目录投影再放开）。
+- 固定目录：发现层只有随包 `teams/`，面板即全部阵容（用户自定义通道已于 2026-12-17 移除）。
 - 人设卡摘要用纯字符串切分（首个 `## ` 小节的第一个非标题段），非 markdown 渲染；展开后原文 `pre-wrap` 显示。
 - `immediately: true` 让模块随 web 启动即载（侧栏常驻图标需要）；不加 `engines.dsh`（版本声明格式未验证，避免装机被卡——后续单独决策）。

@@ -18,7 +18,7 @@
 | 交互总结入 wiki | FR4 | M3 wiki 引擎 | ✅ 已完成（含真实 headless 端到端验证） |
 | `@XX专家` 调用 | FR2 | M1 mention 检测 | ✅ 已完成（headless 端到端验证，见 tests/fixtures/e2e/） |
 | （合规）材料不外发 | FR3/M4 | M4 外发门控 | ✅ 已完成（含 e2e 证据 tests/fixtures/e2e/m4-egress-e2e.json） |
-| 知识复用 | FR5 | 无（走现有 @file） | v1 零开发 |
+| 知识复用 | FR5 | M6 知识通道（引擎）：team.json 声明 MCP 服务器 + 模板知识纪律 + egress 放行名单 | ✅ 已完成（引擎侧；MCP 服务器本体由宿主配置） |
 | 安装管理 | FR6 | 无（bundle 机制已有） | 已可用 |
 
 ## 三、开发模块速查
@@ -30,6 +30,7 @@
 | M3 wiki 引擎 | P0 ✅ | `src/wiki.js` | `wikiEnabled` / `wikiPath` / `wikiModel` / `wikiMaxTokens` / `wikiRedactPatterns` / `wikiMaxTranscriptChars` / `wikiTimeoutMs` / `wikiTriggerScope` / `wikiReadEnabled` | 触发=本回合有专家派遣（child label 匹配 `<团队> lead`/`expert:<id>`，不依赖 @mention）；`(session,turn)` 幂等；单 writer 队列串行追加；prompt+正则双层脱敏，命中整条拒写；失败不阻塞主回合；落盘 `<dshHome>/experts/wiki.md` |
 | M4 外发门控 | P1 ✅ | `src/egress.js` | `egressEnabled`/`egressBlockedTools` | `tools/pre-execute` 按 catalog 血缘拒绝专家树内名单工具；主会话不受影响；真实 headless e2e 已验证 |
 | M5 引擎增强 | P1 ✅ | `src/watch.js`、`src/mention.js`、`src/modelhint.js` | `teamWatchEnabled` / `mentionArbitration` / `modelHintAuditEnabled` | M5-1 热更新、M5-3 @ 冲突仲裁已完成；M5-2 受 seam 上限约束拆两步：① `metadata.expertRoster` 增量携带 `modelHint` 已交付（`3505d2d`），②③ `src/modelhint.js` descriptor 偏差审计器已接线（共享 `session/event` 分发器，只告警不阻断）+ 单测 7 例完成；**遗留**：真实 headless 下 child descriptor 是否到达插件未实证，审计器按「收不到即静默」设计 |
+| M6 知识通道（引擎，2026-12-17 交付；njcb 计划表的 M6 阵容是业务数据交付，编号体系不同） | P1 ✅ | `src/mcp.js`、manifest/compose/egress/config/team.json/模板改动 | `egressMcpAllowServers` | team.json 可选 `knowledge.mcp.server`；模板阶段 2 注入单行知识纪律（`mcp__<server>__<tool>`、材料优先、不可用报 blockers）；M4 按 server 名放行（不配置不拦）。命名/字符集接点已对装机 dsh-mcp-client 实码验证（seams §11） |
 | M6 NJCB 阵容 | P0 | `teams/njcb-<领域>/` | 无 | team.json + 人设卡；validate-team 门禁；**阻塞：业务阵容未确认，先用占位团队** |
 
 ## 四、实施顺序
@@ -67,7 +68,7 @@ P1: ~~M4 外发门控~~、~~M5-1 热更新~~、~~M5-3 @ 冲突仲裁~~、~~M5-2�
 5. 专家子会话 web 工具被拒。
 6. CI 双 OS × Node 18/20/22 全绿（`.github/workflows/ci.yml` 的实际矩阵是 18/20/22，文档早期口径 20/22/24 已按实码修正）。
    **未达成**：fork（`chengjian0924/dsh-experts-infra`）最近一次 Actions 记录停在 2026-08-16，12 月的 11 个提交没有对应 run；
-   当前唯一的绿灯证据是本地 `npm test` 198/198（2026-12-16 实测，含未提交的 M5-2② 单测）。
+   当前唯一的绿灯证据是本地 `npm test` 243/243（2026-12-17 实测，含 M6 知识通道与工作树内并行的 M7-1 web 面板用例；2026-12-16 曾实测 198/198）。
 
 ## 七、测试与合规硬约束
 

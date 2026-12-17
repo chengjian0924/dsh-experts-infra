@@ -71,7 +71,7 @@ describe('composeTeamSkill (bundled njcb-digital-banking)', () => {
 
   it('template placeholders are all consumed by the composer', async () => {
     const template = await readWorkflowTemplate('review')
-    for (const key of ['{{TEAM_NAME}}', '{{COORDINATOR_ID}}', '{{FINDINGS_SCHEMA}}', '{{REPORT_LANGUAGE}}']) {
+    for (const key of ['{{TEAM_NAME}}', '{{COORDINATOR_ID}}', '{{FINDINGS_SCHEMA}}', '{{REPORT_LANGUAGE}}', '{{KNOWLEDGE_POLICY}}']) {
       assert.ok(template.includes(key), `template lost placeholder ${key}`)
     }
   })
@@ -106,6 +106,35 @@ describe('composeTeamSkill (bundled njcb-digital-banking)', () => {
     assert.match(composeTeamSkill(manifest, template), /较新条目优先/)
   })
 
+  it('wiki read policy switches to mnemon recall when wikiSink=mnemon (P2)', async () => {
+    const manifest = await bundledNjcbTeamManifest()
+    const template = await readWorkflowTemplate('advice')
+    const on = composeTeamSkill(manifest, template, { wikiReadEnabled: true, wikiSink: 'mnemon', wikiMemoryStore: 'default' })
+    assert.match(on, /mnemon_recall/)
+    assert.match(on, /\["default"\]/)
+    assert.match(on, /createdAt/)
+    assert.match(on, /较新条目优先/)
+    assert.match(on, /记忆召回通道不可用/)
+    assert.doesNotMatch(on, /材料中出现 wiki 知识库文件/) // file-based wording is gone
+    const off = composeTeamSkill(manifest, template, { wikiReadEnabled: false, wikiSink: 'mnemon', wikiMemoryStore: 'default' })
+    assert.match(off, /Wiki 知识库当前已停用/)
+    assert.match(off, /记忆召回类工具/)
+    assert.doesNotMatch(off, /createdAt/)
+    assert.doesNotMatch(off, /limit\W*3–6/)
+  })
+
+  it('mnemon recall policy degrades to unpinned recall for unsafe or missing store ids', async () => {
+    const manifest = await bundledNjcbTeamManifest()
+    const template = await readWorkflowTemplate('advice')
+    for (const wikiMemoryStore of ['bad store!', undefined]) {
+      const body = composeTeamSkill(manifest, template, { wikiReadEnabled: true, wikiSink: 'mnemon', wikiMemoryStore })
+      assert.match(body, /省略 `memoryBodyIds`/)
+      assert.doesNotMatch(body, /memoryBodyIds\W*传/)
+    }
+    const poisoned = composeTeamSkill(manifest, template, { wikiReadEnabled: true, wikiSink: 'mnemon', wikiMemoryStore: 'a|b' })
+    assert.doesNotMatch(poisoned, /a\|b/) // untrusted id never lands in the body
+  })
+
   it('still embeds the FINDINGS schema through the review template (compat)', async () => {
     // 生产路径 template 与 manifest.workflow 始终配对；此处用 review workflow 的清单模拟旧团队
     const adviceManifest = await bundledNjcbTeamManifest()
@@ -123,5 +152,34 @@ describe('readWorkflowTemplate', () => {
       () => readWorkflowTemplate('nope'),
       (error) => error.code === 'TEMPLATE_MISSING',
     )
+  })
+})
+
+describe('knowledge channel policy (M6)', () => {
+  it('declared server renders the MCP channel as advice stage-2 item 2, single line', async () => {
+    const manifest = await bundledNjcbTeamManifest()
+    const body = composeTeamSkill(manifest, await readWorkflowTemplate('advice'))
+    const line = body.split('\n').find((l) => l.includes('知识库（MCP）'))
+    assert.ok(line !== undefined, 'knowledge policy line missing')
+    assert.ok(line.startsWith('2. '), 'policy must be advice stage-2 list item 2')
+    assert.ok(line.includes('`mcp__njcb-kb__<tool>`'))
+    assert.ok(line.includes('知识库通道不可用'), 'unavailability must map to a blocker, not silence')
+  })
+
+  it('declared server renders as review stage-2 item 3', async () => {
+    const manifest = await bundledNjcbTeamManifest()
+    const body = composeTeamSkill({ ...manifest, workflow: 'review' }, await readWorkflowTemplate('review'))
+    const line = body.split('\n').find((l) => l.includes('知识库（MCP）'))
+    assert.ok(line !== undefined)
+    assert.ok(line.startsWith('3. '), 'policy must be review stage-2 list item 3')
+  })
+
+  it('absent knowledge renders the absent-policy line at the same slot', async () => {
+    const manifest = await bundledNjcbTeamManifest()
+    const bare = { ...manifest, knowledge: undefined }
+    const body = composeTeamSkill(bare, await readWorkflowTemplate('advice'))
+    const line = body.split('\n').find((l) => l.includes('未声明知识库通道'))
+    assert.ok(line !== undefined)
+    assert.ok(line.startsWith('2. '))
   })
 })

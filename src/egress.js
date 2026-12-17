@@ -5,8 +5,17 @@
  * its specialists, and any further descendants) may reach the outside world:
  * `tools/pre-execute` denies the configured web tools outright. Optionally,
  * with `wikiReadEnabled=false`, the same gate stops expert sessions from
- * reading the wiki file through file/shell tools, so the read-side kill switch
- * is deterministic and not only a prompt policy.
+ * reading the wiki file through file/shell tools (wikiSink=file), and denies
+ * the dsh-mnemon memory recall tools (wikiSink=mnemon, P2), so the read-side
+ * kill switch is deterministic and not only a prompt policy — on both read
+ * paths. Write-side mnemon tools are not touched: M3 writes via the external
+ * CLI, never through in-session tools.
+ *
+ * When `egressMcpAllowServers` is configured (an allowlist of MCP server
+ * names), the gate additionally denies every `mcp__<server>__<tool>` call
+ * inside expert trees whose server is not on the list — knowledge-channel
+ * servers stay reachable while everything else (including outbound MCP) is
+ * blocked. Left unset, MCP tools pass through (v0.1 compatibility).
  *
  * Session attribution comes from the `subagent/catalog` events observed on the
  * `session/event` feed (docs/seams.md S2/S4): a catalog entry whose label
@@ -22,10 +31,25 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { LEAD_LABEL, resolveWikiPath } from './wiki.js'
+import { mcpServerOfToolName } from './mcp.js'
 
 const TREE_LIMIT = 1024 // bounded session tree; oldest roots are not evicted, inserts stop instead
 
 const WEB_TOOL_FALLBACK = ['web_search', 'web_fetch'] // documented blacklist names when config stays default
+
+/**
+ * dsh-mnemon read/traversal tool names as registered app-level by the plugin
+ * (CLAUDE.md ledger: tools are model-visible without the `mcp__` prefix).
+ * `mnemon_view_route`/`mnemon_view_action` are envelope-driven but read-only,
+ * so they ride the same list. Write-side tools are deliberately absent.
+ */
+const MEMORY_RECALL_TOOLS = new Set([
+  'mnemon_recall',
+  'mnemon_related',
+  'mnemon_memory_bodies',
+  'mnemon_view_route',
+  'mnemon_view_action',
+])
 
 /**
  * Build the registry + gate pair.
@@ -37,8 +61,15 @@ const WEB_TOOL_FALLBACK = ['web_search', 'web_fetch'] // documented blacklist na
  */
 export function createEgressGuard(services) {
   const { resolved, logger } = services
-  const blocked = (resolved.egressBlockedTools ?? WEB_TOOL_FALLBACK).map((name) => name.toLowerCase())
+  const blockedEntries = (resolved.egressBlockedTools ?? WEB_TOOL_FALLBACK).map((name) => name.toLowerCase())
+  const blockedExact = new Set(blockedEntries.filter((name) => !name.endsWith('*')))
+  const blockedPrefixes = blockedEntries.filter((name) => name.endsWith('*')).map((name) => name.slice(0, -1))
+  const mcpAllow =
+    resolved.egressMcpAllowServers === undefined
+      ? undefined
+      : new Set(resolved.egressMcpAllowServers.map((server) => server.toLowerCase()))
   const gateWikiReads = resolved.wikiReadEnabled === false
+  const gateMemoryRecall = gateWikiReads && resolved.wikiSink === 'mnemon'
   const dshHome = services.dshHome ?? join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), '')
   const wikiFile = resolveWikiPath(resolved.wikiPath ?? 'wiki.md', dshHome)
   const wikiReadToolTouchesFile = createWikiReadPredicate(wikiFile)
@@ -93,13 +124,24 @@ export function createEgressGuard(services) {
       const sessionId = exec?.agent?.session?.header?.id
       if (sessionId === undefined || !isGatedSession(sessionId)) return await next()
       const toolName = String(exec?.name ?? '').toLowerCase()
-      if (blocked.includes(toolName)) {
+      if (blockedExact.has(toolName) || blockedPrefixes.some((prefix) => toolName.startsWith(prefix))) {
         recordDenial(exec, `egress gate: tool ${toolName} is not allowed inside expert sub-sessions`)
         return deny(`[dsh-experts M4] 外发门控：专家子会话禁止调用 ${toolName}（材料内容不得外发）。请改用已读取的本地材料完成分析，并在报告中标注哪些外部信息需要人工另行核实（unverified）。`)
+      }
+      if (mcpAllow !== undefined) {
+        const server = mcpServerOfToolName(toolName)
+        if (server !== undefined && !mcpAllow.has(server)) {
+          recordDenial(exec, `egress gate: MCP server ${server} is not on the allowlist (egressMcpAllowServers)`)
+          return deny(`[dsh-experts M4] MCP 门控：专家子会话仅允许调用已放行的 MCP 服务器（mcp__<server>__<tool>）：${toolName} 不在放行名单（egressMcpAllowServers）。请改用本次材料与已放行的知识库通道完成分析。`)
+        }
       }
       if (gateWikiReads && wikiReadToolTouchesFile(toolName, exec.arguments)) {
         recordDenial(exec, 'egress gate: wiki reads are disabled (wikiReadEnabled=false)')
         return deny('[dsh-experts M4] 读取门控：wiki 知识库已停用（wikiReadEnabled=false），专家子会话不得读取 wiki 文件。请基于本次材料作答。')
+      }
+      if (gateMemoryRecall && MEMORY_RECALL_TOOLS.has(toolName)) {
+        recordDenial(exec, 'egress gate: wiki memory recall is disabled (wikiReadEnabled=false, wikiSink=mnemon)')
+        return deny(`[dsh-experts M4] 读取门控：wiki 记忆召回已停用（wikiReadEnabled=false，wikiSink=mnemon），专家子会话不得调用 ${toolName}。请基于本次材料作答。`)
       }
     } catch (error) {
       logger?.warn?.(`dsh-experts: egress guard failed open for one call: ${String(error)}`)
@@ -116,7 +158,16 @@ export function createEgressGuard(services) {
     }
   }
 
-  return { onEvent, onPreExecute, isGatedSession, gatedCount: () => roots.size, wikiFile, blockedTools: [...blocked] }
+  return {
+    onEvent,
+    onPreExecute,
+    isGatedSession,
+    gatedCount: () => roots.size,
+    wikiFile,
+    memoryRecallGate: gateMemoryRecall,
+    blockedTools: [...blockedEntries],
+    mcpAllowServers: mcpAllow === undefined ? undefined : [...mcpAllow],
+  }
 }
 
 const READ_TOOLS = Object.freeze(['read', 'grep', 'glob', 'bash', 'read_image'])

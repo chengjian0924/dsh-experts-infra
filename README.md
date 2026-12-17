@@ -11,10 +11,9 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
 
 ```
 团队目录（数据）                        dsh-experts 插件（引擎）
-┌─ <projectRoot>/.dsh/experts/  rank 100 ┐
-├─ config.teamDirs              rank 300 │→ 发现 → team.json 严格校验（fail loud）
-├─ <dshHome>/experts            rank 400 │→ 组装 → 工作流模板 + 花名册 + 人设卡
-└─ 随包 teams/（示例团队）      rank 600 ┘        + 升级矩阵 + TEAM.md 约定
+┌─ 随包 teams/（随插件版本交付）        ┐→ 发现 → team.json 严格校验（fail loud）
+└─  固定唯一发现层（rank 600）         ┘→ 组装 → 工作流模板 + 花名册 + 人设卡
+                                                 + 升级矩阵 + TEAM.md 约定
                                               ↓
                             skill 目录出现 experts-<团队名>，模型按 whenToUse 路由
                                               ↓
@@ -24,7 +23,9 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
                             （相关专家才启动，可继续/追加派遣）
 ```
 
-同名团队按 rank 就近覆盖（项目 > 自定义 > 用户 > 随包），魔改官方示例的标准动作：把示例目录拷到 `<dshHome>/experts/` 下改。
+同名团队在同层出现属于数据错误：发现直接报 `INVALID_TEAM` 并给出两个冲突路径。
+用户自定义团队通道（项目 `.dsh/experts`、用户 `<dshHome>/experts`、`teamDirs`）已按
+2026-12-17 产品决策移除——阵容随插件版本交付，改阵容就是改包内 `teams/`。
 
 ## 安装
 
@@ -61,20 +62,18 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
    用数字银行管理部专家看看这份方案                   # 自然语言（模型按 whenToUse 路由）
    ```
 
-2. **创建你自己的团队**：
+2. **调整阵容（随插件版本交付）**：
+
+   团队数据只有插件包内 `teams/` 这一个发现层。新增/修改团队＝在包内
+   `teams/` 下建目录或编辑 `team.json`（描述、专家、升级路由）与 `experts/*.md`
+   人设卡，改完先校验再交付：
 
    ```bash
-   node node_modules/dsh-experts/scripts/new-team.mjs --name my-team
-   # 默认从内置 njcb-digital-banking 复制到 <dshHome>/experts/my-team
+   node node_modules/dsh-experts/scripts/validate-team.mjs teams/my-team
    ```
 
-   编辑 `my-team/team.json`（描述、专家、升级路由）和 `experts/*.md` 人设卡，然后校验：
-
-   ```bash
-   node node_modules/dsh-experts/scripts/validate-team.mjs <dshHome>/experts/my-team
-   ```
-
-   校验通过后 skill 目录自动多出 `experts-my-team`——M5-1 起团队热更新默认开启，新增/修改不再需要重载插件；
+   校验通过后 skill 目录自动多出 `experts-my-team`——开发本插件时 M5-1 热更新默认开启，
+   改动 `teams/` 后不需要重载插件即可在会话内生效；
    若日志出现 `team watch unavailable`，会退化为 mtime+size 指纹轮询（默认 5s 内生效）。
 
 ## M1：`@专家` 文本检测
@@ -104,6 +103,11 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   读端两层实现：模板层的确定性指令（技能 body 注入"忽略 wiki 内容"条款，对用户 @file 带进来的材料生效）
   + M4 `tools/pre-execute` 硬拦截（`wikiReadEnabled=false` 时专家子会话对 wiki 文件的
   read/grep/glob/bash/read_image 直接拒绝）。
+- 写入端目的地（P1）：`wikiSink: 'mnemon'` 时脱敏后的章节不再写 wiki 文件，而是经外部
+  `mnemon` CLI 写入 dsh-mnemon 记忆空间（单条 `remember`，回执含 action/id，落
+  `plugin:dsh-experts/wiki` 会话事件）；CLI 缺失/超时/回执异常只 warn + 会话事件，
+  **绝不静默回退文件写入**。读端（专家消费 wiki）切换到 `mnemon_recall` 属后续里程碑，
+  在此之前 `wikiReadEnabled` 仍指 wiki 文件。
 
 ### Wiki 增长治理与冲突约定
 
@@ -129,8 +133,8 @@ wiki 是单文件纯追加（一节 = 一个专家回合），长期会超出模
    禁止模型自行选择；专家 id 不在该团队花名册内时额外提示「不要臆造成员」。
 2. **`mentionArbitration: ask`（默认）**：注入反问，列出 `/experts-<team>` 命令与
    可直接复制的限定写法（如 `@alpha/director` 或 `@bravo/director`），本轮不加载任何技能正文。
-3. **`mentionArbitration: nearest`**：按发现层级确定性收敛（project-dsh 100 <
-   custom 300 < user-dsh 400 < bundled 600，同分再按技能名排序），结果与扫描顺序无关。
+3. **`mentionArbitration: nearest`**：确定性收敛（按 rank 最小，同 rank 再按技能名
+   排序——当前只有随包层，同 rank 即按技能名定序），结果与扫描顺序无关。
 
 另修一处真实缺陷：某团队的名字恰好等于自己某位专家的 id 时（团队 `director` 含专家
 `director`），同名词条会自我碰撞、被误判为跨团队歧义——现在词典保证「同一技能名在
@@ -165,8 +169,8 @@ M6 起可叠加 `egressMcpAllowServers` 收紧 MCP 面（只放行知识库服�
 
 ### M5-1 团队热更新（`src/watch.js`）
 
-v0.1 之前改团队必须重载插件。现在插件监听全部发现根目录（user-dsh / custom /
-随包 teams，以及按会话 cwd 惰性加入的 project `.dsh/experts`），变更后自动失效两层缓存：
+v0.1 之前改团队必须重载插件。现在插件监听内置 `teams/` 根目录（发现层自
+2026-12-17 起仅此一层），变更后自动失效两层缓存：
 
 - harness 技能目录：调用 `registerProvider` 交付的 `SkillProviderControl.invalidate()`；
 - M1 @ 词典：`createMentionInjector().invalidate()` 丢弃团队定义缓存。
@@ -204,13 +208,12 @@ v0.1 之前改团队必须重载插件。现在插件监听全部发现根目录
 - **门控层（`src/egress.js`）**：配置 `egressMcpAllowServers` 放行名单后，专家子会话树内只允许名单内 MCP 服务器，其余 `mcp__*` 调用直接 deny——「知识库可查、其余外发全封」一条配置即达。不配置不拦（v0.1 兼容）。
 - **接点**：工具命名与服务器名字符集直接取自 harness 实码（dsh-mcp-client `publicToolName`，见 docs/seams.md §11），插件不自造命名；`src/mcp.js` 只做 server 段提取。
 - **引擎不猜**：插件不枚举宿主 MCP 配置（无公开接口），服务器名写错/未装载时由专家按模板把「知识库通道不可用」写进 blockers，由人处理。
-- 脚手架（`scripts/new-team.mjs`）复制团队时剥离源团队的 knowledge 声明并提示。
 
 ## M7-1：只读专家面板（`src/web.js` + `client.js`）
 
 在宿主 Web 界面侧栏提供一个「专家阵容」只读面板，浏览器侧零构建、无自带依赖：
 
-- **数据桥**：插件在可选 `webServer` 服务上注册 `GET /api/dsh-experts/teams`，每次请求重跑团队发现（与 M5-1 热更新联动，改阵容刷新即见）；headless/CLI profile 无该服务时自动缺席，不影响其余功能。支持 `?cwd=` 查询参数透传项目层发现。
+- **数据桥**：插件在可选 `webServer` 服务上注册 `GET /api/dsh-experts/teams`，每次请求重跑团队发现（与 M5-1 热更新联动，改阵容刷新即见）；headless/CLI profile 无该服务时自动缺席，不影响其余功能。路由不接受任何查询参数（带参请求返回 400，防止调用方旧参数被静默吞掉）。
 - **面板**：花名册卡片（主持/专家徽章、modelHint 徽片、人设卡摘要与全文展开）、来源与工作流徽片、显式错误态（HTTP 错误与数据形状异常均带重试按钮）、扫描中断 incomplete 横幅。
 - **本地化与主题**：zh/en 词典走宿主 Client locale 服务（语言切换即时生效）；样式只用 `--dsw-alias-*` 主题 token，暗色自动跟随。
 - **fail loud**：路由层非 GET/HEAD 答 405 带 `Allow`；团队数据非法答 500 且透出引擎错误码与精确路径；请求中断透出 incomplete 观察值。
@@ -247,13 +250,10 @@ my-team/
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `providerName` | `dsh-experts` | skills 注册表中的提供方名 |
-| `includeDefaultRoots` | `true` | 是否扫描项目/用户根（关闭后仅 teamDirs + 随包） |
-| `dshHome` | `$DSH_HOME` 或 `~/.dsh` | 覆盖 dsh 主目录 |
-| `teamDirs` | `[]` | 额外团队根（rank 300） |
-| `includeBundledTeams` | `true` | 是否暴露随包示例团队 |
+| `dshHome` | `$DSH_HOME` 或 `~/.dsh` | 覆盖 dsh 主目录（M3 wiki 落盘锚点；不再参与团队发现） |
 | `mentionEnabled` | `true` | M1：`@专家` 文本检测开关 |
 | `mentionMatchMode` | `exact` | M1：`exact`（边界匹配）或 `prefix` |
-| `mentionArbitration` | `ask` | M5-3：同名词条命中多团队时的仲裁策略。`ask`＝不猜，反问并给出可复制的限定写法；`nearest`＝按发现层级取 rank 最小（项目 > 自定义 > 用户 > 随包），同分按技能名定序 |
+| `mentionArbitration` | `ask` | M5-3：同一词条命中多团队时的仲裁策略。`ask`＝不猜，反问并给出可复制的限定写法；`nearest`＝按 rank 收敛（当前仅随包层，同 rank 按技能名定序） |
 | `mentionAliases` | `{}` | M1：别名 → 团队名（YAML 块映射写法） |
 | `mentionExtraTerms` | `[]` | M1：额外裸词条（仅单团队命中时生效） |
 | `mentionRenderBody` | `true` | M1：注入块是否附带技能全文 |
@@ -265,6 +265,10 @@ my-team/
 | `wikiMaxTranscriptChars` | `16000` | M3：送入总结 prompt 的转写截断 |
 | `wikiTimeoutMs` | `30000` | M3：单次总结请求超时 |
 | `wikiTriggerScope` | `expert-label` | M3：`expert-label`（仅专家派遣回合）或 `any-subagent` |
+| `wikiSink` | `file` | P1：M3 写入端目的地。`file`=追加 `wikiPath` 文件；`mnemon`=经外部 mnemon CLI 写入 dsh-mnemon 记忆空间（不落本地文件；CLI 失败 fail loud 只 warn+会话事件，不阻塞主回合） |
+| `wikiMemoryStore` | （`wikiSink=mnemon` 时必填） | P1：目标记忆空间的 store id（dsh-mnemon GUI「记忆空间」创建；库不存在时 CLI 自动创建） |
+| `wikiMemoryBin` | `mnemon` | P1：mnemon 可执行名或绝对路径（GUI 环境 PATH 不含安装目录时用绝对路径） |
+| `wikiMemoryDataDir` | （不设置） | P1：mnemon 基础数据目录（注意 CLI 自行追加 `data/`；不设置走 CLI 默认 `~/.mnemon`） |
 | `wikiReadEnabled` | `true` | 读取端开关：false 时模板指示模型忽略 wiki，且 M4 闸门硬拦截专家树内的 wiki 文件读取 |
 | `egressEnabled` | `true` | M4：专家子会话外发门控开关 |
 | `egressBlockedTools` | `web_search,web_fetch` | M4：专家树内禁止的工具名（逗号/分号分隔，大小写不敏感；可加 `bash` 粗封 shell 网络） |
@@ -275,7 +279,7 @@ my-team/
 | `teamWatchMaxWatchers` | `256` | M5-1：同时挂起的 watcher 上限（超出即截断并依赖轮询） |
 | `modelHintAuditEnabled` | `true` | M5-2：花名册 modelHint 与实际派遣模型的不一致告警（收不到 descriptor 事件时静默，不阻断会话） |
 
-环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_EXPERTS_INCLUDE_DEFAULT_ROOTS=0`、`DSH_HOME`、`DSH_EXPERTS_TEAM_DIRS`（分号/逗号分隔）、`DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS=0`、`DSH_EXPERTS_MENTION=0`、`DSH_EXPERTS_MENTION_MODE`、`DSH_EXPERTS_MENTION_EXTRA_TERMS`、`DSH_EXPERTS_MENTION_RENDER_BODY=0`、`DSH_EXPERTS_MENTION_ARBITRATION`（`ask`/`nearest`）、`DSH_EXPERTS_WIKI=0`、`DSH_EXPERTS_WIKI_PATH`、`DSH_EXPERTS_WIKI_MODEL`、`DSH_EXPERTS_WIKI_MAX_TOKENS`、`DSH_EXPERTS_WIKI_MAX_CHARS`、`DSH_EXPERTS_WIKI_TIMEOUT_MS`、`DSH_EXPERTS_WIKI_SCOPE`、`DSH_EXPERTS_WIKI_REDACT`、`DSH_EXPERTS_EGRESS=0`、`DSH_EXPERTS_EGRESS_BLOCKED`、`DSH_EXPERTS_EGRESS_MCP_ALLOW`（分号/逗号分隔）、`DSH_EXPERTS_WIKI_READ=0`、`DSH_EXPERTS_TEAM_WATCH=0`、`DSH_EXPERTS_TEAM_WATCH_DEBOUNCE_MS`、`DSH_EXPERTS_TEAM_WATCH_POLL_MS`、`DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS`。
+环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_HOME`、`DSH_EXPERTS_MENTION=0`、`DSH_EXPERTS_MENTION_MODE`、`DSH_EXPERTS_MENTION_EXTRA_TERMS`、`DSH_EXPERTS_MENTION_RENDER_BODY=0`、`DSH_EXPERTS_MENTION_ARBITRATION`（`ask`/`nearest`）、`DSH_EXPERTS_WIKI=0`、`DSH_EXPERTS_WIKI_PATH`、`DSH_EXPERTS_WIKI_MODEL`、`DSH_EXPERTS_WIKI_MAX_TOKENS`、`DSH_EXPERTS_WIKI_MAX_CHARS`、`DSH_EXPERTS_WIKI_TIMEOUT_MS`、`DSH_EXPERTS_WIKI_SCOPE`、`DSH_EXPERTS_WIKI_REDACT`、`DSH_EXPERTS_WIKI_SINK`（`file`/`mnemon`）、`DSH_EXPERTS_WIKI_MEMORY_STORE`、`DSH_EXPERTS_WIKI_MEMORY_BIN`、`DSH_EXPERTS_WIKI_MEMORY_DATA_DIR`、`DSH_EXPERTS_EGRESS=0`、`DSH_EXPERTS_EGRESS_BLOCKED`、`DSH_EXPERTS_EGRESS_MCP_ALLOW`（分号/逗号分隔）、`DSH_EXPERTS_WIKI_READ=0`、`DSH_EXPERTS_TEAM_WATCH=0`、`DSH_EXPERTS_TEAM_WATCH_DEBOUNCE_MS`、`DSH_EXPERTS_TEAM_WATCH_POLL_MS`、`DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS`。
 
 ## 开发
 

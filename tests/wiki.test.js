@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { EventEmitter } from 'node:events'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -45,6 +46,7 @@ function harness(options = {}) {
     ...(options.model === null ? {} : { model: () => options.model ?? { provider: 'deepseek-official', model: 'deepseek-chat' } }),
     now: () => new Date('2026-12-15T10:00:00Z'),
     signalFactory: () => new AbortController().signal,
+    ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
   })
   return { tracker, session, calls, events, logs }
 }
@@ -372,5 +374,94 @@ describe('parseWikiSections / renderWikiSections', () => {
 
   it('an empty document parses to no sections', () => {
     assert.deepEqual(parseWikiSections(''), { preamble: '', sections: [] })
+  })
+})
+
+describe('wiki sink = mnemon（P1 记忆空间写入）', () => {
+  function memorySpawnFactory(script) {
+    const calls = []
+    const spawnImpl = (bin, args) => {
+      calls.push({ bin, args })
+      const child = new EventEmitter()
+      child.stdout = new EventEmitter()
+      child.stderr = new EventEmitter()
+      child.kill = () => {}
+      queueMicrotask(() => {
+        if (script.spawnError !== undefined) {
+          child.emit('error', new Error(script.spawnError))
+          return
+        }
+        if (script.stdout !== undefined) child.stdout.emit('data', script.stdout)
+        if (script.stderr !== undefined) child.stderr.emit('data', script.stderr)
+        child.emit('close', script.exit ?? 0)
+      })
+      return child
+    }
+    return { spawnImpl, calls }
+  }
+
+  it('expert turn writes ONE insight via the CLI; no local file; receipt recorded in the event', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-mnemon-'))
+    const path = join(dir, 'wiki.md')
+    const mem = memorySpawnFactory({ stdout: JSON.stringify({ action: 'added', id: 'ins-42' }) })
+    const h = harness({
+      wikiPath: path,
+      spawn: mem.spawnImpl,
+      config: { wikiSink: 'mnemon', wikiMemoryStore: 'default' },
+      summaryText: '### 结论\n先试点\n### 依据\n无\n### 风险\n无\n### 待办\n无',
+    })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, userMsg(1, '@数字银行管理部专家 该不该现在定推广时间'))
+    h.tracker.onEvent(h.session, assistantMsg(1, '启动专家', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    await assert.rejects(readFile(path, 'utf8')) // 本地文件绝不出现
+    assert.equal(mem.calls.length, 1)
+    assert.equal(mem.calls[0].bin, 'mnemon')
+    assert.equal(mem.calls[0].args[0], 'remember')
+    const storeIndex = mem.calls[0].args.indexOf('--store')
+    assert.equal(mem.calls[0].args[storeIndex + 1], 'default')
+    assert.ok(mem.calls[0].args[1].includes('· turn 1')) // 整节作为 content 传给 CLI
+    assert.equal(h.calls.length, 1) // LLM 总结一次
+    assert.deepEqual(h.events.map((e) => e.data.outcome), ['written'])
+    assert.equal(h.events[0].data.memoryId, 'ins-42')
+    assert.equal(h.events[0].data.memoryAction, 'added')
+  })
+
+  it('CLI exit 1: failed event + warn carries the exit code; main turn unaffected; no file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-mnemon-err-'))
+    const path = join(dir, 'wiki.md')
+    const mem = memorySpawnFactory({ exit: 1, stderr: 'db locked' })
+    const h = harness({ wikiPath: path, spawn: mem.spawnImpl, config: { wikiSink: 'mnemon', wikiMemoryStore: 'default' } })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, userMsg(1, '问题'))
+    h.tracker.onEvent(h.session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    assert.deepEqual(h.events.map((e) => e.data.outcome), ['failed'])
+    assert.ok(h.logs.some((l) => String(l).includes('exit 1')))
+    await assert.rejects(readFile(path, 'utf8'))
+  })
+
+  it('redaction still gates BEFORE the CLI call (mnemon sink never bypasses脱敏)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-mnemon-redact-'))
+    const path = join(dir, 'wiki.md')
+    const mem = memorySpawnFactory({ stdout: JSON.stringify({ action: 'added', id: 'ins-x' }) })
+    const h = harness({
+      wikiPath: path,
+      spawn: mem.spawnImpl,
+      config: { wikiSink: 'mnemon', wikiMemoryStore: 'default' },
+      summaryText: '### 结论\n客户甲证件号110101190001010000 通过\n### 依据\n无\n### 风险\n无\n### 待办\n无',
+    })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, userMsg(1, '问题'))
+    h.tracker.onEvent(h.session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    assert.equal(mem.calls.length, 0) // 脱敏命中：CLI 一次都不调
+    assert.deepEqual(h.events.map((e) => e.data.outcome), ['rejected-redaction'])
+    assert.ok(h.events[0].data.violations.includes('id-card'))
+    const dump = JSON.stringify(h.events) + h.logs.join('\n')
+    assert.ok(!dump.includes('110101190001010000'))
   })
 })

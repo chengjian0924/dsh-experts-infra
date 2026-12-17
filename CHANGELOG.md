@@ -10,8 +10,11 @@
   `subscribeLexicon` 词条装饰、`onPick` 插入纯文本 `@<团队名> `），`dsh.client.inject`
   追加 `@deepseek-ai/dsh-client-ui-input-trigger`。M1 认领语义不变：菜单只负责把
   正确词条放进输入框。客户端 fetch 失败当次菜单静默为空（面板负责同路由 fail loud），
-  是唯一故意静默的失败面。测试 +9 例（tests/mentionmenu.test.js 载荷形状/别名镜像/
-  lexicon 一致性 + plugin.test.js 断言两条路由）；接点核查记入 docs/seams.md §13 S10。
+  是唯一故意静默的失败面。测试 +20 例（tests/mentionmenu.test.js 载荷形状/别名镜像/
+  lexicon 一致性 + tests/client-mention.test.js Node 驱动浏览器模块——ModuleLoader 桩 +
+  fetch 桩 + 假宿主 ctx，覆盖注册形状/分词过滤/TTL 单飞/静默失败恢复/坏载荷防御/
+  aborted 短路/onPick 文本/lexicon 生命周期/订阅通知/warm 预取 + plugin.test.js 断言
+  两条路由，全量 281 例）；接点核查记入 docs/seams.md §13 S10。
 - M7-1b 面板重设计：`client.js` 组件结构从单页花名册改为「团队卡片网格 → 团队详情页」
   两级视图——网格卡片含来源徽片（bundled）与工作流徽片（advice/review），搜索框按
   团队名/描述/专家 id 命中过滤并在卡片上以徽片显示命中词（`/` 聚焦、`Esc` 逐级返回

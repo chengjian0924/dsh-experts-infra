@@ -1,0 +1,296 @@
+/**
+ * P3 composer '@' mention source client-module tests (client.js).
+ *
+ * client.js is a browser module: it registers through
+ * window.__ModuleLoader__.load({id, factory}) and only touches DOM globals
+ * inside component effects. Node can drive the whole registration + mention
+ * path by stubbing `window.__ModuleLoader__` before a fresh dynamic import
+ * (a distinct URL query gives a fresh module instance per test, so the
+ * menu cache state never leaks between tests), stubbing global fetch for
+ * the menu payload, and feeding apply() a minimal fake host context whose
+ * inputTriggers service records the registered source.
+ *
+ * The engine-side guarantee — menu terms equal the M1 pre-step lexicon — is
+ * covered by tests/mentionmenu.test.js against the route serializer; here
+ * the contract under test is the client side: registration shape, query
+ * filtering, cache single-flight, silent-failure semantics, pick text and
+ * lexicon decoration hooks.
+ */
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { pathToFileURL } from 'node:url'
+
+const MODULE_PATH = new URL('../client.js', import.meta.url)
+const MENTION_MENU_URL = '/api/dsh-experts/mention-menu'
+
+let capturedEntry = null
+globalThis.window = {
+  __ModuleLoader__: {
+    load(entry) {
+      capturedEntry = entry
+    },
+  },
+}
+
+const reactShim = {
+  createElement: () => null,
+  Fragment: Symbol('react.fragment'),
+  useEffect: () => {},
+  useRef: () => ({ current: null }),
+  useState: () => [null, () => {}],
+}
+
+/** Fresh module instance (cache state included) per call. */
+async function freshClientModule() {
+  capturedEntry = null
+  const url = `${pathToFileURL(MODULE_PATH.pathname).href}?v=${Math.random().toString(36).slice(2)}`
+  await import(url)
+  assert.ok(capturedEntry, 'ModuleLoader.load was not called')
+  assert.equal(capturedEntry.id, 'dsh-experts')
+  return capturedEntry.factory((name) => {
+    if (name === 'react') return reactShim
+    throw new Error(`unexpected require: ${name}`)
+  })
+}
+
+/** Minimal host context: records effect disposers and registered sources. */
+function applyClient(mod) {
+  const disposers = []
+  const registered = []
+  const inputTriggers = {
+    registerSource(source) {
+      registered.push(source)
+      return () => {
+        const index = registered.indexOf(source)
+        if (index >= 0) registered.splice(index, 1)
+      }
+    },
+  }
+  const ctx = {
+    locale: {
+      register: () => () => {},
+      bind: () => (key) => key,
+    },
+    slots: {
+      inject: (_slot, thunk) => {
+        const off = thunk()
+        return () => {
+          if (typeof off === 'function') off()
+        }
+      },
+      register: () => () => {},
+    },
+    effect(fn, _label) {
+      const disposer = fn()
+      if (typeof disposer === 'function') disposers.push(disposer)
+      return disposer
+    },
+    get(name) {
+      if (name === 'inputTriggers') return inputTriggers
+      throw new Error(`unexpected ctx.get: ${name}`)
+    },
+  }
+  mod.apply(ctx)
+  return { registered, disposers }
+}
+
+/** Stub global fetch; handler receives the 1-based call number. */
+function stubFetch(t, handler) {
+  const calls = []
+  const original = globalThis.fetch
+  globalThis.fetch = (url, init) => {
+    calls.push({ url, init })
+    return Promise.resolve(handler(calls.length))
+  }
+  t.after(() => {
+    globalThis.fetch = original
+  })
+  return calls
+}
+
+const jsonResponse = (payload) => new Response(JSON.stringify(payload), { status: 200 })
+const errorResponse = () => new Response('{}', { status: 500 })
+
+function menuPayload() {
+  return {
+    provider: 'dsh-experts',
+    teams: [
+      {
+        name: 'demo-team',
+        label: '演示负责人',
+        description: '测试用最小团队',
+        search: 'experts-demo-team demo-team 测试用最小团队 务虚汇报 lead 演示负责人 coder 演示工程师',
+      },
+    ],
+    lexicon: ['demo-team', 'lead', 'coder'],
+  }
+}
+
+test('client module declares the inputTriggers inject and registers an @ source', async (t) => {
+  const mod = await freshClientModule()
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers'])
+
+  const { registered, disposers } = applyClient(mod)
+  assert.equal(registered.length, 1)
+  const source = registered[0]
+  assert.equal(source.trigger, '@')
+  assert.equal(source.name, 'dsh-experts')
+  assert.equal(source.order, 40)
+  assert.equal(typeof source.candidates, 'function')
+  assert.equal(typeof source.onPick, 'function')
+  assert.equal(typeof source.warm, 'function')
+  assert.equal(typeof source.lexicon, 'function')
+  assert.equal(typeof source.subscribeLexicon, 'function')
+
+  const dispose = disposers[disposers.length - 1]
+  assert.equal(typeof dispose, 'function')
+  dispose()
+  assert.equal(registered.length, 0)
+})
+
+test('candidates fetch the mention-menu route and return entries unfiltered', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  const calls = stubFetch(t, () => jsonResponse(menuPayload()))
+
+  const candidates = await registered[0].candidates(null, {})
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, MENTION_MENU_URL)
+  assert.deepEqual(candidates, [
+    { name: 'demo-team', label: '演示负责人', description: '测试用最小团队' },
+  ])
+})
+
+test('candidates filter on whitespace tokens, every token must hit the haystack', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  stubFetch(t, () => jsonResponse(menuPayload()))
+  const source = registered[0]
+
+  assert.equal((await source.candidates(null, { query: '演示' })).length, 1)
+  assert.equal((await source.candidates(null, { query: 'demo 演示' })).length, 1)
+  assert.equal((await source.candidates(null, { query: '演示 coder' })).length, 1)
+  assert.deepEqual(await source.candidates(null, { query: 'nomatch' }), [])
+})
+
+test('a settled menu is cached: repeat keystrokes do not refetch within the TTL', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  const calls = stubFetch(t, () => jsonResponse(menuPayload()))
+  const source = registered[0]
+
+  await source.candidates(null, {})
+  await source.candidates(null, { query: '演示' })
+  await source.candidates(null, {})
+  assert.equal(calls.length, 1)
+})
+
+test('a failed fetch yields an empty menu for that keystroke and recovers on the next', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  let fail = true
+  const calls = stubFetch(t, () => (fail ? errorResponse() : jsonResponse(menuPayload())))
+  const source = registered[0]
+
+  assert.deepEqual(await source.candidates(null, {}), [])
+  assert.equal(calls.length, 1)
+  // Same keystroke window: the in-flight failure settled, so a retry refetches.
+  fail = false
+  assert.equal((await source.candidates(null, {})).length, 1)
+  assert.equal(calls.length, 2)
+})
+
+test('a malformed payload is treated as a failed fetch, defensive per-entry', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  let payload = { nope: true }
+  stubFetch(t, () => jsonResponse(payload))
+  const source = registered[0]
+
+  assert.deepEqual(await source.candidates(null, {}), [])
+
+  payload = {
+    provider: 'dsh-experts',
+    teams: [
+      { label: 'no name is dropped' },
+      { name: 'demo-team', label: '', description: 'd' },
+      'not-an-object',
+    ],
+    lexicon: ['demo-team', '', 42],
+  }
+  assert.deepEqual(await source.candidates(null, {}), [{ name: 'demo-team', description: 'd' }])
+  assert.deepEqual(source.lexicon(), ['demo-team'])
+})
+
+test('an aborted request short-circuits without touching the route', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  const calls = stubFetch(t, () => jsonResponse(menuPayload()))
+
+  const out = await registered[0].candidates(null, { signal: { aborted: true } })
+  assert.deepEqual(out, [])
+  assert.equal(calls.length, 0)
+})
+
+test('onPick inserts the plain-text mention the pre-step claims', async () => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  const outcome = registered[0].onPick({ candidate: { name: 'demo-team' } })
+  assert.deepEqual(outcome, { text: '@demo-team ' })
+})
+
+test('lexicon stays undefined until the first successful fetch, then mirrors the payload', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  stubFetch(t, () => jsonResponse(menuPayload()))
+  const source = registered[0]
+
+  assert.equal(source.lexicon(), undefined)
+  await source.candidates(null, {})
+  assert.deepEqual(source.lexicon(), ['demo-team', 'lead', 'coder'])
+})
+
+test('subscribeLexicon listeners are notified on a successful fetch and can unsubscribe', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  let fail = true
+  const calls = stubFetch(t, () => (fail ? errorResponse() : jsonResponse(menuPayload())))
+  const source = registered[0]
+
+  // A failed fetch must not notify (nothing settled).
+  await source.candidates(null, {})
+  let notified = 0
+  const unsubscribe = source.subscribeLexicon(null, () => {
+    notified += 1
+  })
+  fail = false
+  await source.candidates(null, {})
+  assert.equal(notified, 1)
+
+  unsubscribe()
+  // No further fetch happens inside the TTL; nothing to notify either way.
+  await source.candidates(null, {})
+  assert.equal(notified, 1)
+  assert.equal(calls.length, 2)
+})
+
+test('warm prefetches the menu and swallows fetch failures', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  let fail = true
+  const calls = stubFetch(t, () => (fail ? errorResponse() : jsonResponse(menuPayload())))
+  const source = registered[0]
+
+  source.warm()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls.length, 1)
+  // Rejection was swallowed (no unhandled rejection) and nothing settled.
+  assert.equal(source.lexicon(), undefined)
+
+  fail = false
+  source.warm()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls.length, 2)
+  assert.deepEqual(source.lexicon(), ['demo-team', 'lead', 'coder'])
+})

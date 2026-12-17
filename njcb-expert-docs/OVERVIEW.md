@@ -67,8 +67,8 @@ P1: ~~M4 外发门控~~、~~M5-1 热更新~~、~~M5-3 @ 冲突仲裁~~、~~M5-2�
 4. 含证件号/账号的对抗对话落盘无原文。
 5. 专家子会话 web 工具被拒。
 6. CI 双 OS × Node 18/20/22 全绿（`.github/workflows/ci.yml` 的实际矩阵是 18/20/22，文档早期口径 20/22/24 已按实码修正）。
-   **未达成**：fork（`chengjian0924/dsh-experts-infra`）最近一次 Actions 记录停在 2026-08-16，12 月的 11 个提交没有对应 run；
-   当前唯一的绿灯证据是本地 `npm test` 257/257（2026-12-17 实测，含 M6 知识通道、M7-1 web 面板、bundled-only 收编与 P2 mnemon 读端；2026-12-16 曾实测 198/198）。
+   **已达成（2026-12-17）**：fork Actions run #20（`1df36b2`，六腿 ubuntu/windows × Node 18/20/22 全绿，30 秒完成，[run 链接](https://github.com/chengjian0924/dsh-experts-infra/actions/runs/49991984354)）；同日本地 `npm test` 257/257 实测。
+   历史注记：12-17 晨 `6465dec` 曾六腿全红（run #18/#19）——ci.yml 残留对已删除 `scripts/new-team.mjs` 的「Scaffold round-trip」调用（ENOENT）；`1df36b2` 按脚手架「不回潮」约定删步骤修复。此前 Actions 停摆期（2026-08-16 至 12-16）的 run #17 已恢复为绿。
 
 ## 七、测试与合规硬约束
 

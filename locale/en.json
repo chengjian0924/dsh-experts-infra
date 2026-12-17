@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Expert teams",
+    "description": "Registers bundled expert teams (persona rosters) as model-routable skills: invoke via @expert mention or natural language, a lead dispatches specialists on demand, expert turns are summarized into an LLM wiki, and egress tools are gated inside expert subtrees."
+  }
+}

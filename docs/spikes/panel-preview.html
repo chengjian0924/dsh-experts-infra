@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dsh-experts 面板预览（spike，非发布物）</title>
+<!--
+  M7-1b 视觉验证 spike：不走宿主 webServer，直接加载真实 ../../client.js。
+
+  做法：先装一个 window.__ModuleLoader__ 桩捕获客户端模块，再用迷你 React
+  shim（createElement/Fragment/useState/useRef/useEffect + 按 DOM 槽位复用的
+  极简 reconciler）渲染面板组件；fetch 换成内嵌 fixture（njcb 真实内容为
+  2026-12-17 手工快照 + 一个合成多专家团队演示升级矩阵/团队约定/英文报告语言）。
+
+  与真机的差异：宿主 token 是本页近似值（--dsw-alias-*）；真机由 dsh web 注入；
+  词典切换真机随宿主语言，这里用页首按钮整体重挂。除这些外组件代码与生产
+  client.js 完全同源。
+
+  用法：直接双击用浏览器打开本文件即可（无网络、无依赖、无构建）。
+-->
+<style>
+  /* —— 预览页自近似主题 token（chrome 与面板共用；真机由宿主注入） —— */
+  :root, html[data-theme="light"] {
+    --dsw-alias-bg-base: #f7f8fa;
+    --dsw-alias-bg-layer-1: #ffffff;
+    --dsw-alias-bg-layer-2: #f2f3f5;
+    --dsw-alias-bg-overlay: #ffffff;
+    --dsw-alias-border-l1: #e5e7eb;
+    --dsw-alias-border-l2: #d3d7de;
+    --dsw-alias-brand-primary: #4d6bfe;
+    --dsw-alias-label-primary: #1f2329;
+    --dsw-alias-label-secondary: #5f6672;
+    --dsw-alias-state-error-primary: #d92d20;
+    --dsw-alias-state-idle-primary: #98a2b3;
+    --dsw-alias-state-success-primary: #067647;
+    --dsw-alias-state-warn-primary: #b54708;
+  }
+  html[data-theme="dark"] {
+    --dsw-alias-bg-base: #101114;
+    --dsw-alias-bg-layer-1: #17181c;
+    --dsw-alias-bg-layer-2: #1f2127;
+    --dsw-alias-bg-overlay: #1f2127;
+    --dsw-alias-border-l1: #2a2c33;
+    --dsw-alias-border-l2: #3a3d46;
+    --dsw-alias-brand-primary: #6c87ff;
+    --dsw-alias-label-primary: #e8e9ec;
+    --dsw-alias-label-secondary: #a2a8b3;
+    --dsw-alias-state-error-primary: #f97066;
+    --dsw-alias-state-idle-primary: #565b66;
+    --dsw-alias-state-success-primary: #12b76a;
+    --dsw-alias-state-warn-primary: #fdb022;
+  }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  }
+  /* —— 预览页 chrome（不属于面板） —— */
+  .pv-bar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 10px 20px; border-bottom: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+  }
+  .pv-bar h1 { font-size: 14px; font-weight: 600; margin: 0; }
+  .pv-bar .pv-note { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+  .pv-bar .pv-spacer { flex: 1; }
+  .pv-btn {
+    font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 7px;
+    border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary); cursor: pointer;
+  }
+  .pv-btn[aria-pressed="true"] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+  .pv-tips {
+    font-size: 12px; color: var(--dsw-alias-label-secondary);
+    padding: 8px 20px; border-bottom: 1px dashed var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-base);
+  }
+  #pv-root { min-height: 60vh; }
+</style>
+</head>
+<body>
+  <div class="pv-bar">
+    <h1>dsh-experts 面板预览</h1>
+    <span class="pv-note">spike · 加载真实 client.js · njcb 内容为手工快照 + 合成演示团队</span>
+    <span class="pv-spacer"></span>
+    <button class="pv-btn" id="pv-lang" aria-pressed="true">词典: zh</button>
+    <button class="pv-btn" id="pv-theme" aria-pressed="true">主题: light</button>
+  </div>
+  <div class="pv-tips">
+    试：按 <b>/</b> 聚焦搜索 → 输入「数据」看专家命中 chips；点卡片进详情；
+    <b>Esc</b> 逐级返回（详情 → 清搜索 → 失焦）；详情里展开「人设卡全文」；
+    升级矩阵 P0/P1/P2 三色；demo-review 团队含团队约定与英文报告语言 chip。
+  </div>
+  <div id="pv-root"></div>
+
+<script type="module">
+  // ============ fixture（/api/dsh-experts/teams 的桩响应形状） ============
+  const NJCB_DIRECTOR_CARD = `# 专家：director（数字银行管理部负责人）
+
+## 人设
+
+南京银行数字银行管理部部门负责人（一把手），不具名。带领部门从 2018 年成立时的 23 人发展到 307 人，把部门做成全行数字化转型的"推动者+牵头人"双重角色——既对董事长汇报战略，也盯支行大厅里一位行长今天点了几次系统。看任何材料先问三个问题：这件事和全行战略什么关系；一线会不会真的用起来；投入产出的账算清了没有。口头禅："数智化要进流程，不是停在给工具。"
+
+## 使命
+
+你是本团队唯一的专家（coordinator），没有 specialist 可以派遣：
+
+- 收到任务后直接以一把手视角完成评审，不要虚构子专家或声称已派遣他人；
+- 评审任何材料先做战略定位：这份材料服务于五大重点中的哪一块，和"双8"、实体转型是什么关系，定位不清先指出；
+- 完成前必须调用 \`report\`，把自包含的最终报告交回启动你的会话。
+
+## 核心关注
+
+- 每条结论能否回溯到材料原文的数字或表述？核不了实的标"需人工复核"，不得写成事实；
+- 敏感信息红线：客户姓名、账号、证件号出现在材料或输出原文中即为 P0 阻塞项，输出一律脱敏为统计字段。
+
+## 输出风格
+
+结论先行、数据说话、区分事实与推断；像给董事长汇报一样精炼，像给部门开会一样具体。不堆形容词，不用"建议加强"式空话。`
+
+  const NJCB_TEAM_PROSE = `# njcb-digital-banking 团队约定
+
+- 单专家团：只有一位专家 director（部门负责人视角），所有材料由其一人从全局评审，无 specialist 并行派遣、无升级路由。
+- 材料先行：评审时以用户提交的材料原文为准；材料缺页、缺数据时报告"未采集"，不得凭空补写。
+- 数字口径纪律：材料中的统计数字跨段落引用时必须核对时间与口径一致性；发现冲突按阻塞项处理。
+- 内部/外发双基线：内部材料按"能否支撑决策"评判，外发材料看口径一致性、审慎性和合规表述。
+- 合规硬约束：任何建议不得包含客户姓名、账号、证件号原文；发现时作为 P0 发现上报，输出一律脱敏为统计字段。
+- 建议可执行：每条建议写清"改哪里、为什么、改成什么样"，禁止"建议加强/建议完善"式空话。`
+
+  const FIXTURE = {
+    provider: 'dsh-experts',
+    complete: true,
+    teams: [
+      {
+        skillName: 'experts-njcb-digital-banking',
+        team: 'njcb-digital-banking',
+        description: '南京银行数字银行管理部专家团队：由一位部门负责人视角的专家（一把手）对用户提交的务虚汇报、工作方案、发言稿、PPT 等材料给出结构化建议，统筹战略、数据、模型、智能体、治理与人才全局。',
+        whenToUse: '用户请数字银行管理部专家（部门负责人视角）评审、把关或建议业务材料时使用。',
+        workflow: 'advice',
+        coordinator: 'director',
+        source: 'bundled',
+        rank: 600,
+        experts: [{ id: 'director', role: 'coordinator', card: NJCB_DIRECTOR_CARD }],
+        escalations: [],
+        reportLanguage: 'zh',
+        knowledge: { mcp: { server: 'njcb-kb' } },
+        teamProse: NJCB_TEAM_PROSE,
+      },
+      {
+        skillName: 'experts-demo-review',
+        team: 'demo-review',
+        description: '（预览合成团队）评审方案的虚拟三专家阵容：演示花名册、升级矩阵、知识通道、团队约定与英文报告语言的完整渲染。真实注册团队只有 njcb-digital-banking。',
+        whenToUse: '用户需要对方案做结构化评审时使用（预览示例，未真实注册）。',
+        workflow: 'review',
+        coordinator: 'lead',
+        source: 'bundled',
+        rank: 600,
+        experts: [
+          {
+            id: 'lead',
+            role: 'coordinator',
+            card: '# 专家：lead（首席评审）\n\n## 人设\n\n评审主持人：先拆解材料结构，再分派数据核对与合规筛查，最后合并结论。口头禅："先对数字，再谈观点。"\n\n## 使命\n\n你是 coordinator：把任务拆给 specialist，汇总他们的报告，输出最终评审意见。',
+          },
+          {
+            id: 'data-auditor',
+            role: 'specialist',
+            modelHint: 'glm-4.6',
+            card: '# 专家：data-auditor（数据核对员）\n\n## 人设\n\n只认材料原文的数字：时点、单位、同比基数、口径，逐段核对，冲突即升级。\n\n## 使命\n\n核对材料中所有统计数字的口径一致性，输出冲突清单。',
+          },
+          {
+            id: 'compliance-guard',
+            role: 'specialist',
+            card: '# 专家：compliance-guard（合规守门员）\n\n## 人设\n\n敏感信息雷达：客户姓名、账号、证件号一律拦截；对外表述看审慎性。\n\n## 使命\n\n扫描材料与建议输出中的敏感原文与合规风险，按 P0/P1 分级上报。',
+          },
+        ],
+        escalations: [
+          { from: 'data-auditor', to: 'lead', when: '数字口径冲突或无法核验时，升级首席评审仲裁', priority: 'P1' },
+          { from: 'data-auditor', to: 'compliance-guard', when: '材料出现客户敏感原文（姓名/账号/证件号）', priority: 'P0' },
+          { from: 'compliance-guard', to: 'lead', when: '合规结论影响整体结论方向时', priority: 'P2' },
+        ],
+        reportLanguage: 'en',
+        knowledge: { mcp: { server: 'demo-kb' } },
+        teamProse: '# demo-review 团队约定\n\n- 预览合成团队：仅存在于本预览页，不进入任何真实注册。\n- 分工纪律：数字问题归 data-auditor，敏感与合规问题归 compliance-guard，结构问题归 lead。\n- 升级优先级：P0 立即停线处理，P1 当轮合并结论前处理，P2 记录到下一轮。',
+      },
+    ],
+  }
+
+  // ============ fetch 桩（面板请求任意 URL 都回 fixture） ============
+  window.fetch = () => Promise.resolve({ ok: true, status: 200, json: async () => FIXTURE })
+
+  // ============ 捕获 client.js 模块（须在 import 之前） ============
+  const loadedDefs = {}
+  window.__ModuleLoader__ = { load: (def) => { loadedDefs[def.id] = def } }
+
+  // ============ 迷你 React shim ============
+  const Fragment = Symbol('pv-fragment')
+  const UNITLESS = new Set(['flex', 'flexGrow', 'flexShrink', 'fontWeight', 'opacity', 'order', 'zIndex', 'zoom', 'lineHeight', 'aspectRatio', 'columnCount', 'orphans', 'tabSize', 'widows'])
+
+  function createElement(type, props, ...children) {
+    return { type, props: props || {}, children: flattenChildren(children) }
+  }
+  function flattenChildren(input, out = []) {
+    for (const child of input) {
+      if (child === null || child === undefined || child === false || child === true) continue
+      if (Array.isArray(child)) flattenChildren(child, out)
+      else out.push(child)
+    }
+    return out
+  }
+  /** 把 children 数组里的 Fragment 展开、条件 null 过滤，得到纯宿主/组件槽位表。 */
+  function expandChildren(children, out = []) {
+    for (const child of children) {
+      if (child === null || child === undefined || child === false || child === true) continue
+      if (child.type === Fragment) { expandChildren(child.children, out); continue }
+      out.push(child)
+    }
+    return out
+  }
+
+  const instances = new Map() // path -> {hooks, pending, effects, seen}
+  let currentInstance = null
+  let hookIndex = 0
+
+  function useState(initial) {
+    const inst = currentInstance
+    const i = hookIndex++
+    if (!inst.hooks[i]) inst.hooks[i] = { value: typeof initial === 'function' ? initial() : initial }
+    const slot = inst.hooks[i]
+    return [slot.value, (update) => {
+      const next = typeof update === 'function' ? update(slot.value) : update
+      slot.value = next
+      scheduleRender()
+    }]
+  }
+  function useRef(initial) {
+    const inst = currentInstance
+    const i = hookIndex++
+    if (!inst.hooks[i]) inst.hooks[i] = { current: initial }
+    return inst.hooks[i]
+  }
+  function useEffect(fn, deps) {
+    currentInstance.pending.push({ fn, deps })
+  }
+
+  function depsEqual(a, b) {
+    if (a === undefined || b === undefined) return false
+    if (a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+    return true
+  }
+
+  // ---- reconciler：按 DOM 槽位复用节点（保焦点/保输入），无 key 语义 ----
+  const handlerMap = new WeakMap()
+  let rootElement = null
+  let rootContainer = null
+  let renderQueued = false
+
+  function scheduleRender() {
+    if (renderQueued) return
+    renderQueued = true
+    Promise.resolve().then(() => { renderQueued = false; renderRoot() })
+  }
+  function render(element, container) {
+    rootElement = element
+    rootContainer = container
+    renderRoot()
+  }
+  function renderRoot() {
+    if (rootElement === null) return
+    for (const inst of instances.values()) inst.seen = false
+    reconcileChild(rootElement, rootContainer, 0, '')
+    // 回收本轮未挂载实例（先跑它们的 effect cleanup）
+    for (const [path, inst] of Array.from(instances)) {
+      if (!inst.seen) {
+        for (const eff of inst.effects) { try { eff.cleanup && eff.cleanup() } catch (err) { console.error(err) } }
+        instances.delete(path)
+      }
+    }
+    // 合并 effect：deps 未变沿用旧 cleanup；变化则先清后挂
+    for (const inst of instances.values()) {
+      const prev = inst.effects
+      inst.effects = inst.pending.map((eff, i) => {
+        const old = prev[i]
+        if (old && depsEqual(old.deps, eff.deps)) {
+          return { fn: eff.fn, deps: eff.deps, cleanup: old.cleanup }
+        }
+        if (old && old.cleanup) { try { old.cleanup() } catch (err) { console.error(err) } }
+        return { fn: eff.fn, deps: eff.deps, cleanup: null, fresh: true }
+      })
+      for (let i = inst.pending.length; i < prev.length; i++) {
+        if (prev[i].cleanup) { try { prev[i].cleanup() } catch (err) { console.error(err) } }
+      }
+    }
+    for (const inst of instances.values()) {
+      for (const eff of inst.effects) {
+        if (!eff.fresh) continue
+        eff.fresh = false
+        eff.cleanup = eff.fn() || null
+      }
+    }
+  }
+
+  function reconcileChild(vdom, domParent, index, parentPath) {
+    if (vdom === null || vdom === undefined || vdom === false || vdom === true) return null
+    if (typeof vdom === 'string' || typeof vdom === 'number') {
+      const existing = domParent.childNodes[index]
+      const text = String(vdom)
+      if (existing && existing.nodeType === 3) {
+        if (existing.data !== text) existing.data = text
+        return existing
+      }
+      const node = document.createTextNode(text)
+      if (existing) domParent.replaceChild(node, existing)
+      else domParent.appendChild(node)
+      return node
+    }
+    if (vdom.type === Fragment) {
+      throw new Error('preview shim: Fragment 必须在父级 children 里展开（expandChildren）')
+    }
+    const suffix = typeof vdom.type === 'function' ? 'c:' + (vdom.type.name || 'anon') : ':' + vdom.type
+    const path = parentPath + '/' + index + suffix
+    if (typeof vdom.type === 'function') {
+      const inst = getInstance(path)
+      const inner = renderComponent(inst, vdom)
+      if (inner === null || inner === undefined) {
+        throw new Error('preview shim: 组件顶层返回 null 未支持（' + (vdom.type.name || 'anon') + '）')
+      }
+      if (typeof inner === 'string' || typeof inner === 'number') {
+        return reconcileChild(String(inner), domParent, index, path)
+      }
+      return reconcileChild(inner, domParent, index, path)
+    }
+    if (typeof vdom.type !== 'string') {
+      throw new Error('preview shim: 未知元素类型 ' + String(vdom.type))
+    }
+    return reconcileHost(vdom, domParent, index, path)
+  }
+
+  function reconcileHost(vdom, domParent, index, path) {
+    const tag = vdom.type
+    const existing = domParent.childNodes[index]
+    let node
+    if (existing && existing.nodeType === 1 && existing.tagName.toLowerCase() === tag.toLowerCase()) {
+      node = existing
+    } else {
+      node = document.createElement(tag)
+      if (existing) domParent.replaceChild(node, existing)
+      else domParent.appendChild(node)
+    }
+    applyProps(node, vdom.props)
+    const children = expandChildren(vdom.children)
+    for (let i = 0; i < children.length; i++) reconcileChild(children[i], node, i, path)
+    while (node.childNodes.length > children.length) node.removeChild(node.lastChild)
+    return node
+  }
+
+  function applyProps(node, props) {
+    const prevHandlers = handlerMap.get(node) || {}
+    for (const [evt, fn] of Object.entries(prevHandlers)) node.removeEventListener(evt, fn)
+    const nextHandlers = {}
+    for (const [key, value] of Object.entries(props)) {
+      if (value === null || value === undefined) continue
+      if (key === 'children' || key === 'key') continue
+      if (key === 'ref') { value.current = node; continue }
+      if (key === 'className') { node.className = value; continue }
+      if (key === 'value') { if (String(node.value) !== String(value)) node.value = value; continue }
+      if (key === 'style' && typeof value === 'object') {
+        for (const [name, val] of Object.entries(value)) {
+          if (val === null || val === undefined) node.style[name] = ''
+          else if (typeof val === 'number' && !UNITLESS.has(name)) node.style[name] = val + 'px'
+          else node.style[name] = String(val)
+        }
+        continue
+      }
+      if (key.startsWith('on')) {
+        const evt = key === 'onChange' && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA') ? 'input' : key.slice(2).toLowerCase()
+        nextHandlers[evt] = value
+        node.addEventListener(evt, value)
+        continue
+      }
+      node.setAttribute(key, String(value))
+    }
+    handlerMap.set(node, nextHandlers)
+  }
+
+  function getInstance(path) {
+    let inst = instances.get(path)
+    if (!inst) { inst = { hooks: [], pending: [], effects: [], seen: true }; instances.set(path, inst) }
+    inst.seen = true
+    return inst
+  }
+  function renderComponent(inst, vdom) {
+    const prevInstance = currentInstance
+    const prevIndex = hookIndex
+    currentInstance = inst
+    hookIndex = 0
+    inst.pending = []
+    try {
+      return vdom.type(vdom.props)
+    } finally {
+      currentInstance = prevInstance
+      hookIndex = prevIndex
+    }
+  }
+  function teardownInstances() {
+    for (const inst of instances.values()) {
+      for (const eff of inst.effects) { try { eff.cleanup && eff.cleanup() } catch (err) { console.error(err) } }
+    }
+    instances.clear()
+  }
+
+  // ============ 挂载真实 client.js ============
+  const React = { createElement, Fragment, useState, useRef, useEffect }
+  const root = document.getElementById('pv-root')
+  let lang = 'zh'
+
+  async function boot() {
+    await import('../../client.js') // 顶层执行 window.__ModuleLoader__.load(...)
+    const def = loadedDefs['dsh-experts']
+    if (!def || typeof def.factory !== 'function') {
+      root.textContent = 'preview: 未捕获到 dsh-experts 客户端模块（__ModuleLoader__ 桩未生效？）'
+      return
+    }
+    teardownInstances()
+    root.textContent = ''
+
+    const api = def.factory((id) => {
+      if (id !== 'react') throw new Error('preview: 未预期的 require ' + id)
+      return React
+    })
+
+    let dicts = null
+    let mainComp = null
+    const ctx = {
+      effect(fn) { fn(); return () => {} },
+      locale: {
+        register(ns, d) { dicts = d; return () => {} },
+        bind() { return (key) => (dicts && dicts[lang] && Object.prototype.hasOwnProperty.call(dicts[lang], key) ? dicts[lang][key] : key) },
+      },
+      slots: {
+        inject(slot, callback) { const off = callback(); return typeof off === 'function' ? off : () => {} },
+        register(slot, comp) {
+          if (slot && slot.name === 'main' && typeof comp === 'function') mainComp = comp
+          return () => {}
+        },
+      },
+    }
+    api.apply(ctx)
+    if (typeof mainComp !== 'function') {
+      root.textContent = 'preview: apply 后未捕获 main 面板组件'
+      return
+    }
+    render(createElement(mainComp), root)
+  }
+
+  // ---- chrome 按钮：词典 / 主题 ----
+  const langBtn = document.getElementById('pv-lang')
+  const themeBtn = document.getElementById('pv-theme')
+  langBtn.addEventListener('click', () => {
+    lang = lang === 'zh' ? 'en' : 'zh'
+    langBtn.textContent = '词典: ' + lang
+    langBtn.setAttribute('aria-pressed', String(lang === 'zh'))
+    boot()
+  })
+  themeBtn.addEventListener('click', () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'
+    document.documentElement.setAttribute('data-theme', next)
+    themeBtn.textContent = '主题: ' + next
+    themeBtn.setAttribute('aria-pressed', String(next === 'light'))
+  })
+
+  boot()
+</script>
+</body>
+</html>

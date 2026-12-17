@@ -36,7 +36,7 @@ import { createWikiTracker, splitModel } from './wiki.js'
 import { createEgressGuard } from './egress.js'
 import { createModelHintAuditor } from './modelhint.js'
 import { createTeamWatcher } from './watch.js'
-import { registerTeamsRoute } from './web.js'
+import { registerMentionMenuRoute, registerTeamsRoute } from './web.js'
 
 export const version = '0.1.0'
 export const name = 'dsh-experts'
@@ -185,6 +185,13 @@ export function apply(ctx, config = {}) {
   // service loss disposes it automatically.
   ctx.inject(['webServer'], (hostCtx) => {
     registerTeamsRoute(hostCtx, {
+      resolved,
+      discover: async (options = {}) => discoverTeams(resolved, options),
+      logger: ctx.logger,
+    })
+    // P3 composer '@' menu: same discovery, mention-derived payload; the
+    // client module's inputTriggers source consumes it.
+    registerMentionMenuRoute(hostCtx, {
       resolved,
       discover: async (options = {}) => discoverTeams(resolved, options),
       logger: ctx.logger,

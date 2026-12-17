@@ -254,6 +254,7 @@
 - 槽注册：`ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({name:'sidebar.panellist', id:'dsh-experts', order:40, label:()=>t('panel.title'), locale:NS}, SidebarIcon))`；主面板 `ctx.slots.register({name:'main', key:'dsh-experts', locale:NS, inject:()=>({t})}, ExpertsPanel)`——侧栏 id 与 main key 同名即选中寻址约定；`locale: NS` 让 label/注入属性在语言切换时刷新（dshmarket client 18756-18860 行同款形态）。ownerProps 实测形如 `{size, active}`（图标收参）。
 - 样式只引主题 token：`--dsw-alias-bg-base / bg-layer-1 / bg-layer-2 / border-l1 / border-l2 / brand-primary / label-primary / label-secondary / state-error-primary / state-warn-primary`（cordis_inspect Theme.listTokens，2026-12-17，全部 requiresLightAndDark，暗色自动跟随）。
 - 面板数据流：`fetch('/api/dsh-experts/teams')`（同源，无凭据配置）；HTTP 错误与 `teams` 形状异常都进显式错误态 + 重试按钮（宪法红线 2 的 UI 端对应）；AbortController 随组件卸载取消。
+- M7-1b 重设计（2026-12-17）未新增任何接点：数据流、locale、slots、theme token 全沿用上列实证；变化仅在组件组合层（卡片网格 → 详情页、搜索过滤、`/` 聚焦与 `Esc` 返回的 window keydown、模型侧状态机）。搜索/键盘交互属纯浏览器能力，无宿主接点可引。本地走查页 `docs/spikes/panel-preview.html`：`window.__ModuleLoader__` 桩捕获真实 client.js + 迷你 React shim + fetch 桩，非生产代码、不进 npm 包。
 
 **已知上限（v1 面板）**
 
@@ -282,3 +283,59 @@
   约定），非硬闸门——召回工具对树内所有会话技术可达；需要硬隔离时用
   `wikiReadEnabled=false` 或 `egressBlockedTools` 叠加。召回质量取决于 mnemon 语义排序，
   无确定性保证（模板纪律已要求按历史参考处理并注明日期）。
+
+## 13. P3 接点核查（S10，`@` 提及菜单 2026-12-17 实证）
+
+**结论：客户端输入触发源接点成立。菜单选中插入纯文本词条，M1 `agent/pre-step`
+文本检测仍是唯一认领方——菜单只负责把正确的词条放进输入框。**
+
+**Host 侧（mention-menu 路由，src/web.js）**
+
+- 复用 S8 的 webServer 桥新增第二条 exact 路由 `GET /api/dsh-experts/mention-menu`
+  （`registerApiRoute` 共用骨架：405 带 `Allow`、带查询串 400、每请求重跑发现、
+  500 透出引擎错误码；同源已登录页面可访问）。载荷 `{provider, teams, lexicon}`：
+  `teams[].name` 即 team id（pick payload，也是 M1 词典必然存在的词条）；
+  `label` 是 coordinator 人设卡标题（与词典同源 `CARD_TITLE` 提取）；
+  `search` 是预拼接小写 haystack（skillName/team/description/whenToUse/expert id/
+  cardTitle）。`lexicon` 与 pre-step `buildLexicon` 同源镜像（含
+  `mentionAliases`/`mentionExtraTerms` 配置），草案装饰与引擎实际认领的词条不会漂移。
+- 序列化复用 src/mention.js 的纯函数（`buildLexicon`/`toLexiconAliases`），
+  服务端与 pre-step 是同一份词典实现，非第二实现。
+
+**Client 侧（client.js mention source）**
+
+- 服务接点：`ctx.get('inputTriggers')`（`@deepseek-ai/dsh-client-ui-input-trigger`，
+  宿主 GUI profile 已装载 `include:ui-input-trigger`，plugin_manager 实查；本插件
+  `dsh.client.inject` 追加该包名，`ctx.effect` 内 `registerSource` 注册、返回 disposer）。
+- `InputTriggerServiceContract`（dsh-client-ui-input-trigger `src/client/contract.ts:12-25`）：
+  `registerSource(src) -> () => void`，同 trigger 内重名 source 抛错。
+- `InputTriggerSource`（同包 `src/types.ts:160-242`）：`trigger:'@'`、`name:'dsh-experts'`
+  （菜单分组名，与宿主既有 @ 引用菜单共存按分组追加）、`order:40`、
+  `candidates(session, req{query,signal,...}) -> Promise<InputTriggerCandidate[]>`
+  （candidate 字段 name/label?/description?，types.ts:49-73）、`onPick(pick) -> PickOutcome`、
+  可选 `warm`/`lexicon`/`subscribeLexicon`。
+- `PickOutcome`（dsh-client-ui-conversation `src/client/contract/input.ts:58-63`）：
+  `{text: string}` 纯文本插入，经 scoped 事件 `'slash/input-insert-text'`
+  （input.ts:85-89/165）替换 trigger token span——选中后落在输入框的是
+  `@<team-id> ` 文本，发送时由 pre-step 认领。
+- 注册范式照 ui-skill（dsh-client-ui-skill `src/client/index.ts:80-262`）：
+  `ctx.effect(() => { const un = inputTriggers.registerSource(src); return () => { un(); … } }, 'label')`；
+  `onPick` 返回 `{'/' + name + ' '}` 同款 idiom（index.ts:223-232）。
+- 候选数据不走 ui-skill 的 `ctx.remote.skills.list` 范式而走自家 mention-menu 路由：
+  载荷只含菜单字段且带配置别名镜像的 lexicon，客户端保持「哑缓存 + 过滤」
+  （10s TTL 单飞缓存、`warm()` 预取、`req.signal.aborted` 短路、查询按空格分词
+  全 token 命中 `search`）。
+- 失败语义（本插件唯一故意静默的失败面）：fetch/形状校验失败 → `candidates`
+  返回 `[]`（当次按键菜单空、下次 `@` 重试；`warm` 同样吞错）。依据：宿主契约上
+  `candidates` 抛错会炸掉宿主菜单组件，该 catch 是接点契约要求而非违反红线 2；
+  同一路由的 fail loud 已由面板覆盖（500 显式错误态 + 重试）。
+
+**已知上限（v1 菜单）**
+
+- 选中词条是纯文本插入，不是 reference chip（`PickOutcome.insert` 是
+  `ReferenceInsert` 文件/会话引用专用；ui-skill 同样用纯文本 idiom）。
+- 未实现 `matchSpace`/`matchEnter`/`matchClaim`/`openReference`/`codec`
+  （均为可选钩子，v1 不需要）；`lexicon()`/`subscribeLexicon` 已接（菜单数据
+  到位后通知宿主重扫草案做词条装饰）。
+- 与 M5-1 热更新的联动经 10s TTL 自然生效（watcher 失效不通知 client 缓存，
+  最多 10s 陈旧窗口；`plugin-manager/changed` 级失效事件未接，记为后续项）。

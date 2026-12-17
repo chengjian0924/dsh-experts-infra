@@ -8,15 +8,27 @@
  * Only the bundled layer exists (custom-team channels removed 2026-12-17),
  * so the route takes no per-request parameters.
  *
- * Route contract:
+ * Route contract (both routes: GET/HEAD only, 405 otherwise with an Allow
+ * header, 400 on any query string, 500 {"error":{code,message}} failing loud
+ * with the engine's precise path — 宪法红线 2):
  *   GET  /api/dsh-experts/teams
  *     200 {"provider", "teams":[{skillName, team, description, whenToUse?,
  *          workflow, coordinator, source, rank, experts:[{id, role,
- *          modelHint?, card}]}]} — `complete:false` is appended when an abort
- *          raced the scan (SkillCandidate observation semantics).
- *     405 non-GET/HEAD (Allow header).
- *     500 {"error":{"code","message"}} — invalid team data fails loud (宪法
- *          红线 2) with the engine's precise path in the message.
+ *          modelHint?, card}], escalations:[{from,to,when,priority}],
+ *          reportLanguage, knowledge:{mcp:{server}}?, teamProse?}]} —
+ *          `complete:false` is appended when an abort raced the scan
+ *          (SkillCandidate observation semantics). M7-1b detail fields
+ *          (escalations/reportLanguage/knowledge/teamProse) mirror the
+ *          manifest exactly; teamProse is bounded by MAX_TEAM_PROSE_BYTES.
+ *   GET  /api/dsh-experts/mention-menu
+ *     200 {"provider", "teams":[{name, label?, description, search}],
+ *          "lexicon":[term, …]} — the composer '@' dropdown payload (P3).
+ *          `name` is the team id (the pick payload; the engine lexicon always
+ *          carries it, so `@<team> ` matches under the default exact mode),
+ *          `label` the coordinator persona title when the card declares one,
+ *          `search` a lowercased haystack for the client-side query filter.
+ *          Derivation reuses mention.js pure functions so menu, panel and
+ *          agent/pre-step can never disagree on what `@<term>` claims.
  *
  * The bridge is inbound-only: it answers requests the profile's web server
  * already admits and initiates no outbound network access, performs no fs
@@ -33,9 +45,11 @@
  */
 
 import { pluginError } from './errors.js'
+import { buildLexicon, extractTeamDefinition, toLexiconAliases } from './mention.js'
 import { discoverTeams } from './teams.js'
 
 const TEAMS_ROUTE_PATH = '/api/dsh-experts/teams'
+const MENTION_MENU_ROUTE_PATH = '/api/dsh-experts/mention-menu'
 const JSON_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'no-store',
@@ -52,31 +66,76 @@ const JSON_HEADERS = {
  * @throws INVALID_CONFIG when arguments do not match the contract (红线 2).
  */
 export function registerTeamsRoute(hostCtx, { resolved, discover, logger } = {}) {
+  return registerApiRoute(hostCtx, {
+    functionName: 'registerTeamsRoute',
+    path: TEAMS_ROUTE_PATH,
+    resolved,
+    discover,
+    logger,
+    serialize: serializeTeams,
+  })
+}
+
+/**
+ * Register the read-only mention-menu API route on an acquired webServer.
+ *
+ * Serves the composer '@' dropdown registered by client.js's inputTriggers
+ * source. `resolved`'s mention configuration (aliases, extra terms,
+ * arbitration) feeds buildLexicon exactly as the agent/pre-step does.
+ *
+ * @param {{webServer: {register(route: object): () => void}}} hostCtx context
+ *   that already resolved the webServer service (from ctx.inject).
+ * @param {{resolved: object, discover?: (options: object) => Promise<object>, logger?: object}} options
+ * @returns {() => void} disposer removing the route.
+ * @throws INVALID_CONFIG when arguments do not match the contract (红线 2).
+ */
+export function registerMentionMenuRoute(hostCtx, { resolved, discover, logger } = {}) {
+  return registerApiRoute(hostCtx, {
+    functionName: 'registerMentionMenuRoute',
+    path: MENTION_MENU_ROUTE_PATH,
+    resolved,
+    discover,
+    logger,
+    serialize: serializeMentionMenu,
+  })
+}
+
+/**
+ * Shared registration skeleton for both read-only API routes: argument
+ * validation under the public wrapper's name, discovery defaulting, and one
+ * exact-path WebResourceRoute whose disposer the caller owns.
+ */
+function registerApiRoute(hostCtx, { functionName, path, resolved, discover, logger, serialize }) {
   if (hostCtx === null || typeof hostCtx !== 'object' || typeof hostCtx.webServer?.register !== 'function') {
     throw pluginError(
-      `dsh-experts: registerTeamsRoute requires a context carrying webServer.register (got ${typeof hostCtx})`,
+      `dsh-experts: ${functionName} requires a context carrying webServer.register (got ${typeof hostCtx})`,
       'INVALID_CONFIG',
     )
   }
   if (resolved === null || typeof resolved !== 'object') {
-    throw pluginError('dsh-experts: registerTeamsRoute requires a resolved config object', 'INVALID_CONFIG')
+    throw pluginError(`dsh-experts: ${functionName} requires a resolved config object`, 'INVALID_CONFIG')
   }
   const listTeams = typeof discover === 'function' ? discover : async (options = {}) => discoverTeams(resolved, options)
 
   const dispose = hostCtx.webServer.register({
     kind: 'exact',
-    path: TEAMS_ROUTE_PATH,
-    resource: (request) => teamsResource(request, resolved, listTeams, logger),
+    path,
+    resource: (request) => apiResource(request, {
+      path,
+      discover: listTeams,
+      logger,
+      serialize: (candidates, complete) => serialize(resolved, candidates, complete),
+    }),
   })
   return typeof dispose === 'function' ? dispose : () => {}
 }
 
-/** Resource handler: answer GET/HEAD with the roster JSON, fail loud otherwise. */
-async function teamsResource(request, resolved, discover, logger) {
+/** Shared resource handler: serializer JSON on GET/HEAD, fail loud otherwise. */
+async function apiResource(request, { path, discover, logger, serialize }) {
   const method = request?.method ?? 'GET'
   if (method !== 'GET' && method !== 'HEAD') {
     return jsonResponse(405, {
-      error: { code: 'METHOD_NOT_ALLOWED', message: `only GET/HEAD is supported on ${TEAMS_ROUTE_PATH}` },
+      error: { code: 'METHOD_NOT_ALLOWED', message: `only GET/HEAD is supported on ${path}` },
     }, { allow: 'GET, HEAD' })
   }
 
@@ -85,7 +144,7 @@ async function teamsResource(request, resolved, discover, logger) {
     // per-request scoping, and silently ignoring one would hide caller bugs.
     const url = new URL(request.url)
     if (url.search !== '') {
-      return jsonResponse(400, { error: { code: 'BAD_REQUEST', message: `${TEAMS_ROUTE_PATH} takes no query parameters` } })
+      return jsonResponse(400, { error: { code: 'BAD_REQUEST', message: `${path} takes no query parameters` } })
     }
   } catch (error) {
     return jsonResponse(400, { error: { code: 'BAD_REQUEST', message: `unreadable request URL: ${String(error?.message ?? error)}` } })
@@ -99,13 +158,13 @@ async function teamsResource(request, resolved, discover, logger) {
     if (!Array.isArray(candidates)) {
       throw pluginError('dsh-experts: discovery returned neither a candidate list nor an observation', 'DISCOVERY_FAILED')
     }
-    const payload = serializeTeams(resolved, candidates, Array.isArray(result) ? true : result.complete !== false)
+    const payload = serialize(candidates, Array.isArray(result) ? true : result.complete !== false)
     if (method === 'HEAD') return new Response(null, { status: 200, headers: { ...JSON_HEADERS } })
     return jsonResponse(200, payload)
   } catch (error) {
     const code = typeof error?.code === 'string' ? error.code : 'DISCOVERY_FAILED'
     const message = String(error?.message ?? error)
-    logger?.warn?.(`dsh-experts: ${TEAMS_ROUTE_PATH} failed: ${message}`)
+    logger?.warn?.(`dsh-experts: ${path} failed: ${message}`)
     return jsonResponse(500, { error: { code, message } })
   }
 }
@@ -115,9 +174,14 @@ function serializeTeams(resolved, candidates, complete) {
   const teams = []
   for (const candidate of candidates) {
     const metadata = candidate?.metadata
-    if (metadata?.team === undefined || !Array.isArray(metadata.expertRoster)) {
+    if (
+      metadata?.team === undefined
+      || !Array.isArray(metadata.expertRoster)
+      || !Array.isArray(metadata.escalations)
+      || (metadata.reportLanguage !== 'zh' && metadata.reportLanguage !== 'en')
+    ) {
       throw pluginError(
-        `dsh-experts: candidate ${JSON.stringify(candidate?.name)} is missing metadata.expertRoster; candidates are borrowed from this provider only`,
+        `dsh-experts: candidate ${JSON.stringify(candidate?.name)} is missing panel metadata (expertRoster/escalations/reportLanguage); candidates are borrowed from this provider only`,
         'INVALID_CONFIG',
       )
     }
@@ -136,11 +200,84 @@ function serializeTeams(resolved, candidates, complete) {
         ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
         card: expert.card,
       })),
+      // M7-1b detail-view fields (strict: provider always emits them):
+      escalations: metadata.escalations,
+      reportLanguage: metadata.reportLanguage,
+      // Optional manifest features stay optional in the payload:
+      ...(metadata.knowledge?.mcp?.server === undefined
+        ? {}
+        : { knowledge: { mcp: { server: metadata.knowledge.mcp.server } } }),
+      ...(typeof metadata.teamProse === 'string' && metadata.teamProse !== ''
+        ? { teamProse: metadata.teamProse }
+        : {}),
     })
   }
   return {
     provider: resolved.providerName,
     teams,
+    ...(complete === false ? { complete: false } : {}),
+  }
+}
+
+/**
+ * Project the engine's skill candidates onto the composer '@' menu payload.
+ *
+ * Team entries keep the dropdown dumb: `name` (team id) is both the pick
+ * payload and an always-present engine lexicon term; `label` is the
+ * coordinator persona card title (`# 专家：lead（演示负责人）` → `演示负责人`)
+ * via the same CARD_TITLE extraction the pre-step lexicon uses; `search` is a
+ * precomputed lowercase haystack. The lexicon mirrors buildLexicon output —
+ * including config aliases/extra terms — so draft decoration matches the
+ * terms the host actually claims.
+ */
+function serializeMentionMenu(resolved, candidates, complete) {
+  const pairs = []
+  for (const candidate of candidates) {
+    const metadata = candidate?.metadata
+    if (
+      typeof metadata?.team !== 'string'
+      || metadata.team === ''
+      || !Array.isArray(metadata.expertRoster)
+      || typeof metadata.coordinator !== 'string'
+      || metadata.coordinator === ''
+    ) {
+      throw pluginError(
+        `dsh-experts: candidate ${JSON.stringify(candidate?.name)} is missing mention-menu metadata (team/expertRoster/coordinator); candidates are borrowed from this provider only`,
+        'INVALID_CONFIG',
+      )
+    }
+    pairs.push({ candidate, definition: extractTeamDefinition(candidate) })
+  }
+
+  const teams = pairs.map(({ candidate, definition }) => {
+    const coordinator = definition.experts.find((expert) => expert.id === candidate.metadata.coordinator)
+    const haystack = [
+      definition.skillName,
+      definition.team,
+      candidate.description,
+      ...(candidate.whenToUse === undefined ? [] : [candidate.whenToUse]),
+      ...definition.experts.map((expert) => expert.id),
+      ...definition.experts.flatMap((expert) => (expert.cardTitle === undefined ? [] : [expert.cardTitle])),
+    ]
+    return {
+      name: definition.team,
+      ...(coordinator?.cardTitle === undefined ? {} : { label: coordinator.cardTitle }),
+      description: candidate.description,
+      search: haystack.join(' ').toLowerCase(),
+    }
+  })
+
+  const definitions = pairs.map((pair) => pair.definition)
+  const aliases = toLexiconAliases({
+    extraTerms: resolved.mentionExtraTerms,
+    aliasMap: resolved.mentionAliases,
+    definitions,
+  })
+  const lexicon = buildLexicon(definitions, aliases, resolved.mentionArbitration)
+  return {
+    provider: resolved.providerName,
+    teams,
+    lexicon: lexicon.map((entry) => entry.text),
     ...(complete === false ? { complete: false } : {}),
   }
 }

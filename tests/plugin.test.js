@@ -79,18 +79,22 @@ describe('apply (plugin entry)', () => {
     assert.ok(listeners.some((l) => l.event === 'session/event'))
   })
 
-  it('apply wires the M7-1 panel bridge on the optional webServer service', () => {
+  it('apply wires the panel and mention-menu bridges on the optional webServer service', () => {
     const { ctx, injections } = fakeContext()
     apply(ctx, { wikiEnabled: false })
     const wired = injections.find((i) => Array.isArray(i.serviceNames) && i.serviceNames.includes('webServer'))
     assert.notEqual(wired, undefined, 'apply must inject on the optional webServer service')
 
-    // Simulate the service resolving: the nested callback registers the route.
+    // Simulate the service resolving: the nested callback registers both
+    // read-only routes (roster panel + composer '@' mention menu).
     const routes = []
     wired.callback({ webServer: { register(route) { routes.push(route); return () => {} } } })
     assert.deepEqual(
       routes.map((r) => ({ kind: r.kind, path: r.path })),
-      [{ kind: 'exact', path: '/api/dsh-experts/teams' }],
+      [
+        { kind: 'exact', path: '/api/dsh-experts/teams' },
+        { kind: 'exact', path: '/api/dsh-experts/mention-menu' },
+      ],
     )
   })
 

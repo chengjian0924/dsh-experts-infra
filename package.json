@@ -15,6 +15,8 @@
     "teams",
     "templates",
     "scripts",
+    "locale/*.json",
+    "icon.svg",
     "client.js",
     "cordis.patch.yml",
     "README.md",
@@ -25,6 +27,8 @@
   "exports": {
     ".": "./src/index.js",
     "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
@@ -44,7 +48,8 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-client-locale"
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-input-trigger"
       ]
     }
   },

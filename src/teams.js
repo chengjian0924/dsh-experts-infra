@@ -131,7 +131,6 @@ export function dedupeBundledTeams(scanned) {
 }
 
 function toCandidate(resolved, manifest, source, rank) {
-  const coordinator = manifest.experts.find((expert) => expert.role === 'coordinator')
   return {
     name: `experts-${manifest.name}`,
     description: manifest.description,
@@ -143,20 +142,41 @@ function toCandidate(resolved, manifest, source, rank) {
     rank,
     locator: { teamDir: manifest.teamDir, source, rank },
     path: join(manifest.teamDir, 'team.json'),
-    metadata: {
-      team: manifest.name,
-      workflow: manifest.workflow,
-      coordinator: coordinator.id,
-      experts: manifest.experts.map((expert) => expert.id),
-      expertRoster: manifest.experts.map((expert) => ({
-        id: expert.id,
-        role: expert.role,
-        card: manifest.cards.get(expert.id),
-        // M5-2 audit prerequisite: the hint the lead is expected to pass to
-        // subagent. Additive field; absent stays absent for old consumers.
-        ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
-      })),
-    },
+    metadata: candidateMetadata(manifest),
+  }
+}
+
+/**
+ * Candidate metadata shared by list() and get(): everything skill consumers
+ * (mention layer, modelhint audit, web panel) need beyond the definition body.
+ * Optional manifest features stay absent-on-absence for old consumers.
+ *
+ * M7-1b (2026-12-17): added escalations / reportLanguage / knowledge /
+ * teamProse as additive fields — the read-only panel detail view renders them.
+ */
+function candidateMetadata(manifest) {
+  const coordinator = manifest.experts.find((expert) => expert.role === 'coordinator')
+  return {
+    team: manifest.name,
+    workflow: manifest.workflow,
+    coordinator: coordinator.id,
+    experts: manifest.experts.map((expert) => expert.id),
+    expertRoster: manifest.experts.map((expert) => ({
+      id: expert.id,
+      role: expert.role,
+      card: manifest.cards.get(expert.id),
+      // M5-2 audit prerequisite: the hint the lead is expected to pass to
+      // subagent. Additive field; absent stays absent for old consumers.
+      ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
+    })),
+    // Structural fields (manifest always normalizes these):
+    escalations: manifest.escalations.map((esc) => ({ ...esc })),
+    reportLanguage: manifest.reportLanguage,
+    // Optional features (present only when the team declares them):
+    ...(manifest.knowledge?.mcp?.server === undefined
+      ? {}
+      : { knowledge: { mcp: { server: manifest.knowledge.mcp.server } } }),
+    ...(manifest.teamProse === '' ? {} : { teamProse: manifest.teamProse }),
   }
 }
 

@@ -54,6 +54,15 @@ function rosterCandidate() {
         { id: 'lead', role: 'coordinator', card: '# 测试专家卡片\n\n人设：测试用。\n', modelHint: 'deepseek-v4-pro' },
         { id: 'coder', role: 'specialist', card: '# 测试专家卡片\n\n人设：测试用。\n' },
       ],
+      // M7-1b detail-view fields (strict: provider always emits them):
+      escalations: [
+        { from: 'coder', to: 'lead', when: '实现方案存在安全隐患', priority: 'P1' },
+        { from: 'lead', to: 'coder', when: '需要返工', priority: 'P2' },
+      ],
+      reportLanguage: 'zh',
+      // Optional manifest features, present here for payload mapping:
+      knowledge: { mcp: { server: 'demo-kb' } },
+      teamProse: '# 团队约定\n\n测试团队约定正文。\n',
     },
   }
 }
@@ -103,6 +112,46 @@ test('GET answers the roster JSON with cards and coordinator', async (t) => {
   )
   assert.ok(team.experts[0].card.includes('测试专家卡片'))
   assert.equal('modelHint' in team.experts[1], false)
+  assert.deepEqual(team.escalations, rosterCandidate().metadata.escalations)
+  assert.equal(team.reportLanguage, 'zh')
+  assert.deepEqual(team.knowledge, { mcp: { server: 'demo-kb' } })
+  assert.equal(team.teamProse, '# 团队约定\n\n测试团队约定正文。\n')
+})
+
+test('GET omits optional detail keys the manifest did not declare', async (t) => {
+  const root = await tempDir()
+  t.after(() => cleanup(root))
+  const { hostCtx, routes } = fakeWebServer()
+  const candidate = rosterCandidate()
+  delete candidate.metadata.knowledge
+  delete candidate.metadata.teamProse
+  registerTeamsRoute(hostCtx, { resolved: testConfig(), discover: async () => [candidate] })
+
+  const team = (await bodyOf(await routes[0].resource(request({ method: 'GET' })))).teams[0]
+  assert.equal('knowledge' in team, false)
+  assert.equal('teamProse' in team, false)
+  assert.equal(Array.isArray(team.escalations), true)
+  assert.equal(team.reportLanguage, 'zh')
+})
+
+test('GET fails loud when a candidate lacks M7-1b detail metadata (红线 2)', async (t) => {
+  const root = await tempDir()
+  t.after(() => cleanup(root))
+  const { hostCtx, routes } = fakeWebServer()
+  const missing = rosterCandidate()
+  delete missing.metadata.escalations
+  const badLang = rosterCandidate()
+  badLang.metadata.reportLanguage = 'fr'
+  registerTeamsRoute(hostCtx, {
+    resolved: testConfig(),
+    discover: async () => [missing, badLang],
+  })
+
+  const response = await routes[0].resource(request({ method: 'GET' }))
+  assert.equal(response.status, 500)
+  const payload = await bodyOf(response)
+  assert.equal(payload.error.code, 'INVALID_CONFIG')
+  assert.ok(payload.error.message.includes('experts-demo-team'), payload.error.message)
 })
 
 test('GET rejects a query string: the bundled layer takes no scoping', async (t) => {

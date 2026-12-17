@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- M7-2 `@` 提及菜单（P3）：输入框键入 `@` 时宿主下拉框追加「dsh-experts」分组——
+  新增 `GET /api/dsh-experts/mention-menu` 路由（与面板共用 `registerApiRoute` 骨架，
+  载荷 `{teams:[{name,label,description,search}],lexicon}` 由 src/mention.js 同源纯函数
+  生成，菜单词条与 M1 pre-step 词典必然一致）；`client.js` 在 `inputTriggers` 服务注册
+  `trigger:'@'` source（候选分词过滤、10s TTL 单飞缓存、`warm` 预取、
+  `subscribeLexicon` 词条装饰、`onPick` 插入纯文本 `@<团队名> `），`dsh.client.inject`
+  追加 `@deepseek-ai/dsh-client-ui-input-trigger`。M1 认领语义不变：菜单只负责把
+  正确词条放进输入框。客户端 fetch 失败当次菜单静默为空（面板负责同路由 fail loud），
+  是唯一故意静默的失败面。测试 +9 例（tests/mentionmenu.test.js 载荷形状/别名镜像/
+  lexicon 一致性 + plugin.test.js 断言两条路由）；接点核查记入 docs/seams.md §13 S10。
+- M7-1b 面板重设计：`client.js` 组件结构从单页花名册改为「团队卡片网格 → 团队详情页」
+  两级视图——网格卡片含来源徽片（bundled）与工作流徽片（advice/review），搜索框按
+  团队名/描述/专家 id 命中过滤并在卡片上以徽片显示命中词（`/` 聚焦、`Esc` 逐级返回
+  详情→清搜索→失焦）；详情页展示花名册（主持/专家徽章、modelHint 徽片、人设卡摘要
+  与全文展开）、升级矩阵表（P0/P1/P2 按风险分色）、知识通道 MCP server、团队约定
+  原文与报告语言徽片。数据桥与 locale/slots/theme 接点不变（docs/seams.md §10 S8）。
+  新增 `docs/spikes/panel-preview.html` 本地视觉走查页（迷你 React shim + fetch 桩 +
+  合成演示团队 + njcb 手工快照，加载真实 client.js，非发布物）。全量测试 259 例全绿。
+- Plugin Manager 展示元数据：新增 `locale/zh.json` 与 `locale/en.json`（`meta.title`/
+  `meta.description`，详情文档回落包 README）与原创图标 `icon.svg`（36×36 三张人设卡：
+  中间较高的深蓝卡＋琥珀色头标＝lead/coordinator，两侧灰蓝卡＝specialist）；
+  `package.json` 新增 `./locale/*.json` 与 `./icon` 导出并加入 `files`。全量测试 257 例全绿。
 - P2 读端切换 mnemon（FR5 记忆召回）：`wikiSink=mnemon` 时技能 body 的 WIKI_READ_POLICY
   注入记忆召回纪律——lead 综合与派遣前调 `mnemon_recall`（`limit 3–6`，合法 store id 时
   `memoryBodyIds` 传 `["<store>"]`）检索 llmwiki 空间，命中条目按历史参考处理

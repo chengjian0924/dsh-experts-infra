@@ -1,5 +1,5 @@
 /**
- * dsh-experts — Web client module (M7-1 read-only expert panel).
+ * dsh-experts — Web client module (M7-1b read-only expert panel).
  *
  * Loaded by the host module table (the `dsh.client` section of package.json):
  * the lazy factory id equals the package name. React comes from the browser
@@ -12,17 +12,29 @@
  * - the `main` panel keyed `dsh-experts` rendering the roster served by
  *   src/web.js at GET /api/dsh-experts/teams.
  *
- * Rules honored (docs/seams.md M7-1 台账): host theme tokens only
+ * M7-1b (2026-12-17) redesign — overview/detail two-level UI, roster search,
+ * skeleton loading, escalation matrix, TEAM.md conventions, avatar stack.
+ * Interaction patterns borrowed from the community dsh-agency-agents panel
+ * (card grid + drill-down detail); all styling re-expressed with host theme
+ * tokens per the dsh-doc client-module rules.
+ *
+ * Rules honored (docs/seams.md M7-1/S10 台账): host theme tokens only
  * (--dsw-alias-*), every visible string through ctx.locale (zh/en inline),
  * effects owned by apply with disposers, no host client-package imports, no
  * DOM outside this component, fetch failure surfaces loudly with retry.
+ * The composer '@' team menu (inputTriggers source below) is the one
+ * deliberate exception to loud failure: the panel already owns error
+ * reporting for the same route, so a failed menu fetch just yields an empty
+ * list for that keystroke and is retried on the next '@'.
+ * Namespaced CSS classes carry only what inline styles cannot (hover,
+ * focus-visible, line-clamp, skeleton animation).
  */
 
 window.__ModuleLoader__.load({
   id: 'dsh-experts',
   factory(require) {
     const React = require('react')
-    const { createElement: h, Fragment, useEffect, useState } = React
+    const { createElement: h, Fragment, useEffect, useRef, useState } = React
 
     const NS = 'dsh-experts'
     const API_URL = '/api/dsh-experts/teams'
@@ -35,9 +47,15 @@ window.__ModuleLoader__.load({
       'panel.retry': '重试',
       'panel.refresh': '刷新',
       'panel.teamCount': '个团队',
+      'panel.expertCount': '位专家',
       'panel.noTeams': '暂未发现任何团队',
       'panel.noTeamsHint': '未发现任何内置团队：本面板只读取插件包内 teams/ 目录，请检查插件安装是否完整（或联系维护方）。',
+      'panel.noMatch': '没有匹配的团队',
+      'panel.noMatchHint': '换个关键词，或清空搜索查看全部团队。',
       'panel.incomplete': '扫描被中断，下方列表可能不完整。',
+      'panel.searchPlaceholder': '搜索团队、专家、职责…',
+      'panel.searchClear': '清除搜索',
+      'panel.searchHint': '按 / 聚焦搜索',
       'panel.workflow': '工作流',
       'panel.source': '来源',
       'panel.coordinator': '主持',
@@ -45,8 +63,26 @@ window.__ModuleLoader__.load({
       'panel.modelHint': '模型',
       'panel.expand': '展开人设卡',
       'panel.collapse': '收起',
-      'panel.cardTitle': '人设卡',
       'panel.badPayload': '接口响应格式不符',
+      'card.open': '查看团队详情',
+      'card.hit': '命中',
+      'detail.back': '返回列表',
+      'detail.roster': '花名册',
+      'detail.rosterEmpty': '本团队没有专家数据。',
+      'detail.escalation': '升级矩阵',
+      'detail.escEmpty': '本团队未声明升级路由（单专家或平铺协作）。',
+      'detail.conventions': '团队约定',
+      'detail.knowledge': '知识通道',
+      'detail.reportLanguage': '报告语言',
+      'detail.skill': '技能',
+      'detail.routes': '条升级路由',
+      'detail.from': '触发专家',
+      'detail.to': '升级到',
+      'detail.when': '条件',
+      'detail.priority': '优先级',
+      'detail.invoke': '在会话中 @提及团队名，或输入技能名 {skill} 即可派遣本团队。',
+      'lang.zh': '中文',
+      'lang.en': 'English',
     }
     const EN = {
       'panel.title': 'Expert Teams',
@@ -55,9 +91,15 @@ window.__ModuleLoader__.load({
       'panel.retry': 'Retry',
       'panel.refresh': 'Refresh',
       'panel.teamCount': 'team(s)',
+      'panel.expertCount': 'expert(s)',
       'panel.noTeams': 'No teams discovered',
       'panel.noTeamsHint': 'No bundled teams found: this panel only reads the plugin package teams/ directory. Check the plugin installation (or contact the maintainer).',
+      'panel.noMatch': 'No matching teams',
+      'panel.noMatchHint': 'Try different keywords, or clear the search to see all teams.',
       'panel.incomplete': 'The scan was interrupted; the list below may be incomplete.',
+      'panel.searchPlaceholder': 'Search teams, experts, roles…',
+      'panel.searchClear': 'Clear search',
+      'panel.searchHint': 'Press / to focus search',
       'panel.workflow': 'workflow',
       'panel.source': 'source',
       'panel.coordinator': 'lead',
@@ -65,12 +107,35 @@ window.__ModuleLoader__.load({
       'panel.modelHint': 'model',
       'panel.expand': 'Show persona card',
       'panel.collapse': 'Collapse',
-      'panel.cardTitle': 'Persona card',
       'panel.badPayload': 'unexpected response shape',
+      'card.open': 'View team details',
+      'card.hit': 'Matched',
+      'detail.back': 'Back to list',
+      'detail.roster': 'Roster',
+      'detail.rosterEmpty': 'No expert data for this team.',
+      'detail.escalation': 'Escalation matrix',
+      'detail.escEmpty': 'No escalation routes declared (single expert or flat collaboration).',
+      'detail.conventions': 'Team conventions',
+      'detail.knowledge': 'Knowledge channel',
+      'detail.reportLanguage': 'Report language',
+      'detail.skill': 'Skill',
+      'detail.routes': 'escalation route(s)',
+      'detail.from': 'From',
+      'detail.to': 'To',
+      'detail.when': 'When',
+      'detail.priority': 'Priority',
+      'detail.invoke': 'Mention the team name in the conversation, or type the skill name {skill} to dispatch it.',
+      'lang.zh': 'Chinese',
+      'lang.en': 'English',
     }
 
     // Live-bound translate; replaced by ctx.locale.bind(NS) in apply().
     let t = (key) => ZH[key] ?? key
+
+    /** t() with {placeholder} interpolation. */
+    function tfmt(key, vars) {
+      return t(key).replace(/\{(\w+)\}/g, (_, name) => (vars[name] === undefined ? `{${name}}` : String(vars[name])))
+    }
 
     // ---------- card text helpers (plain string ops, no markdown engine) ----------
     function cardTitle(card) {
@@ -89,15 +154,26 @@ window.__ModuleLoader__.load({
       return text.length > maxChars ? `${text.slice(0, maxChars).trimEnd()}…` : text
     }
 
+    /** Up to two uppercase initials from a kebab-case expert id. */
+    function initialsOf(id) {
+      if (typeof id !== 'string' || id === '') return '?'
+      return id.split('-').map((part) => part[0] ?? '').join('').slice(0, 2).toUpperCase() || '?'
+    }
+
     // ---------- shared styles (host tokens only) ----------
+    const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
     const PANEL = {
-      minHeight: '100%', boxSizing: 'border-box', padding: '16px 20px 40px',
+      minHeight: '100%', boxSizing: 'border-box',
       background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)',
       fontFamily: 'inherit', fontSize: 14, lineHeight: 1.6,
     }
-    const HEADER = {
+    const SHELL = { maxWidth: 920, margin: '0 auto', padding: '0 20px 40px' }
+    const TOOLBAR = {
+      position: 'sticky', top: 0, zIndex: 5,
       display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-      margin: '4px 0 16px',
+      padding: '12px 0 10px', marginBottom: 16,
+      background: 'var(--dsw-alias-bg-base)',
+      borderBottom: '1px solid var(--dsw-alias-border-l1)',
     }
     const TITLE = { margin: 0, fontSize: 17, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' }
     const MUTED = { color: 'var(--dsw-alias-label-secondary)', fontSize: 13 }
@@ -107,14 +183,33 @@ window.__ModuleLoader__.load({
       border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-2)',
       color: 'var(--dsw-alias-label-secondary)',
     }
+    const KBD = {
+      fontSize: 10.5, lineHeight: '15px', padding: '0 5px', borderRadius: 4,
+      border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-2)',
+      color: 'var(--dsw-alias-label-secondary)', fontFamily: MONO_FONT,
+    }
     const BUTTON = {
       cursor: 'pointer', fontSize: 12, padding: '4px 10px', borderRadius: 6,
       border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-layer-1)',
       color: 'var(--dsw-alias-label-primary)', fontFamily: 'inherit',
     }
+    const LINK_BUTTON = {
+      cursor: 'pointer', border: 'none', background: 'none', padding: 0,
+      color: 'var(--dsw-alias-brand-primary)', fontSize: 12, fontFamily: 'inherit',
+    }
+    const SEARCH = {
+      display: 'flex', alignItems: 'center', gap: 6, width: 250, maxWidth: '100%',
+      border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8,
+      background: 'var(--dsw-alias-bg-layer-1)', padding: '3px 8px',
+    }
     const TEAM_CARD = {
+      display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer',
       border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
-      background: 'var(--dsw-alias-bg-layer-1)', padding: '14px 16px', marginBottom: 16,
+      background: 'var(--dsw-alias-bg-layer-1)', padding: '14px 16px',
+      fontFamily: 'inherit', fontSize: 'inherit', lineHeight: 'inherit', color: 'inherit',
+    }
+    const GRID = {
+      display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 12,
     }
     const EXPERT_ROW = { borderTop: '1px solid var(--dsw-alias-border-l1)', marginTop: 12, paddingTop: 12 }
     const CARD_BLOCK = {
@@ -128,12 +223,23 @@ window.__ModuleLoader__.load({
     }
     const ERROR_TEXT = { color: 'var(--dsw-alias-state-error-primary)', margin: '0 0 10px' }
     const WARN_TEXT = { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 13, margin: '0 0 12px' }
-    const LINK_BUTTON = {
-      cursor: 'pointer', border: 'none', background: 'none', padding: 0,
-      color: 'var(--dsw-alias-brand-primary)', fontSize: 12, fontFamily: 'inherit',
-    }
 
-    // ---------- components ----------
+    // ---------- namespaced CSS (hover/focus/clamp/animation only) ----------
+    const CSS = [
+      '@keyframes dsh-experts-pulse{0%,100%{opacity:.45}50%{opacity:1}}',
+      '.dsh-experts-skel{animation:dsh-experts-pulse 1.15s ease-in-out infinite}',
+      '.dsh-experts-clamp1{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}',
+      '.dsh-experts-clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+      '.dsh-experts-card{transition:transform .12s ease,border-color .12s ease,box-shadow .12s ease}',
+      '.dsh-experts-card:hover{border-color:var(--dsw-alias-border-l2);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,.08)}',
+      '.dsh-experts-card:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+      '.dsh-experts-input:focus-within{border-color:var(--dsw-alias-brand-primary)}',
+      '.dsh-experts-input input::placeholder{color:var(--dsw-alias-label-secondary)}',
+      '.dsh-experts-btn:focus-visible,.dsh-experts-link:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+      '.dsh-experts-roster > .dsh-experts-row:first-child{border-top:none;margin-top:0;padding-top:0}',
+    ].join('\n')
+
+    // ---------- glyphs ----------
     function SidebarIcon(owner = {}) {
       const size = Number(owner.size) > 0 ? Number(owner.size) : 24
       const active = owner.active === true
@@ -147,53 +253,356 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Three stacked persona cards, the middle one brand-highlighted. */
+    function TeamGlyph({ size = 24 }) {
+      const height = Math.round(size * 0.9)
+      return h('svg', { viewBox: '0 0 36 32', width: size, height, 'aria-hidden': 'true', style: { flexShrink: 0, display: 'block' } },
+        h('rect', { x: 3, y: 11, width: 9, height: 18, rx: 2, fill: 'var(--dsw-alias-bg-layer-2)', stroke: 'var(--dsw-alias-border-l1)', strokeWidth: 1.5 }),
+        h('rect', { x: 24, y: 11, width: 9, height: 18, rx: 2, fill: 'var(--dsw-alias-bg-layer-2)', stroke: 'var(--dsw-alias-border-l1)', strokeWidth: 1.5 }),
+        h('rect', { x: 13.5, y: 5, width: 9, height: 24, rx: 2, fill: 'var(--dsw-alias-brand-primary)', opacity: 0.92 }),
+      )
+    }
+
+    /** Small status glyphs for the empty / no-match / error notices. */
+    function NoticeGlyph({ kind }) {
+      const color = kind === 'error' ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)'
+      const stroke = { fill: 'none', stroke: color, strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' }
+      return h('svg', { viewBox: '0 0 24 24', width: 30, height: 30, 'aria-hidden': 'true', style: { display: 'block', margin: '0 auto' } },
+        kind === 'error'
+          ? h('path', { d: 'M12 4 21 19.5 H3 Z', ...stroke })
+          : kind === 'nomatch'
+            ? h('path', { d: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Z M15.5 15.5 20 20 M4 20 20 4', ...stroke })
+            : h('circle', { cx: 12, cy: 12, r: 9, ...stroke, strokeDasharray: '3 3' }),
+        kind === 'error' ? h('path', { d: 'M12 10v4.5 M12 17.2v.1', ...stroke }) : null,
+      )
+    }
+
+    // ---------- small pieces ----------
+    function AvatarStack({ experts }) {
+      const list = Array.isArray(experts) ? experts : []
+      if (list.length === 0) return null
+      const shown = list.slice(0, 5)
+      const rest = list.length - shown.length
+      const base = {
+        width: 24, height: 24, borderRadius: 999, display: 'flex', alignItems: 'center',
+        justifyContent: 'center', fontSize: 10.5, fontWeight: 600, flexShrink: 0,
+        boxSizing: 'border-box', border: '2px solid var(--dsw-alias-bg-layer-1)',
+      }
+      const title = list.map((expert) => expert?.id).filter(Boolean).join(' · ')
+      return h('div', { style: { display: 'flex', alignItems: 'center' }, title },
+        shown.map((expert, index) => h('span', {
+          key: expert?.id ?? index,
+          style: {
+            ...base, ...(index === 0 ? {} : { marginLeft: -6 }),
+            ...(expert?.role === 'coordinator'
+              ? { background: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-bg-base)' }
+              : { background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)' }),
+          },
+        }, initialsOf(expert?.id))),
+        rest > 0 ? h('span', { style: { ...base, marginLeft: -6, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)' } }, `+${rest}`) : null,
+      )
+    }
+
+    const PRIORITY_COLORS = {
+      P0: 'var(--dsw-alias-state-error-primary)',
+      P1: 'var(--dsw-alias-state-warn-primary)',
+      P2: 'var(--dsw-alias-brand-primary)',
+    }
+
+    function PriorityBadge({ priority }) {
+      const color = PRIORITY_COLORS[priority] ?? 'var(--dsw-alias-label-secondary)'
+      return h('span', {
+        style: {
+          display: 'inline-block', fontSize: 10.5, fontWeight: 600, lineHeight: '16px',
+          padding: '1px 8px', borderRadius: 999, whiteSpace: 'nowrap',
+          border: `1px solid ${color}`, color,
+        },
+      }, String(priority))
+    }
+
+    function SearchIcon() {
+      const stroke = { fill: 'none', stroke: 'var(--dsw-alias-label-secondary)', strokeWidth: 1.7, strokeLinecap: 'round' }
+      return h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': 'true', style: { flexShrink: 0, display: 'block' } },
+        h('circle', { cx: 6.8, cy: 6.8, r: 4.6, ...stroke }),
+        h('path', { d: 'M10.4 10.4 14 14', ...stroke }),
+      )
+    }
+
+    function SearchBox({ query, onQuery, inputRef }) {
+      return h('div', { className: 'dsh-experts-input', style: SEARCH },
+        h(SearchIcon),
+        h('input', {
+          ref: inputRef, type: 'text', value: query,
+          placeholder: t('panel.searchPlaceholder'), 'aria-label': t('panel.searchPlaceholder'),
+          onChange: (event) => onQuery(event.target.value),
+          style: {
+            flex: 1, minWidth: 0, border: 'none', outline: 'none', background: 'transparent',
+            color: 'var(--dsw-alias-label-primary)', fontFamily: 'inherit', fontSize: 13,
+          },
+        }),
+        query === '' ? null : h('button', {
+          type: 'button', className: 'dsh-experts-link', style: { ...LINK_BUTTON, fontSize: 14, lineHeight: 1 },
+          'aria-label': t('panel.searchClear'), onClick: () => onQuery(''),
+        }, '×'),
+        h('kbd', { style: KBD, title: t('panel.searchHint'), 'aria-hidden': 'true' }, '/'),
+      )
+    }
+
+    function Toolbar({ stats, query, onQuery, onReload, inputRef }) {
+      return h('div', { style: TOOLBAR },
+        h('h1', { style: TITLE }, t('panel.title')),
+        stats === null ? null : h('span', { style: { ...MUTED, fontSize: 12.5 } }, stats),
+        h('div', { style: { flex: 1 } }),
+        h(SearchBox, { query, onQuery, inputRef }),
+        h('button', { type: 'button', className: 'dsh-experts-btn', style: BUTTON, onClick: onReload }, t('panel.refresh')),
+      )
+    }
+
+    function SkeletonGrid() {
+      return h('div', { role: 'status', 'aria-label': t('panel.loading'), style: GRID },
+        Array.from({ length: 6 }, (_, index) => h('div', {
+          key: index, className: 'dsh-experts-skel',
+          style: {
+            height: 152, borderRadius: 10,
+            background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l1)',
+          },
+        })),
+      )
+    }
+
+    function NoticeBox({ kind, title, hint, action }) {
+      return h('div', { style: { ...STATUS_BOX, textAlign: 'center', padding: '30px 20px' } },
+        h(NoticeGlyph, { kind }),
+        h('h2', { style: { margin: '12px 0 0', fontSize: 14.5, fontWeight: 600 } }, title),
+        hint === undefined ? null
+          : h('p', { style: { ...MUTED, margin: '6px auto 0', maxWidth: 420, fontSize: 12.5 } }, hint),
+        action === undefined ? null : h('div', { style: { marginTop: 14 } }, action),
+      )
+    }
+
+    // ---------- roster (detail view) ----------
     function ExpertRow({ expert }) {
       const [expanded, setExpanded] = useState(false)
       const isLead = expert.role === 'coordinator'
-      const roleChip = {
-        ...CHIP,
-        ...(isLead
-          ? { color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' }
-          : {}),
-      }
       const title = cardTitle(expert.card)
-      return h('div', { style: EXPERT_ROW },
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-          h('strong', { style: { fontSize: 13.5 } }, expert.id),
-          h('span', { style: roleChip }, isLead ? t('panel.coordinator') : t('panel.specialist')),
-          title === '' ? null : h('span', { style: MUTED }, title),
-          expert.modelHint === undefined ? null
-            : h('span', { style: CHIP }, `${t('panel.modelHint')}: ${expert.modelHint}`),
+      const excerpt = personaExcerpt(expert.card)
+      const avatar = {
+        width: 28, height: 28, borderRadius: 999, flexShrink: 0,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        fontSize: 11, fontWeight: 600,
+        ...(isLead
+          ? { background: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-bg-base)' }
+          : {
+            background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)',
+            border: '1px solid var(--dsw-alias-border-l1)',
+          }),
+      }
+      return h('div', { className: 'dsh-experts-row', style: EXPERT_ROW },
+        h('div', { style: { display: 'flex', gap: 10, alignItems: 'flex-start' } },
+          h('span', { style: avatar, 'aria-hidden': 'true' }, initialsOf(expert.id)),
+          h('div', { style: { flex: 1, minWidth: 0 } },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+              h('strong', { style: { fontSize: 13.5, fontFamily: MONO_FONT } }, expert.id),
+              h('span', {
+                style: isLead
+                  ? { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' }
+                  : CHIP,
+              }, isLead ? t('panel.coordinator') : t('panel.specialist')),
+              title === '' ? null : h('span', { style: MUTED }, title),
+              expert.modelHint === undefined ? null
+                : h('span', { style: CHIP }, `${t('panel.modelHint')}: ${expert.modelHint}`),
+            ),
+            excerpt === '' ? null : h('p', { style: { ...MUTED, margin: '6px 0 0' } }, excerpt),
+            h('button', {
+              type: 'button', className: 'dsh-experts-link', style: { ...LINK_BUTTON, marginTop: 6 },
+              onClick: () => setExpanded((value) => !value), 'aria-expanded': expanded,
+            }, expanded ? t('panel.collapse') : t('panel.expand')),
+            expanded ? h('pre', { style: CARD_BLOCK }, expert.card ?? '') : null,
+          ),
         ),
-        h('p', { style: { ...MUTED, margin: '6px 0 0' } }, personaExcerpt(expert.card)),
-        h('button', {
-          type: 'button', style: { ...LINK_BUTTON, marginTop: 6 },
-          onClick: () => setExpanded((value) => !value),
-          'aria-expanded': expanded,
-        }, expanded ? t('panel.collapse') : t('panel.expand')),
-        expanded ? h('pre', { style: CARD_BLOCK }, expert.card ?? '') : null,
       )
     }
 
-    function TeamCard({ team }) {
-      return h('section', { style: TEAM_CARD },
-        h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' } },
-          h('h2', { style: { margin: 0, fontSize: 15, fontWeight: 600 } }, team.team),
+    function EscalationTable({ escalations }) {
+      const rows = Array.isArray(escalations) ? escalations : []
+      if (rows.length === 0) {
+        return h('p', { style: { ...MUTED, margin: 0 } }, t('detail.escEmpty'))
+      }
+      const th = {
+        textAlign: 'left', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)',
+        fontSize: 12, padding: '6px 12px 6px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)',
+      }
+      const td = {
+        padding: '8px 12px 8px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)',
+        fontSize: 12.5, verticalAlign: 'top',
+      }
+      const mono = { fontFamily: MONO_FONT, fontSize: 12 }
+      return h('div', { style: { overflowX: 'auto' } },
+        h('table', { style: { width: '100%', borderCollapse: 'collapse' } },
+          h('thead', null, h('tr', null,
+            h('th', { style: th }, t('detail.from')),
+            h('th', { style: th }, t('detail.to')),
+            h('th', { style: th }, t('detail.when')),
+            h('th', { style: th }, t('detail.priority')),
+          )),
+          h('tbody', null, rows.map((row, index) => h('tr', { key: `${row?.from}-${row?.to}-${index}` },
+            h('td', { style: { ...td, ...mono } }, String(row?.from ?? '?')),
+            h('td', { style: { ...td, ...mono } }, String(row?.to ?? '?')),
+            h('td', { style: td }, String(row?.when ?? '')),
+            h('td', { style: td }, row?.priority === undefined ? '?' : h(PriorityBadge, { priority: row.priority })),
+          ))),
+        ),
+      )
+    }
+
+    const SECTION_HEAD = {
+      margin: '24px 0 10px', fontSize: 13.5, fontWeight: 600,
+      color: 'var(--dsw-alias-label-primary)',
+    }
+    const CHIP_ROW = { display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0 0' }
+    const OK_CHIP = {
+      color: 'var(--dsw-alias-state-success-primary)',
+      borderColor: 'var(--dsw-alias-state-success-primary)',
+    }
+
+    function TeamDetail({ team, onBack }) {
+      const experts = Array.isArray(team.experts) ? team.experts : []
+      const escalations = Array.isArray(team.escalations) ? team.escalations : []
+      return h('div', null,
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, margin: '2px 0 16px' } },
+          h('button', {
+            type: 'button', className: 'dsh-experts-btn', style: BUTTON, onClick: onBack,
+            'aria-keyshortcuts': 'Escape',
+          }, `← ${t('detail.back')}`),
+          h('kbd', { style: KBD, 'aria-hidden': 'true', title: t('detail.back') }, 'Esc'),
+        ),
+        h('div', { style: { display: 'flex', gap: 12, alignItems: 'flex-start' } },
+          h(TeamGlyph, { size: 34 }),
+          h('div', { style: { flex: 1, minWidth: 0 } },
+            h('h1', { style: { margin: 0, fontSize: 19, fontWeight: 600, wordBreak: 'break-word' } }, team.team),
+            team.description === undefined || team.description === ''
+              ? null
+              : h('p', { style: { margin: '6px 0 0', color: 'var(--dsw-alias-label-secondary)', fontSize: 13.5 } }, team.description),
+          ),
+        ),
+        h('div', { style: CHIP_ROW },
           h('span', { style: CHIP }, `${t('panel.workflow')}: ${team.workflow ?? '?'}`),
+          team.skillName === undefined ? null : h('span', { style: CHIP }, `${t('detail.skill')}: ${team.skillName}`),
           team.source === undefined ? null : h('span', { style: CHIP }, `${t('panel.source')}: ${team.source}`),
+          typeof team.rank === 'number' ? h('span', { style: CHIP }, `rank ${team.rank}`) : null,
+          team.reportLanguage === undefined ? null
+            : h('span', { style: { ...CHIP, ...OK_CHIP } }, `${t('detail.reportLanguage')}: ${t(`lang.${team.reportLanguage}`)}`),
+          team.knowledge?.mcp?.server === undefined ? null
+            : h('span', { style: { ...CHIP, ...OK_CHIP } }, `${t('detail.knowledge')}: ${team.knowledge.mcp.server}`),
         ),
-        h('p', { style: { ...MUTED, margin: '8px 0 0' } }, team.description ?? ''),
         team.whenToUse === undefined ? null
-          : h('p', { style: { ...MUTED, margin: '6px 0 0', fontStyle: 'italic' } }, `${team.whenToUse}`),
-        h('div', { style: { marginTop: 14 } },
-          (team.experts ?? []).map((expert) => h(ExpertRow, { key: expert.id, expert })),
+          : h('p', { style: { ...MUTED, margin: '10px 0 0', fontStyle: 'italic' } }, team.whenToUse),
+        h('p', { style: { ...MUTED, margin: '10px 0 0', fontSize: 12.5 } },
+          `${experts.length} ${t('panel.expertCount')}`
+          + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')
+          + ` · ${t('panel.coordinator')}: ${team.coordinator ?? '?'}`),
+        h('h3', { style: SECTION_HEAD }, t('detail.roster')),
+        experts.length === 0
+          ? h('p', { style: { ...MUTED, margin: 0 } }, t('detail.rosterEmpty'))
+          : h('div', { className: 'dsh-experts-roster' },
+            experts.map((expert) => h(ExpertRow, { key: expert.id, expert }))),
+        h('h3', { style: SECTION_HEAD }, t('detail.escalation')),
+        h(EscalationTable, { escalations }),
+        team.teamProse === undefined || team.teamProse === '' ? null : h(Fragment, null,
+          h('h3', { style: SECTION_HEAD }, t('detail.conventions')),
+          h('pre', { style: CARD_BLOCK }, team.teamProse),
+        ),
+        team.skillName === undefined ? null
+          : h('p', { style: { ...MUTED, fontSize: 12, margin: '18px 0 0' } }, tfmt('detail.invoke', { skill: team.skillName })),
+      )
+    }
+
+    // ---------- overview ----------
+    function TeamCard({ team, matchedExpertIds, onOpen }) {
+      const experts = Array.isArray(team.experts) ? team.experts : []
+      const escalations = Array.isArray(team.escalations) ? team.escalations : []
+      return h('button', {
+        type: 'button', className: 'dsh-experts-card', style: TEAM_CARD, onClick: onOpen,
+        'aria-label': `${t('card.open')}: ${team.team}`,
+      },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
+          h(TeamGlyph, { size: 24 }),
+          h('span', {
+            style: {
+              flex: 1, minWidth: 0, fontSize: 15, fontWeight: 600,
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            },
+          }, team.team),
+          h('span', { style: CHIP }, team.workflow ?? '?'),
+        ),
+        h('p', {
+          className: 'dsh-experts-clamp2', style: { ...MUTED, margin: '8px 0 0' },
+          title: typeof team.description === 'string' ? team.description : undefined,
+        }, team.description ?? ''),
+        team.whenToUse === undefined ? null : h('p', {
+          className: 'dsh-experts-clamp1', style: { ...MUTED, margin: '6px 0 0', fontStyle: 'italic' },
+          title: team.whenToUse,
+        }, team.whenToUse),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 12 } },
+          h(AvatarStack, { experts }),
+          h('span', { style: { ...MUTED, fontSize: 12, minWidth: 0 } },
+            `${experts.length} ${t('panel.expertCount')}`
+            + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')),
+        ),
+        matchedExpertIds.length === 0 ? null : h('div', {
+          style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 },
+        },
+          matchedExpertIds.map((id) => h('span', {
+            key: id,
+            style: { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' },
+          }, `${t('card.hit')}: ${id}`)),
         ),
       )
     }
 
+    // ---------- search ----------
+    function buildIndex(teams) {
+      return (Array.isArray(teams) ? teams : []).map((team) => {
+        const experts = (Array.isArray(team?.experts) ? team.experts : []).map((expert) => ({
+          id: expert?.id,
+          hay: [
+            String(expert?.id ?? ''), String(expert?.role ?? ''),
+            typeof expert?.card === 'string' ? expert.card : '',
+          ].join('\n').toLowerCase(),
+        }))
+        return {
+          team,
+          teamText: [
+            String(team?.team ?? ''), String(team?.skillName ?? ''),
+            String(team?.description ?? ''), String(team?.whenToUse ?? ''),
+            String(team?.workflow ?? ''), String(team?.knowledge?.mcp?.server ?? ''),
+            typeof team?.teamProse === 'string' ? team.teamProse : '',
+          ].join('\n').toLowerCase(),
+          experts,
+        }
+      })
+    }
+
+    /** A team matches when every token hits the team text, or at least one
+     *  expert's haystack; matched expert ids surface as hit chips. */
+    function matchEntry(entry, tokens) {
+      if (tokens.length === 0) return { matched: true, expertIds: [] }
+      const teamHit = tokens.every((token) => entry.teamText.includes(token))
+      const expertHits = entry.experts.filter((expert) => tokens.every((token) => expert.hay.includes(token)))
+      return { matched: teamHit || expertHits.length > 0, expertIds: expertHits.map((expert) => expert.id) }
+    }
+
+    // ---------- root ----------
     function ExpertsPanel() {
       const [state, setState] = useState({ phase: 'loading' })
       const [reloadKey, setReloadKey] = useState(0)
+      const [query, setQuery] = useState('')
+      const [view, setView] = useState({ mode: 'overview' })
+      const inputRef = useRef(null)
+      const viewRef = useRef(view)
+      const queryRef = useRef(query)
+      viewRef.current = view
+      queryRef.current = query
 
       useEffect(() => {
         const controller = new AbortController()
@@ -214,7 +623,11 @@ window.__ModuleLoader__.load({
             if (data === null || typeof data !== 'object' || !Array.isArray(data.teams)) {
               throw new Error(`${t('panel.badPayload')}: ${JSON.stringify(data).slice(0, 160)}`)
             }
-            setState({ phase: 'ready', data })
+            if (!data.teams.every((team) => team !== null && typeof team === 'object'
+              && typeof team.team === 'string' && Array.isArray(team.experts))) {
+              throw new Error(`${t('panel.badPayload')}: team entry shape`)
+            }
+            setState({ phase: 'ready', data, index: buildIndex(data.teams) })
           })
           .catch((error) => {
             if (error?.name === 'AbortError') return
@@ -223,42 +636,212 @@ window.__ModuleLoader__.load({
         return () => controller.abort()
       }, [reloadKey])
 
-      const reload = () => setReloadKey((value) => value + 1)
+      // If a refresh removed the team being inspected, fall back to the list.
+      useEffect(() => {
+        if (state.phase === 'ready' && view.mode === 'detail'
+          && !state.index.some((entry) => entry.team.team === view.teamId)) {
+          setView({ mode: 'overview' })
+        }
+      }, [state, view])
 
-      if (state.phase === 'loading') {
-        return h('div', { style: PANEL }, h('p', { style: MUTED }, t('panel.loading')))
+      // '/' focuses search; Escape walks back detail → query → blur.
+      useEffect(() => {
+        const onKey = (event) => {
+          if (event.defaultPrevented) return
+          const typing = document.activeElement instanceof HTMLInputElement
+            || document.activeElement instanceof HTMLTextAreaElement
+          if (event.key === '/' && !typing) {
+            event.preventDefault()
+            inputRef.current?.focus()
+            return
+          }
+          if (event.key === 'Escape') {
+            if (viewRef.current.mode === 'detail') setView({ mode: 'overview' })
+            else if (queryRef.current !== '') setQuery('')
+            else if (document.activeElement === inputRef.current) inputRef.current?.blur()
+          }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [])
+
+      const reload = () => setReloadKey((value) => value + 1)
+      const onQuery = (value) => {
+        setQuery(value)
+        if (view.mode === 'detail') setView({ mode: 'overview' })
       }
 
-      if (state.phase === 'error') {
+      if (state.phase === 'loading') {
         return h('div', { style: PANEL },
-          h('div', { style: STATUS_BOX },
-            h('h2', { style: { ...ERROR_TEXT, fontSize: 15, fontWeight: 600 } }, t('panel.errorTitle')),
-            h('p', { style: ERROR_TEXT }, state.message),
-            h('button', { type: 'button', style: BUTTON, onClick: reload }, t('panel.retry')),
+          h(StyleRules),
+          h('div', { style: SHELL },
+            h(Toolbar, { stats: null, query, onQuery, onReload: reload, inputRef }),
+            h(SkeletonGrid),
           ),
         )
       }
 
-      const { data } = state
+      if (state.phase === 'error') {
+        return h('div', { style: PANEL },
+          h(StyleRules),
+          h('div', { style: SHELL },
+            h(Toolbar, { stats: null, query, onQuery, onReload: reload, inputRef }),
+            h(NoticeBox, {
+              kind: 'error', title: t('panel.errorTitle'), hint: state.message,
+              action: h('button', { type: 'button', className: 'dsh-experts-btn', style: BUTTON, onClick: reload }, t('panel.retry')),
+            }),
+          ),
+        )
+      }
+
+      const { data, index } = state
+      const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+      const results = index
+        .map((entry) => ({ entry, ...matchEntry(entry, tokens) }))
+        .filter((result) => result.matched)
+      const totalExperts = data.teams.reduce(
+        (sum, team) => sum + (Array.isArray(team.experts) ? team.experts.length : 0), 0,
+      )
+      const stats = `${data.teams.length} ${t('panel.teamCount')} · ${totalExperts} ${t('panel.expertCount')}`
+      const detailEntry = view.mode === 'detail'
+        ? index.find((entry) => entry.team.team === view.teamId)
+        : undefined
+
       return h('div', { style: PANEL },
-        h('div', { style: HEADER },
-          h('h1', { style: TITLE }, t('panel.title')),
-          h('span', { style: MUTED },
-            `${data.teams.length} ${t('panel.teamCount')} · ${data.provider ?? 'dsh-experts'}`),
-          h('button', { type: 'button', style: { ...BUTTON, marginLeft: 'auto' }, onClick: reload }, t('panel.refresh')),
+        h(StyleRules),
+        h('div', { style: SHELL },
+          h(Toolbar, { stats, query, onQuery, onReload: reload, inputRef }),
+          data.complete === false ? h('p', { style: WARN_TEXT }, t('panel.incomplete')) : null,
+          view.mode === 'detail' && detailEntry !== undefined
+            ? h(TeamDetail, { team: detailEntry.team, onBack: () => setView({ mode: 'overview' }) })
+            : data.teams.length === 0
+              ? h(NoticeBox, { kind: 'empty', title: t('panel.noTeams'), hint: t('panel.noTeamsHint') })
+              : results.length === 0
+                ? h(NoticeBox, { kind: 'nomatch', title: t('panel.noMatch'), hint: t('panel.noMatchHint') })
+                : h('div', { style: GRID }, results.map(({ entry, expertIds }) => h(TeamCard, {
+                  key: entry.team.team, team: entry.team, matchedExpertIds: expertIds,
+                  onOpen: () => setView({ mode: 'detail', teamId: entry.team.team }),
+                }))),
         ),
-        data.complete === false ? h('p', { style: WARN_TEXT }, t('panel.incomplete')) : null,
-        data.teams.length === 0
-          ? h('div', { style: STATUS_BOX },
-              h('p', { style: { margin: 0, ...MUTED } }, t('panel.noTeams')),
-              h('p', { style: { margin: '6px 0 0', ...MUTED, fontSize: 12.5 } }, t('panel.noTeamsHint')),
-            )
-          : h(Fragment, null, data.teams.map((team) => h(TeamCard, { key: team.team, team }))),
       )
     }
 
+    /** One <style> element carrying the namespaced class rules. */
+    function StyleRules() {
+      return h('style', null, CSS)
+    }
+
+    // ---------- composer '@' team menu (P3, inputTriggers seam S10) ----------
+
+    // The route payload is derived server-side from the same mention.js
+    // pure functions the engine's agent/pre-step matches against, so this
+    // client stays a dumb cache + filter: no card parsing, no lexicon
+    // building, and the menu can never disagree with what '@<term>' claims.
+    const MENTION_MENU_URL = '/api/dsh-experts/mention-menu'
+    const MENU_TTL_MS = 10000
+
+    let menuInFlight = null // Promise<{teams, lexicon}> while a fetch runs
+    let menuSettled = null // { at, menu } last successful snapshot
+    const menuListeners = new Set() // subscribeLexicon listeners
+
+    function notifyMenuListeners() {
+      for (const listener of menuListeners) {
+        try {
+          listener()
+        } catch {
+          // A broken listener must never break the source.
+        }
+      }
+    }
+
+    function fetchMenu() {
+      if (menuInFlight !== null) return menuInFlight
+      const promise = fetch(MENTION_MENU_URL)
+        .then(async (response) => {
+          if (!response.ok) throw new Error('HTTP ' + response.status)
+          return response.json()
+        })
+        .then((data) => {
+          if (data === null || typeof data !== 'object' || !Array.isArray(data.teams) || !Array.isArray(data.lexicon)) {
+            throw new Error('mention-menu payload is not shaped {teams, lexicon}')
+          }
+          const teams = []
+          for (const entry of data.teams) {
+            if (entry === null || typeof entry !== 'object' || typeof entry.name !== 'string' || entry.name === '') continue
+            teams.push({
+              name: entry.name,
+              label: typeof entry.label === 'string' && entry.label !== '' ? entry.label : undefined,
+              description: typeof entry.description === 'string' ? entry.description : undefined,
+              search: String(entry.search ?? '').toLowerCase(),
+            })
+          }
+          const lexicon = data.lexicon.filter((term) => typeof term === 'string' && term !== '')
+          return { teams, lexicon }
+        })
+      menuInFlight = promise
+      const settle = () => {
+        if (menuInFlight === promise) menuInFlight = null
+      }
+      promise.then((menu) => {
+        menuSettled = { at: Date.now(), menu }
+        settle()
+        notifyMenuListeners()
+      }, settle)
+      return promise
+    }
+
+    function freshMenu() {
+      if (menuSettled !== null && Date.now() - menuSettled.at < MENU_TTL_MS) return Promise.resolve(menuSettled.menu)
+      return fetchMenu()
+    }
+
+    const mentionSource = {
+      trigger: '@',
+      name: 'dsh-experts',
+      order: 40,
+      async candidates(_session, req) {
+        if (req?.signal?.aborted === true) return []
+        let menu
+        try {
+          menu = await freshMenu()
+        } catch {
+          // Menu fetch failed: report nothing this keystroke; the panel owns
+          // loud failure reporting for the same webServer route.
+          return []
+        }
+        const query = String(req?.query ?? '').trim().toLowerCase()
+        const tokens = query === '' ? [] : query.split(/\s+/).filter((token) => token !== '')
+        const visible = tokens.length === 0
+          ? menu.teams
+          : menu.teams.filter((entry) => tokens.every((token) => entry.search.includes(token)))
+        return visible.map((entry) => {
+          const item = { name: entry.name }
+          if (entry.label !== undefined) item.label = entry.label
+          if (entry.description !== undefined) item.description = entry.description
+          return item
+        })
+      },
+      warm() {
+        freshMenu().catch(() => {})
+      },
+      lexicon() {
+        return menuSettled === null ? undefined : menuSettled.menu.lexicon
+      },
+      subscribeLexicon(_session, listener) {
+        menuListeners.add(listener)
+        return () => {
+          menuListeners.delete(listener)
+        }
+      },
+      onPick({ candidate }) {
+        // Plain-text pick mirroring the host slash-menu idiom: the engine's
+        // agent/pre-step owns the actual @<team> claim at send time.
+        return { text: '@' + candidate.name + ' ' }
+      },
+    }
+
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'inputTriggers'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), 'dsh-experts: dictionaries')
         t = ctx.locale.bind(NS)
@@ -279,6 +862,17 @@ window.__ModuleLoader__.load({
           )
           return typeof off === 'function' ? off : () => {}
         })
+        // Composer '@' team menu: the inputTriggers service owns the dropdown
+        // UI; this source supplies candidates, pick text and decoration
+        // lexicon from the same webServer route the panel reads.
+        const inputTriggers = ctx.get('inputTriggers')
+        ctx.effect(() => {
+          const unregister = inputTriggers.registerSource(mentionSource)
+          return () => {
+            unregister()
+            menuListeners.clear()
+          }
+        }, 'dsh-experts: mention menu source')
       },
     }
   },

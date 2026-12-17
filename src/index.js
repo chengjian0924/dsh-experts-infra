@@ -16,6 +16,9 @@
  * persona card) take effect without a plugin restart: the skill provider calls
  * SkillProviderControl.invalidate() and the mention lexicon cache is dropped.
  *
+ * M7-1 registers a read-only JSON route on the optional `webServer` service
+ * (see src/web.js) feeding the Web UI expert panel (see client.js).
+ *
  * Verified harness seams (see docs/seams.md 接点台账):
  * - `inject = ['skills']` (SkillRegistry service name)
  * - `ctx.skills.registerProvider(create)` with `{signal, invalidate}` control
@@ -32,6 +35,7 @@ import { createWikiTracker, splitModel } from './wiki.js'
 import { createEgressGuard } from './egress.js'
 import { createModelHintAuditor } from './modelhint.js'
 import { createTeamWatcher } from './watch.js'
+import { registerTeamsRoute } from './web.js'
 
 export const version = '0.1.0'
 export const name = 'dsh-experts'
@@ -184,6 +188,19 @@ export function apply(ctx, config = {}) {
       for (const listen of eventListeners) listen(session, event)
     })
   }
+
+  // ---------- M7-1 read-only web panel ----------
+  // The panel data bridge rides the optional `webServer` service; profiles
+  // without one (headless/CLI runs) skip route registration and everything
+  // above keeps working. The nested ctx.inject fiber owns the route effect:
+  // service loss disposes it automatically.
+  ctx.inject(['webServer'], (hostCtx) => {
+    registerTeamsRoute(hostCtx, {
+      resolved,
+      discover: async (options = {}) => discoverTeams(resolved, options),
+      logger: ctx.logger,
+    })
+  })
 }
 
 /**

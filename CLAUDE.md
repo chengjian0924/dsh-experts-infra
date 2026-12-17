@@ -46,5 +46,8 @@
 | 项目根 | 含 `.git` 的最近祖先目录 | docs/subsystems/skills.zh.md「本地发现优先级」 |
 | subagent 工具 | `subagent` 支持 `description`/`prompt`/`run_in_background`；可继续模式返回持久 child id；子 agent 可嵌套委派 | packages/subagent/tool-subagent/src/index.ts；packages/subagent/subagent/README.zh.md |
 | subagent 控制 | `list_agents` 枚举可继续 child，`send_message` 继续同一 child，child-scoped `report` 以 wakeup 消息回传父级 | packages/subagent/tool-subagent-control/src/list-agents.ts；packages/subagent/tool-subagent-control/src/index.ts；packages/subagent/tool-subagent-report/src/index.ts |
+| MCP 工具命名 | 模型可见 MCP 工具名 `mcp__<serverName>__<rawName>`；serverName 须匹配 `[A-Za-z0-9_-]{1,32}`；全名超 64 字符或含非法字符时截断并附 12 位 hash 后缀（server 段恒为原文，前缀提取安全） | 装机版 `@deepseek-ai/dsh-mcp-client@0.3.0-rc.2`（app.asar 内）src/tools.ts `publicToolName` L155-161、src/index.ts:67/107；2026-12-17 实码验证 |
+| webServer 路由（可选服务） | `ctx.inject(['webServer'], (hostCtx) => {...})` 接线，服务缺席自动跳过；路由形态 `WebResourceRoute`（`kind:'exact'` + `path` + `resource(request) -> Response`），同 `(kind,path)` 重复注册抛错 | cordis_inspect Service(webServer) 方法契约 + dshmarket `lib/index.js:206` inject 范式与 `lib/routes.js` 路由先例；2026-12-17 实证，详见 docs/seams.md §10 S8 |
+| 浏览器 client 模块 | package.json `dsh.client = {platform:'web', immediately, inject}` + exports `./client`；`window.__ModuleLoader__.load({id, factory(require)})`，`require('react')` 取宿主 React；词典内联 + `ctx.locale.register/bind`；`ctx.slots.inject('sidebar.panellist', ...)` / `ctx.slots.register({name:'main', key, locale}, ...)`；样式只用 `--dsw-alias-*` 主题 token | templates/decoration client 模板 + dshmarket client 实码 + cordis_inspect Theme.listTokens/Slots/Service(locale)；2026-12-17 实证，详见 docs/seams.md §10 S8 |
 
 台账行新增时必须附出处；发现源头变更（harness 破坏性更新）时，先更新台账再改代码。

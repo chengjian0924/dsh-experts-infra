@@ -69,11 +69,14 @@
 - **产出**：每个团队 `team.json` + `experts/*.md` 人设卡，workflow 选 `advice`；用 `scripts/validate-team.mjs` 门禁校验。
 - **业务决策（2026-12-17，用户拍板）**：其他专家**暂不添加**，保持现有单 director 团队（`teams/njcb-digital-banking/`）交付；后续需要时再更新阵容——新增团队目录或 `.dsh/experts` 项目级交付即可，M5-1 watcher 会热失效目录缓存，无需重载插件。开放问题 1 就此关闭（答案：当前只有 director，其余后续补充）。
 
+### M7 Web 面板（P1）
+- ✅ M7-1 只读专家面板（`src/web.js` + `client.js`，2026-12-17 交付）：Host 侧在可选 `webServer` 服务上注册 `GET /api/dsh-experts/teams`（`WebResourceRoute`，`ctx.inject(['webServer'])` 接线，headless profile 自动缺席）；每次请求重跑发现，与 M5-1 热更新天然联动。浏览器侧新增 `dsh.client` 清单段（`platform: web`、内联 zh/en 词典、零构建）注册侧栏图标 + `main` 槽面板：花名册卡片（主持/专家徽章、modelHint 徽片、人设卡摘要与展开）、来源/工作流徽片、错误态显式重试、扫描中断 incomplete 横幅。样式只用 `--dsw-alias-*` 主题 token，暗色自动跟随；文本全走 Client locale 服务。接口契约（含 405/500 fail-loud 与 `?cwd=` 项目层支持）与接点实证见 `docs/seams.md` §10 S8。已知上限：v1 客户端不传 `cwd`（项目层团队暂不上面板），人设卡摘要为纯文本切分非 markdown 渲染。
+
 ## 3. 开发顺序与依赖
 
 ```
 P0: ~~M6 占位团队 ──► M2 advice 模板 ──► M1 @检测 ──► M3 wiki 引擎 ──► 端到端冒烟~~ 全部完成
-P1: ~~M4 外发门控~~ ✅；~~M5-1/M5-2/M5-3~~ ✅ 全部完成；下一步 M6 业务阵容（等业务输入）
+P1: ~~M4 外发门控~~ ✅；~~M5-1/M5-2/M5-3~~ ✅ 全部完成；M6 业务阵容已按 2026-12-17 业务决策收窄交付；~~M7-1 只读专家面板~~ ✅（2026-12-17）
 仍阻塞：M6 真实阵容清单（开放问题 1）
 ```
 
@@ -91,6 +94,8 @@ P1: ~~M4 外发门控~~ ✅；~~M5-1/M5-2/M5-3~~ ✅ 全部完成；下一步 M6
 | `tools/pre-execute` | M4 门控 | ✅ 已验证（seams §8-S4 + §6-R4 真实 headless e2e） |
 | `ctx.subagents` 派遣/continuable child | lead/specialist 编排 | ✅ 已验证（seams §6-R1：lead child 真实启动，`mode=continuable`） |
 | `subagent/descriptor` + child 会话 `request/context` 模型信号 | M5-2② 审计 | ✅ 已实证（2026-12-16 headless 终裁：descriptor 仅 version/mode/provider/label，实际模型在 child 自身 `request/context` 的 data.model/provider；depth-1/depth-2 child 事件均到达根插件监听器，drift 记录落地；`plugin:` 记录通道与 maxDepth 两条 seam 见 seams §10 S6） |
+| `webServer` 服务 `WebResourceRoute` + `ctx.inject(['webServer'])` 可选服务 | M7-1 面板数据桥 | ✅ 已验证（cordis_inspect Service(webServer) 方法契约 + dshmarket 路由先例，2026-12-17；seams §10 S8） |
+| 浏览器 client 模块（`dsh.client` 清单 / `__ModuleLoader__` / slots / locale / theme token） | M7-1 面板 UI | ✅ 已验证（templates/decoration 模板 + dshmarket client 实码 + cordis_inspect Theme.listTokens/Slots，2026-12-17；seams §10 S8） |
 
 每个接点验证后在本表补 harness commit/文件引用；harness 预稳定 API 漂移时以本表为回归清单。验证基线记在 `docs/seams.md` 抬头：njcb-harness `f6913dafc0`（v0.2.2-rc.5）+ 本机全局 dsh 0.3.0-rc.1 headless profile。
 **版本策略缺口**：原计划「README 钉住已验证的 njcb-harness 版本范围」尚未落地——README 目前无任何 harness 版本声明，版本约束只存在于 seams.md。

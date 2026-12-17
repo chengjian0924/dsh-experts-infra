@@ -150,6 +150,7 @@ wiki 是单文件纯追加（一节 = 一个专家回合），长期会超出模
 - 拦截范围：树内会话调用 `egressBlockedTools` 名单中的工具（默认 `web_search`、`web_fetch`）直接 deny，
   deny 文案模型可读，要求改用本地材料作答并把外部信息标为 `unverified`。
 - wiki 读端联动：`wikiReadEnabled=false` 时同一闸门硬拦截树内对 wiki 文件的文件类工具访问。
+- MCP 放行名单（M6）：`egressMcpAllowServers` 设置后，树内仅放行名单内 MCP 服务器（`mcp__<server>__<tool>` 名字空间，见 M6 节），其余一律 deny；不设置则 MCP 工具照常通过（v0.1 兼容）。
 - 可观测：每次 deny 落一条 `plugin:dsh-experts/egress` 会话事件（outcome/tool/detail），审计可查。
 - 自身异常 fail-open：闸门 bug 不允许卡死工具管线，只 warn。
 - 端到端已验证：真实 headless 会话（`tests/fixtures/e2e/m4-egress-e2e.json`）——lead child 的
@@ -158,6 +159,7 @@ wiki 是单文件纯追加（一节 = 一个专家回合），长期会超出模
 **v1 边界（须向合规说明）**：门控按工具名匹配，不覆盖 shell 内网络命令（`bash curl` 等）。
 需要粗粒度封锁时把 `bash` 加进 `egressBlockedTools`；advice 模板要求专家在报告中主动上报绕行风险。
 门控树由插件加载后的 catalog 事件构建，加载前已存在的 child 不在树内（重开会话即恢复）。
+M6 起可叠加 `egressMcpAllowServers` 收紧 MCP 面（只放行知识库服务器，见下节）。
 
 ## M5：引擎增强
 
@@ -193,6 +195,27 @@ v0.1 之前改团队必须重载插件。现在插件监听全部发现根目录
 - 告警只含团队名/专家 id/模型名，不含任何会话内容；内部异常一律 fail-open。
 
 开关：`modelHintAuditEnabled=false`（或 `DSH_EXPERTS_MODEL_HINT_AUDIT=0`）关闭。
+
+## M6：专家知识通道（MCP）
+
+团队可在 `team.json` 里声明一条 MCP 知识库通道（`knowledge.mcp.server`），把行内知识源接进专家工作流，同时保住外发红线：
+
+- **模板层（`src/compose.js`）**：声明的团队，advice/review 模板阶段 2 注入一条单行知识纪律——工具名 `mcp__<server>__<tool>`、先检索后作答、材料与知识库结论冲突时以材料为准并显式记录分歧、人设卡职责高于知识库摘要、通道不可用时写入 blockers 而不是编造。未声明的团队写明「本团队未声明知识库通道」。
+- **门控层（`src/egress.js`）**：配置 `egressMcpAllowServers` 放行名单后，专家子会话树内只允许名单内 MCP 服务器，其余 `mcp__*` 调用直接 deny——「知识库可查、其余外发全封」一条配置即达。不配置不拦（v0.1 兼容）。
+- **接点**：工具命名与服务器名字符集直接取自 harness 实码（dsh-mcp-client `publicToolName`，见 docs/seams.md §11），插件不自造命名；`src/mcp.js` 只做 server 段提取。
+- **引擎不猜**：插件不枚举宿主 MCP 配置（无公开接口），服务器名写错/未装载时由专家按模板把「知识库通道不可用」写进 blockers，由人处理。
+- 脚手架（`scripts/new-team.mjs`）复制团队时剥离源团队的 knowledge 声明并提示。
+
+## M7-1：只读专家面板（`src/web.js` + `client.js`）
+
+在宿主 Web 界面侧栏提供一个「专家阵容」只读面板，浏览器侧零构建、无自带依赖：
+
+- **数据桥**：插件在可选 `webServer` 服务上注册 `GET /api/dsh-experts/teams`，每次请求重跑团队发现（与 M5-1 热更新联动，改阵容刷新即见）；headless/CLI profile 无该服务时自动缺席，不影响其余功能。支持 `?cwd=` 查询参数透传项目层发现。
+- **面板**：花名册卡片（主持/专家徽章、modelHint 徽片、人设卡摘要与全文展开）、来源与工作流徽片、显式错误态（HTTP 错误与数据形状异常均带重试按钮）、扫描中断 incomplete 横幅。
+- **本地化与主题**：zh/en 词典走宿主 Client locale 服务（语言切换即时生效）；样式只用 `--dsw-alias-*` 主题 token，暗色自动跟随。
+- **fail loud**：路由层非 GET/HEAD 答 405 带 `Allow`；团队数据非法答 500 且透出引擎错误码与精确路径；请求中断透出 incomplete 观察值。
+- **接点实证与已知上限**：见 docs/seams.md §10 S8（v1 客户端不传 `cwd`，项目层团队暂不上面板；人设卡摘要为纯文本切分）。
+
 ## 团队格式
 
 ```
@@ -212,6 +235,7 @@ my-team/
 | `description` | ✓ | 技能目录中的一句话描述（≤500 字符） |
 | `whenToUse` |  | 路由提示 |
 | `workflow` | ✓ | 工作流模板名：`review`（代码评审团）或 `advice`（专家建议团，NJCB 场景） |
+| `knowledge` |  | 知识通道声明：`{mcp: {server}}`，server 为 MCP 服务器名（`[A-Za-z0-9_-]{1,32}`）；声明后模板注入知识纪律，见 M6 节 |
 | `experts[]` | ✓ | 1-8 位；`{id, role: coordinator\|specialist, card, modelHint?}`；恰好一位 coordinator（作为 lead child 启动）；card 必须是团队目录内的相对路径 |
 | `escalations[]` |  | `{from, to, when, priority: P0\|P1\|P2}`；from/to 必须引用专家 id，不许自指 |
 | `reportLanguage` |  | `zh`（默认）或 `en` |
@@ -244,13 +268,14 @@ my-team/
 | `wikiReadEnabled` | `true` | 读取端开关：false 时模板指示模型忽略 wiki，且 M4 闸门硬拦截专家树内的 wiki 文件读取 |
 | `egressEnabled` | `true` | M4：专家子会话外发门控开关 |
 | `egressBlockedTools` | `web_search,web_fetch` | M4：专家树内禁止的工具名（逗号/分号分隔，大小写不敏感；可加 `bash` 粗封 shell 网络） |
+| `egressMcpAllowServers` | （不设置） | M6：MCP 服务器放行名单（逗号/分号分隔，大小写不敏感）。设置后专家树内仅放行名单内的 `mcp__<server>__<tool>` 工具；不设置不拦 MCP（v0.1 兼容） |
 | `teamWatchEnabled` | `true` | M5-1：团队目录热更新开关（false 时改团队需重载插件） |
 | `teamWatchDebounceMs` | `300` | M5-1：文件事件合并窗口 |
 | `teamWatchPollIntervalMs` | `5000` | M5-1：`fs.watch` 不可用时的指纹轮询间隔 |
 | `teamWatchMaxWatchers` | `256` | M5-1：同时挂起的 watcher 上限（超出即截断并依赖轮询） |
 | `modelHintAuditEnabled` | `true` | M5-2：花名册 modelHint 与实际派遣模型的不一致告警（收不到 descriptor 事件时静默，不阻断会话） |
 
-环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_EXPERTS_INCLUDE_DEFAULT_ROOTS=0`、`DSH_HOME`、`DSH_EXPERTS_TEAM_DIRS`（分号/逗号分隔）、`DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS=0`、`DSH_EXPERTS_MENTION=0`、`DSH_EXPERTS_MENTION_MODE`、`DSH_EXPERTS_MENTION_EXTRA_TERMS`、`DSH_EXPERTS_MENTION_RENDER_BODY=0`、`DSH_EXPERTS_MENTION_ARBITRATION`（`ask`/`nearest`）、`DSH_EXPERTS_WIKI=0`、`DSH_EXPERTS_WIKI_PATH`、`DSH_EXPERTS_WIKI_MODEL`、`DSH_EXPERTS_WIKI_MAX_TOKENS`、`DSH_EXPERTS_WIKI_MAX_CHARS`、`DSH_EXPERTS_WIKI_TIMEOUT_MS`、`DSH_EXPERTS_WIKI_SCOPE`、`DSH_EXPERTS_WIKI_REDACT`、`DSH_EXPERTS_EGRESS=0`、`DSH_EXPERTS_EGRESS_BLOCKED`、`DSH_EXPERTS_WIKI_READ=0`、`DSH_EXPERTS_TEAM_WATCH=0`、`DSH_EXPERTS_TEAM_WATCH_DEBOUNCE_MS`、`DSH_EXPERTS_TEAM_WATCH_POLL_MS`、`DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS`。
+环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_EXPERTS_INCLUDE_DEFAULT_ROOTS=0`、`DSH_HOME`、`DSH_EXPERTS_TEAM_DIRS`（分号/逗号分隔）、`DSH_EXPERTS_INCLUDE_BUNDLED_TEAMS=0`、`DSH_EXPERTS_MENTION=0`、`DSH_EXPERTS_MENTION_MODE`、`DSH_EXPERTS_MENTION_EXTRA_TERMS`、`DSH_EXPERTS_MENTION_RENDER_BODY=0`、`DSH_EXPERTS_MENTION_ARBITRATION`（`ask`/`nearest`）、`DSH_EXPERTS_WIKI=0`、`DSH_EXPERTS_WIKI_PATH`、`DSH_EXPERTS_WIKI_MODEL`、`DSH_EXPERTS_WIKI_MAX_TOKENS`、`DSH_EXPERTS_WIKI_MAX_CHARS`、`DSH_EXPERTS_WIKI_TIMEOUT_MS`、`DSH_EXPERTS_WIKI_SCOPE`、`DSH_EXPERTS_WIKI_REDACT`、`DSH_EXPERTS_EGRESS=0`、`DSH_EXPERTS_EGRESS_BLOCKED`、`DSH_EXPERTS_EGRESS_MCP_ALLOW`（分号/逗号分隔）、`DSH_EXPERTS_WIKI_READ=0`、`DSH_EXPERTS_TEAM_WATCH=0`、`DSH_EXPERTS_TEAM_WATCH_DEBOUNCE_MS`、`DSH_EXPERTS_TEAM_WATCH_POLL_MS`、`DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS`。
 
 ## 开发
 
@@ -269,6 +294,7 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - **专家派遣失败**：看 lead 的调度记录；无 subagent 或 report 工具时必须明确标记团队运行时不可用，不得伪装成专家已经工作。
 - **确定性排查**：`list()`/`get()` 的行为由 `src/teams.js` 覆盖测试锁定（层级、rank、契约形状）。
 - **wiki 没写**：确认该回合确实派遣了专家（`subagent` 的 `description` 以 `<团队名> lead`/`expert:` 开头）；再查会话事件 `plugin:dsh-experts/wiki` 的 outcome（`skipped-no-model` / `rejected-redaction` / `failed` / `written`）。
+- **知识通道不可用**：专家报告 blockers 出现「知识库通道不可用」时，检查 `team.json` 的 `knowledge.mcp.server` 与宿主 MCP 配置的服务器名一致；MCP deny 查会话事件 `plugin:dsh-experts/egress`（detail 含 `MCP server`）。
 
 ## 已知问题（v0.1）
 
@@ -279,7 +305,8 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - `FINDINGS_SCHEMA` 使用保守 JSON Schema 子集，当前作为 specialist prompt 的文本协议，不是每次 subagent 调用的结构化输出参数。
 - 一个坏团队（且无低 rank 同名遮蔽）会让本提供方整体报错（fail loud 设计）；修复该团队即恢复。
 - M3 总结跟随会话模型（`wikiModel: follow`）；headless 一次性会话在回合结束即拆 LLM 时，总结会被超时/中断保护为 failed 事件，主回合无感（生产 TUI 长会话不受影响）。
-- M4 外发门控按工具名匹配，不拦截 shell 内网络命令（`bash curl`），也不做沙箱级强制；见「M4：外发门控」的 v1 边界。
+- M4 外发门控按工具名匹配，不拦截 shell 内网络命令（`bash curl`），也不做沙箱级强制；M6 起可配 `egressMcpAllowServers` 收紧 MCP 面。见「M4：外发门控」的 v1 边界。
+- M6 知识通道不校验服务器是否真的装载：插件不枚举宿主 MCP 配置（无公开接口），服务器名写错时由专家按模板把「知识库通道不可用」写进 blockers，引擎不猜。
 - M5-2 modelHint 强制路由做不到（seam 上限）：harness 侧 `subagent` 的 provider/model 参数仅在 host 开启 `modelSelection`（默认 false）时进入 schema，且 pre-execute 契约明文禁止改写工具入参（docs/seams.md §10 S6）。插件侧路径＝模板层显式传参要求 + `subagent/descriptor` 事后一致性审计：① `metadata.expertRoster` 增量携带 `modelHint` 已交付（`3505d2d`），② `src/modelhint.js` 审计器已接入共享 `session/event` 分发器（`modelHintAuditEnabled` 默认 true，env `DSH_EXPERTS_MODEL_HINT_AUDIT=0` 关闭），偏差只告警不阻断。M5-1 热更新与 M5-3 @ 冲突仲裁已交付。
 - CI 证据缺口：本 fork（`chengjian0924/dsh-experts-infra`）最近一次 Actions run 停在 2026-08-16，近期提交无对应 run（矩阵为双 OS × Node 18/20/22）。当前回归网只有本地 `npm test`（2026-12-16 实测 198 例全绿）。
 

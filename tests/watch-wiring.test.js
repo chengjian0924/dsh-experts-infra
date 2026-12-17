@@ -24,6 +24,9 @@ function fakeContext() {
     llm: { stream: async function* () {} },
     logger: { warn() {} },
     on: () => () => {},
+    // No webServer ever resolves in this harness, so the M7-1 panel bridge
+    // stays dormant exactly like a headless profile.
+    inject: () => () => {},
   }
   return { ctx, registrations, lifecycle, invalidations: () => invalidations }
 }

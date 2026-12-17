@@ -217,3 +217,46 @@
   这就是「CI 一直取消」看起来不像红测试的原因。挂起类问题要查 annotation 的
   `The job has exceeded the maximum execution time`，与人工取消的
   `The run was canceled forcefully by @user` 是两种指纹。
+
+## 11. M6 接点核查（S8，装机版实码验证 2026-12-17）
+
+| # | 接点 | 结论 |
+|---|---|---|
+| S8 | MCP 工具名形如 `mcp__<server>__<tool>`，可按 server 段做 egress 放行 | **可行（装机版实码验证）** |
+
+- 验证对象：运行中的 Desktop 安装（asar 内 `@deepseek-ai/dsh-mcp-client@0.3.0-rc.2`），
+  非 njcb-harness 快照——M4 MCP 门控跑在用户装机版上，以装机版为准（asar 内检索用
+  `ELECTRON_RUN_AS_NODE=1` 走 Electron 运行时的 asar-aware fs）。
+- `publicToolName(serverName, rawName)`（src/tools.ts:155-161）：clean case 返回
+  `mcp__${serverName}__${rawName}` 原文；全名含非法字符或超 64 字符时对全名做 `_`
+  替换/截断并附 12 位 SHA-256 短 hash。**server 段永远原文**（注册时已按
+  `[A-Za-z0-9_-]{1,32}` 校验，src/index.ts:67/107），因此按前缀提取 server 做放行
+  判定精确，不受 hash 后缀影响。
+- 插件侧 `MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,32}$/`（src/manifest.js）与 harness 校验
+  同字符集；`src/mcp.js` 的 `mcpServerOfToolName` 只切第一段，`mcp__x`（无工具段）
+  返回 undefined 不误判。
+- egress 复用 S4 已验证的 `tools/pre-execute` 通道，无新拦截接点。
+
+### S8 M7-1 Web 面板（webServer 路由 + 浏览器 client 模块，2026-12-17 实证）
+
+**Host 侧（数据桥，src/web.js）**
+
+- `webServer` 为可选服务：用 `ctx.inject(['webServer'], (hostCtx) => {...})` 接入（dshmarket `lib/index.js:206` 同款范式）；服务缺席的 headless/CLI profile 自动跳过注册，插件其余功能不受影响。
+- 路由用 `WebResourceRoute` 形态：`{kind:'exact', path:'/api/dsh-experts/teams', resource: (request) => Promise<Response>}`。`resource` 收 fetch 标准 `Request`（`method/url/searchParams/signal` 均可用），返回 `Response`（本实现 JSON + `cache-control: no-store`，与 webServer 拒答缓存语义一致）。同 `(kind,path)` 重复注册会抛错（cordis_inspect Service(webServer) 方法契约，2026-12-17）。
+- 鉴权事实：路由不带 `auth` 字段即走默认策略，同源已登录的浏览器页直接可访问（dshmarket `lib/routes.js` 全部 API 路由同样省略 auth 字段的先例）。
+- 发现按请求重跑（无二级缓存）：M5-1 watcher 的 `invalidate` + 面板刷新即可看到阵容编辑。
+- 宪法红线 4 边界说明：该桥只应答 profile 自带 web server 已准入的入站请求，引擎侧无任何出站网络访问、无 fs 写；`?cwd=` 参数透传给 `discoverTeams` 的项目层发现。
+
+**Client 侧（浏览器模块，client.js）**
+
+- 清单接线：package.json `dsh.client = {platform:'web', immediately:true, inject:['@deepseek-ai/dsh-client-locale']}` + exports `"./client"`。浏览器模块表按包名 `dsh-experts` 加载 `window.__ModuleLoader__.load({id, factory(require)})`，`require('react')` 取宿主 React（模板 templates/decoration 实证；禁止自带 React/CDN/UMD）。
+- 词典内联：浏览器模块表无 JSON 加载器，且仓库无构建步骤（宪法硬约定），故 zh/en 字典以平面点键内联在 client.js；`ctx.effect(() => ctx.locale.register(NS, {zh, en}))` + `const t = ctx.locale.bind(NS)`（dshmarket client 同款）。
+- 槽注册：`ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({name:'sidebar.panellist', id:'dsh-experts', order:40, label:()=>t('panel.title'), locale:NS}, SidebarIcon))`；主面板 `ctx.slots.register({name:'main', key:'dsh-experts', locale:NS, inject:()=>({t})}, ExpertsPanel)`——侧栏 id 与 main key 同名即选中寻址约定；`locale: NS` 让 label/注入属性在语言切换时刷新（dshmarket client 18756-18860 行同款形态）。ownerProps 实测形如 `{size, active}`（图标收参）。
+- 样式只引主题 token：`--dsw-alias-bg-base / bg-layer-1 / bg-layer-2 / border-l1 / border-l2 / brand-primary / label-primary / label-secondary / state-error-primary / state-warn-primary`（cordis_inspect Theme.listTokens，2026-12-17，全部 requiresLightAndDark，暗色自动跟随）。
+- 面板数据流：`fetch('/api/dsh-experts/teams')`（同源，无凭据配置）；HTTP 错误与 `teams` 形状异常都进显式错误态 + 重试按钮（宪法红线 2 的 UI 端对应）；AbortController 随组件卸载取消。
+
+**已知上限（v1 面板）**
+
+- 客户端不传 `cwd`：项目层团队（`.dsh/experts`）在 v1 面板里不出现（Host 端已支持 `?cwd=`，等后续接 session 工作目录投影再放开）。
+- 人设卡摘要用纯字符串切分（首个 `## ` 小节的第一个非标题段），非 markdown 渲染；展开后原文 `pre-wrap` 显示。
+- `immediately: true` 让模块随 web 启动即载（侧栏常驻图标需要）；不加 `engines.dsh`（版本声明格式未验证，避免装机被卡——后续单独决策）。

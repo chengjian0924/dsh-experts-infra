@@ -5,6 +5,7 @@ import { apply } from '../src/index.js'
 function fakeContext() {
   const registrations = []
   const listeners = []
+  const injections = []
   const lifecycle = new AbortController()
   let invalidations = 0
   const ctx = {
@@ -23,8 +24,15 @@ function fakeContext() {
       listeners.push({ event, handler })
       return () => {}
     },
+    // Optional-service injection (cordis Context core API): the fake never
+    // resolves webServer, so the M7-1 panel bridge stays dormant here exactly
+    // like a headless profile without a web server.
+    inject(serviceNames, callback) {
+      injections.push({ serviceNames, callback })
+      return () => {}
+    },
   }
-  return { ctx, registrations, listeners, lifecycle, invalidations: () => invalidations }
+  return { ctx, registrations, listeners, injections, lifecycle, invalidations: () => invalidations }
 }
 
 describe('apply (plugin entry)', () => {
@@ -72,6 +80,21 @@ describe('apply (plugin entry)', () => {
     apply(ctx, { wikiEnabled: false, egressEnabled: true })
     assert.ok(listeners.some((l) => l.event === 'tools/pre-execute'))
     assert.ok(listeners.some((l) => l.event === 'session/event'))
+  })
+
+  it('apply wires the M7-1 panel bridge on the optional webServer service', () => {
+    const { ctx, injections } = fakeContext()
+    apply(ctx, { wikiEnabled: false })
+    const wired = injections.find((i) => Array.isArray(i.serviceNames) && i.serviceNames.includes('webServer'))
+    assert.notEqual(wired, undefined, 'apply must inject on the optional webServer service')
+
+    // Simulate the service resolving: the nested callback registers the route.
+    const routes = []
+    wired.callback({ webServer: { register(route) { routes.push(route); return () => {} } } })
+    assert.deepEqual(
+      routes.map((r) => ({ kind: r.kind, path: r.path })),
+      [{ kind: 'exact', path: '/api/dsh-experts/teams' }],
+    )
   })
 
   it('list() surfaces the bundled team end-to-end through the provider closure', async () => {

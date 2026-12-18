@@ -278,14 +278,7 @@ window.__ModuleLoader__.load({
       fontFamily: 'inherit', fontSize: 14, lineHeight: 1.6,
     }
     const SHELL = { maxWidth: 920, margin: '0 auto', padding: '0 20px 40px' }
-    const TOOLBAR = {
-      position: 'sticky', top: 0, zIndex: 5,
-      display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-      padding: '12px 0 10px', marginBottom: 16,
-      background: 'var(--dsw-alias-bg-base)',
-      borderBottom: '1px solid var(--dsw-alias-border-l1)',
-    }
-    const TITLE = { margin: 0, fontSize: 17, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' }
+    const TITLE = { margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--dsw-alias-label-primary)' }
     const MUTED = { color: 'var(--dsw-alias-label-secondary)', fontSize: 13 }
     const CHIP = {
       display: 'inline-block', fontSize: 11, lineHeight: '16px', padding: '2px 8px',
@@ -328,7 +321,6 @@ window.__ModuleLoader__.load({
     const ERROR_TEXT = { color: 'var(--dsw-alias-state-error-primary)', margin: '0 0 10px' }
     const WARN_TEXT = { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 13, margin: '0 0 12px' }
     // M8 team-row / dialog atoms (dsh-agency-agents replica, host tokens only)
-    const TEAM_LIST = { display: 'flex', flexDirection: 'column', gap: 10 }
     // M9 (2026-12-18, user mock image): header card + experts/teams tab cards.
     const HEADER_CARD = {
       margin: '16px 0 12px', padding: '18px 20px 16px', borderRadius: 12, boxSizing: 'border-box',
@@ -613,7 +605,7 @@ window.__ModuleLoader__.load({
     /** M9 filter card: the search box plus the refresh action. */
     function FilterRow({ query, onQuery, onReload, inputRef, busy }) {
       return h('div', { style: FILTER_ROW },
-        h(SearchBox, { query, onQuery, inputRef }),
+        SearchBox({ query, onQuery, inputRef }),
         h('div', { style: { flex: 1 } }),
         h('button', {
           type: 'button', className: 'dsh-experts-btn', style: BUTTON,
@@ -971,6 +963,66 @@ window.__ModuleLoader__.load({
     }
 
     // ---------- overview ----------
+    /**
+     * M9 expert card (experts tab): one roster expert or one individually
+     * disabled entry of its team. Disabled entries carry no card in the
+     * payload, so the body falls back to the role text — same convention as
+     * renderDisabledRow in the detail modal; display stays Chinese-first.
+     */
+    function renderExpertCard(row, opts) {
+      const team = row.team
+      const expert = row.expert
+      const isLead = expert.role === 'coordinator'
+      const teamDisabled = team.disabled === true
+      const off = row.disabled === true || teamDisabled
+      const name = cardTitle(expert.card) || expert.id
+      const body = row.disabled === true ? String(expert.role ?? '') : personaExcerpt(expert.card)
+      const glyph = EXPERT_ICONS[expert.id] ?? FALLBACK_ICON
+      return h('div', {
+        key: `${team.team}/${expert.id}`,
+        className: 'dsh-experts-card',
+        style: { ...EXPERT_CARD, ...(off ? { opacity: 0.6 } : {}) },
+      },
+        h('div', { style: EXPERT_HEAD },
+          h('span', {
+            style: {
+              ...EXPERT_AVATAR,
+              // Per-expert identity tint: alias tokens carry no per-expert
+              // palette, so the colored icons use literal hex (as in roster rows).
+              background: `${glyph.color}1F`,
+              ...(isLead ? { border: `1.5px solid ${glyph.color}` } : { border: `1px solid ${glyph.color}55` }),
+            },
+            'aria-hidden': 'true',
+          }, h(ExpertGlyph, { expertId: expert.id, size: 18 })),
+          h('div', { style: { flex: 1, minWidth: 0 } },
+            h('div', { style: { fontWeight: 600, fontSize: 14, wordBreak: 'break-word' } }, name),
+            h('div', { style: { display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' } },
+              h('span', {
+                style: isLead
+                  ? { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' }
+                  : CHIP,
+              }, isLead ? t('panel.coordinator') : t('panel.specialist')),
+              expert.modelHint === undefined ? null : h('span', { style: CHIP }, `${t('panel.modelHint')}: ${expert.modelHint}`),
+              row.disabled === true ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
+            ),
+          ),
+          opts.writable ? h(Switch, {
+            checked: !teamDisabled && row.disabled !== true,
+            onChange: (next) => opts.onToggle(team, expert.id, next),
+            label: t('detail.expertEnabled'),
+            title: isLead ? t('detail.coordinatorLock') : t('team.disableHint'),
+            disabled: isLead || teamDisabled || opts.busy === true,
+          }) : null,
+        ),
+        body === '' ? null : h('p', { className: 'dsh-experts-clamp3', style: { ...MUTED, margin: 0, minHeight: 0 } }, body),
+        h('div', { style: CARD_FOOT },
+          h('span', { style: CHIP }, team.team),
+          h('div', { style: { flex: 1 } }),
+          h(Button, { variant: 'ghost', size: 'sm', onClick: () => opts.onOpenTeam(team.team) }, t('panel.viewTeam')),
+        ),
+      )
+    }
+
     /** Overview row: whole-row open button plus a right-side enable switch
      *  and edit button (configForms writes). Disabled teams render dimmed. */
     function renderTeamRow(team, matchedExpertNames, opts) {
@@ -1075,6 +1127,7 @@ window.__ModuleLoader__.load({
       const [state, setState] = useState({ phase: 'loading' })
       const [reloadKey, setReloadKey] = useState(0)
       const [query, setQuery] = useState('')
+      const [tab, setTab] = useState('experts')
       const [formTick, setFormTick] = useState(0)
       const [selectedTeamId, setSelectedTeamId] = useState(null)
       const [editDraft, setEditDraft] = useState(null)
@@ -1253,8 +1306,8 @@ window.__ModuleLoader__.load({
         return h('div', { style: PANEL },
           h(StyleRules),
           h('div', { style: SHELL },
-            h(Toolbar, { stats: null, query, onQuery, onReload: reload, inputRef }),
-            h(SkeletonGrid),
+            HeaderCard(),
+            SkeletonGrid(),
           ),
         )
       }
@@ -1263,8 +1316,8 @@ window.__ModuleLoader__.load({
         return h('div', { style: PANEL },
           h(StyleRules),
           h('div', { style: SHELL },
-            h(Toolbar, { stats: null, query, onQuery, onReload: reload, inputRef }),
-            h(NoticeBox, {
+            HeaderCard(),
+            NoticeBox({
               kind: 'error', title: t('panel.errorTitle'), hint: state.message,
               action: h('button', { type: 'button', className: 'dsh-experts-btn', style: BUTTON, onClick: reload }, t('panel.retry')),
             }),
@@ -1277,10 +1330,33 @@ window.__ModuleLoader__.load({
       const results = index
         .map((entry) => ({ entry, ...matchEntry(entry, tokens) }))
         .filter((result) => result.matched)
-      const totalExperts = data.teams.reduce(
-        (sum, team) => sum + (Array.isArray(team.experts) ? team.experts.length : 0), 0,
-      )
-      const stats = `${data.teams.length} ${t('panel.teamCount')} · ${totalExperts} ${t('panel.expertCount')}`
+      // M9: flat expert rows across every team — live roster first, then the
+      // individually disabled entries (payload keeps them card-less).
+      const expertRows = []
+      for (const team of data.teams) {
+        for (const expert of Array.isArray(team.experts) ? team.experts : []) {
+          expertRows.push({ team, expert, disabled: false })
+        }
+        for (const entry of Array.isArray(team.disabledExperts) ? team.disabledExperts : []) {
+          expertRows.push({ team, expert: entry, disabled: true })
+        }
+      }
+      const counts = {
+        expertTotal: expertRows.length,
+        expertEnabled: expertRows.filter((row) => !row.disabled && row.team.disabled !== true).length,
+        teamTotal: data.teams.length,
+        teamEnabled: data.teams.filter((team) => team.disabled !== true).length,
+      }
+      const filteredExperts = tokens.length === 0
+        ? expertRows
+        : expertRows.filter((row) => {
+          const hay = [
+            String(row.expert.role ?? ''),
+            typeof row.expert.card === 'string' ? row.expert.card : '',
+            cardTitle(row.expert.card) || row.expert.id,
+          ].join('\n').toLowerCase()
+          return tokens.every((token) => hay.includes(token))
+        })
       const selectedTeam = selectedTeamId === null
         ? null
         : (data.teams.find((team) => team.team === selectedTeamId) ?? null)
@@ -1291,7 +1367,9 @@ window.__ModuleLoader__.load({
       return h('div', { style: PANEL },
         h(StyleRules),
         h('div', { style: SHELL },
-          h(Toolbar, { stats, query, onQuery, onReload: reload, inputRef }),
+          HeaderCard(),
+          TabsCard({ tab, onTab: setTab, counts }),
+          FilterRow({ query, onQuery, onReload: reload, inputRef, busy }),
           data.complete === false ? h('p', { style: WARN_TEXT }, t('panel.incomplete')) : null,
           notice !== null ? h('div', { role: 'alert', style: NOTICE_BAR }, notice) : null,
           busy ? h('p', { style: { ...MUTED, fontSize: 12, margin: '0 0 8px' } }, t('panel.busy')) : null,
@@ -1299,16 +1377,24 @@ window.__ModuleLoader__.load({
             ? h('div', { style: NOTICE_BAR }, t('panel.readonly'))
             : null,
           data.teams.length === 0
-            ? h(NoticeBox, { kind: 'empty', title: t('panel.noTeams'), hint: t('panel.noTeamsHint') })
-            : results.length === 0
-              ? h(NoticeBox, { kind: 'nomatch', title: t('panel.noMatch'), hint: t('panel.noMatchHint') })
-              : h('div', { style: TEAM_LIST },
-                results.map(({ entry, expertNames }) => renderTeamRow(entry.team, expertNames, {
+            ? NoticeBox({ kind: 'empty', title: t('panel.noTeams'), hint: t('panel.noTeamsHint') })
+            : tab === 'experts'
+              ? filteredExperts.length === 0
+                ? NoticeBox({ kind: 'nomatch', title: t('panel.noMatchExperts'), hint: t('panel.noMatchExpertsHint') })
+                : h('div', { style: GRID }, filteredExperts.map((row) => renderExpertCard(row, {
                   writable, busy,
-                  onOpen: () => setSelectedTeamId(entry.team.team),
-                  onToggle: (next) => { void toggleTeam(entry.team, next) },
-                  onEdit: () => openEdit(entry.team),
-                }))),
+                  onToggle: (team, expertId, next) => { void toggleExpert(team, expertId, next) },
+                  onOpenTeam: (teamId) => setSelectedTeamId(teamId),
+                })))
+              : results.length === 0
+                ? NoticeBox({ kind: 'nomatch', title: t('panel.noMatch'), hint: t('panel.noMatchHint') })
+                : h('div', { style: GRID },
+                  results.map(({ entry, expertNames }) => renderTeamRow(entry.team, expertNames, {
+                    writable, busy,
+                    onOpen: () => setSelectedTeamId(entry.team.team),
+                    onToggle: (next) => { void toggleTeam(entry.team, next) },
+                    onEdit: () => openEdit(entry.team),
+                  }))),
         ),
         showDetail && selectedTeam !== null
           ? renderDetailModal(selectedTeam, {

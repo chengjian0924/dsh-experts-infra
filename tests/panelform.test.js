@@ -294,8 +294,8 @@ function basePayload() {
         rank: 600,
         reportLanguage: 'zh',
         experts: [
-          { id: 'lead', role: 'coordinator', card: '# 首席\nleads the demo' },
-          { id: 'coder', role: 'engineer', card: '# 工程师\nwrites the demo' },
+          { id: 'lead', role: 'coordinator', card: '# 首席\n\nleads the demo' },
+          { id: 'coder', role: 'engineer', card: '# 工程师\n\nwrites the demo' },
         ],
         escalations: [{ from: 'coder', to: 'lead', when: 'stuck', priority: 'P1' }],
         teamProse: '## 约定\n按流程走',
@@ -319,8 +319,12 @@ function basePayload() {
   }
 }
 
-/** Load + fetch + render until the panel is ready; returns tree + helpers. */
-async function readyPanel(t, { form, payload, translate } = {}) {
+/**
+ * Load + fetch + render until the panel is ready, then select `tab`
+ * (M9 keeps old assertions on the teams view; new tests pass 'experts').
+ * Returns tree + helpers.
+ */
+async function readyPanel(t, { form, payload, translate, tab = 'teams' } = {}) {
   const harness = await loadPanel({
     configForms: form === null ? undefined : (form ?? fakeForm({ value: BASE_VALUE }).form),
     translate,
@@ -330,6 +334,9 @@ async function readyPanel(t, { form, payload, translate } = {}) {
   let tree = harness.render(harness.entry.component, props)
   await tick()
   tree = harness.render(harness.entry.component, props)
+  const tabs = findNodes(tree, (n) => n.type === 'button' && n.props['data-tab'] === tab)
+  assert.equal(tabs.length, 1, `tab button ${tab} missing`)
+  tabs[0].props.onClick()
   return { ...harness, calls, props, get tree() { return harness.render(harness.entry.component, props) } }
 }
 
@@ -387,6 +394,108 @@ test('writable rows: enable switches, edit buttons, status chips', async (t) => 
   const texts = collectTexts(tree).join('\n')
   assert.ok(texts.includes('team.edited'))
   assert.ok(texts.includes('team.disabled'))
+})
+
+// ---------- M9 tabs + expert cards ----------
+
+test('M9 shell: header card, tab cards with counts, filter row', async (t) => {
+  const panel = await readyPanel(t, { tab: 'experts' })
+  const tree = panel.tree
+  const texts = collectTexts(tree).join('\n')
+  assert.ok(texts.includes('panel.title'))
+  assert.ok(texts.includes('panel.headerHint'))
+  assert.ok(texts.includes('panel.tabExperts'))
+  assert.ok(texts.includes('panel.tabTeams'))
+  // Counts: 3 expert rows (2 live + 1 individually disabled), 2 of them
+  // enabled (legacy team is team-disabled); 2 teams, 1 enabled.
+  const tabs = findNodes(tree, (n) => n.type === 'button' && typeof n.props['data-tab'] === 'string')
+  assert.equal(tabs.length, 2)
+  const expertsTab = tabs.find((n) => n.props['data-tab'] === 'experts')
+  const teamsTab = tabs.find((n) => n.props['data-tab'] === 'teams')
+  assert.equal(collectTexts(expertsTab).join(''), 'panel.tabExperts3panel.tabEnabled 2')
+  assert.equal(collectTexts(teamsTab).join(''), 'panel.tabTeams2panel.tabEnabled 1')
+  assert.equal(expertsTab.props['aria-pressed'], true)
+  assert.equal(teamsTab.props['aria-pressed'], false)
+  // Search box lives in the filter card and drives both tabs.
+  const search = findNodes(tree, (n) => n.type === 'input')[0]
+  assert.ok(search, 'search input missing')
+})
+
+test('M9 experts tab: card per roster entry incl. disabled, locks respected', async (t) => {
+  const panel = await readyPanel(t, { tab: 'experts' })
+  const tree = panel.tree
+  const texts = collectTexts(tree).join('\n')
+  // Fixture cards carry no （title） suffix, so the name falls back to the
+  // roster order excerpt text; persona titles surface when present.
+  assert.ok(texts.includes('leads the demo'))
+  assert.ok(texts.includes('writes the demo'))
+  // Individually disabled entry carries the disabled chip and its role text.
+  assert.ok(texts.includes('coordinator'))
+  assert.ok(texts.includes('team.disabled'))
+  const expertSwitches = switches(tree).filter((n) => n.props.label === 'detail.expertEnabled')
+  assert.equal(expertSwitches.length, 3)
+  const lead = expertSwitches.find((n) => n.props.checked === true && n.props.title === 'detail.coordinatorLock')
+  assert.ok(lead, 'demo coordinator switch missing')
+  assert.equal(lead.props.disabled, true, 'coordinator stays locked')
+  const coder = expertSwitches.find((n) => n.props.checked === true && n.props.title === 'team.disableHint')
+  assert.ok(coder, 'coder switch missing')
+  const legacy = expertSwitches.find((n) => n.props.checked === false)
+  assert.equal(legacy.props.disabled, true, 'experts of a disabled team cannot be toggled')
+  // Every card offers the owning-team view button.
+  const views = buttons(tree).filter((n) => collectTexts(n).join('') === 'panel.viewTeam')
+  assert.equal(views.length, 3)
+})
+
+test('M9 experts tab: toggling coder off appends the qualified disabledExperts key', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form, tab: 'experts' })
+  const coder = switches(panel.tree)
+    .find((n) => n.props.label === 'detail.expertEnabled' && n.props.title === 'team.disableHint' && n.props.checked === true)
+  coder.props.onChange(false)
+  await tick()
+  panel.tree
+  assert.deepEqual(fake.sets.map((s) => s.field), ['disabledExperts'])
+  assert.deepEqual(fake.sets[0].next, ['legacy-team/lead', 'demo-team/coder'])
+})
+
+test('M9 experts tab: view-team button opens the owning team detail modal', async (t) => {
+  const panel = await readyPanel(t, { tab: 'experts' })
+  const views = buttons(panel.tree).filter((n) => collectTexts(n).join('') === 'panel.viewTeam')
+  views[0].props.onClick()
+  const tree = panel.tree
+  assert.equal(modals(tree).length, 1)
+  assert.ok(collectTexts(tree).join('\n').includes('detail.routes'))
+})
+
+test('M9 search: experts tab filters by persona text, no-match box is expert-shaped', async (t) => {
+  const panel = await readyPanel(t, { tab: 'experts' })
+  const search = findNodes(panel.tree, (n) => n.type === 'input')[0]
+  search.props.onChange({ target: { value: 'writes' } })
+  let tree = panel.tree
+  let texts = collectTexts(tree).join('\n')
+  assert.ok(texts.includes('writes the demo'))
+  assert.ok(!texts.includes('leads the demo'), 'non-matching expert hidden')
+  search.props.onChange({ target: { value: 'zzz-no-such' } })
+  tree = panel.tree
+  texts = collectTexts(tree).join('\n')
+  assert.ok(texts.includes('panel.noMatchExperts'))
+  assert.ok(texts.includes('panel.noMatchExpertsHint'))
+})
+
+test('M9 tabs round-trip: experts grid <-> team rows without losing the query', async (t) => {
+  const panel = await readyPanel(t, { tab: 'experts' })
+  const search = findNodes(panel.tree, (n) => n.type === 'input')[0]
+  search.props.onChange({ target: { value: 'Legacy' } })
+  // teams tab: legacy team matches on team text; experts tab: no expert
+  // carries that token (role/card hay only).
+  const tabs = findNodes(panel.tree, (n) => n.type === 'button' && typeof n.props['data-tab'] === 'string')
+  tabs.find((n) => n.props['data-tab'] === 'teams').props.onClick()
+  let texts = collectTexts(panel.tree).join('\n')
+  assert.ok(texts.includes('Legacy disabled team'))
+  assert.ok(!texts.includes('Demo team for panel tests'))
+  tabs.find((n) => n.props['data-tab'] === 'experts').props.onClick()
+  texts = collectTexts(panel.tree).join('\n')
+  assert.ok(texts.includes('panel.noMatchExperts'))
 })
 
 test('disabling a team writes the whole disabledTeams array', async (t) => {

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- 面板改版 M9（用户 2026-12-18 参考图拍板）：专家团队页改为「标题卡 + 专家/专家团
+  双标签卡（含总数与已启用计数）+ 搜索/刷新条 + 卡片网格」四段布局——默认落在
+  专家标签，跨团队平铺每位专家一张卡（头像、中文名、负责人/专员 chip、模型提示、
+  人设摘要、所属团队 chip、查看所属团队按钮直达详情弹层），单卡开关即停用/启用
+  该专家（coordinator 与停用团队成员保持锁定，停用条目卡带「已停用」chip 并可
+  就地重新启用）；专家团标签沿用 M8 团队卡渲染为同网格。去除粘顶工具条与
+  外部徽标/反馈链接（参考图中的 GitHub 元素按用户要求不实现）。写通道、
+  快照语义与只读降级完全复用 M8 的 configForms 接缝，无新增 harness 接点。
+  测试：tests/panelform.test.js readyPanel 增加 tab 参数（默认 teams，旧 18 例
+  零改动）+ 新增 6 例（标签计数文本、专家卡开关矩阵、停用写 qualified key、
+  viewTeam 开弹层、专家搜索过滤与 noMatchExperts、标签往返保留查询词）。
+  全量 342 测试绿。
 - 修复：客户端模块 `inject` 缺 `configForms` 声明导致插件管理页「本页面的插件
   未能完成同步」（`cannot get property "configForms" without inject`）。cordis
   客户端运行时对未在模块 `inject` 列表声明的服务属性直接抛错而非返回

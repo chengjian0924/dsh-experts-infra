@@ -131,8 +131,15 @@ function menuPayload() {
       {
         name: 'demo-team',
         label: '演示负责人',
+        displayName: '演示团队',
         description: '测试用最小团队',
-        search: 'experts-demo-team demo-team 测试用最小团队 务虚汇报 lead 演示负责人 coder 演示工程师',
+        // Real payload haystack (web.js serializeMentionMenu): skillName, team
+        // id, description, displayName and expert card titles — never ids.
+        search: 'experts-demo-team demo-team 测试用最小团队 演示团队 演示负责人 演示工程师',
+        experts: [
+          { id: 'lead', coordinator: true, label: '演示负责人' },
+          { id: 'coder', label: '演示工程师' },
+        ],
       },
     ],
     lexicon: ['demo-team', 'lead', 'coder'],
@@ -162,7 +169,7 @@ test('client module declares the inputTriggers inject and registers an @ source'
   assert.equal(registered.length, 0)
 })
 
-test('candidates fetch the mention-menu route and return entries unfiltered', async (t) => {
+test('candidates return a whole-team row above the expert roster, both sectioned', async (t) => {
   const mod = await freshClientModule()
   const { registered } = applyClient(mod)
   const calls = stubFetch(t, () => jsonResponse(menuPayload()))
@@ -170,22 +177,34 @@ test('candidates fetch the mention-menu route and return entries unfiltered', as
   const candidates = await registered[0].candidates(null, {})
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url, MENTION_MENU_URL)
-  // Rows show only the Chinese title in `name` (no label → no alias twin);
-  // the team id rides in `value` as the pick payload.
+  // t() is identity in the fake context, so sections are the raw locale keys.
+  // Team row: Chinese displayName in `name`, kebab id in `value` (the team-level
+  // pre-step claim key). Expert rows: persona title in both `name` and `value`
+  // (the cardTitle the lexicon claims at expert level — never the id), the
+  // team name repeated in `description` as the containment label.
   assert.deepEqual(candidates, [
-    { name: '演示负责人', value: 'demo-team' },
+    { name: '演示团队', value: 'demo-team', section: 'panel.tabTeams' },
+    { name: '演示负责人', value: '演示负责人', section: 'panel.tabExperts', description: '演示团队' },
+    { name: '演示工程师', value: '演示工程师', section: 'panel.tabExperts', description: '演示团队' },
   ])
 })
 
-test('candidates filter on whitespace tokens, every token must hit the haystack', async (t) => {
+test('candidates filter on whitespace tokens against the team haystack and titles', async (t) => {
   const mod = await freshClientModule()
   const { registered } = applyClient(mod)
   stubFetch(t, () => jsonResponse(menuPayload()))
   const source = registered[0]
 
-  assert.equal((await source.candidates(null, { query: '演示' })).length, 1)
-  assert.equal((await source.candidates(null, { query: 'demo 演示' })).length, 1)
-  assert.equal((await source.candidates(null, { query: '演示 coder' })).length, 1)
+  // '演示' hits the team (displayName/cardTitles live in its haystack), so the
+  // whole team row plus both experts survive: 1 team + 2 expert rows.
+  assert.equal((await source.candidates(null, { query: '演示' })).length, 3)
+  // 'demo' is only in the team id/skillName, which no expert title contains —
+  // the team row shows via teamHit, both experts still ride the same teamHit.
+  assert.equal((await source.candidates(null, { query: 'demo' })).length, 3)
+  // '工程师' is a single card title: the team still matches its haystack, so
+  // the whole roster is surfaced under that team (containment, not exactness).
+  const narrow = await source.candidates(null, { query: '工程师' })
+  assert.equal(narrow.length, 3, 'team row + its roster shown when the team matches')
   assert.deepEqual(await source.candidates(null, { query: 'nomatch' }), [])
 })
 
@@ -212,7 +231,7 @@ test('a failed fetch yields an empty menu for that keystroke and recovers on the
   assert.equal(calls.length, 1)
   // Same keystroke window: the in-flight failure settled, so a retry refetches.
   fail = false
-  assert.equal((await source.candidates(null, {})).length, 1)
+  assert.equal((await source.candidates(null, {})).length, 3)
   assert.equal(calls.length, 2)
 })
 
@@ -234,8 +253,49 @@ test('a malformed payload is treated as a failed fetch, defensive per-entry', as
     ],
     lexicon: ['demo-team', '', 42],
   }
-  assert.deepEqual(await source.candidates(null, {}), [{ name: 'demo-team', value: 'demo-team' }])
+  // Only the second entry survives normalization (no displayName, no roster):
+  // a lone whole-team row under the team section, kebab id shown as fallback,
+  // and no expert rows (and no description, so no id leak).
+  assert.deepEqual(await source.candidates(null, {}), [
+    { name: 'demo-team', value: 'demo-team', section: 'panel.tabTeams' },
+  ])
   assert.deepEqual(source.lexicon(), ['demo-team'])
+})
+
+test('expert rows group by team: a matching team surfaces its roster, a non-matching team drops out', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  stubFetch(t, () =>
+    jsonResponse({
+      provider: 'dsh-experts',
+      teams: [
+        {
+          name: 'alpha',
+          displayName: '阿尔法团队',
+          search: 'alpha 阿尔法团队 阿尔法师',
+          experts: [{ id: 'a1', label: '阿尔法师' }],
+        },
+        {
+          name: 'beta',
+          displayName: '贝塔团队',
+          search: 'beta 贝塔团队 贝塔师',
+          experts: [{ id: 'b1', label: '贝塔师' }],
+        },
+      ],
+      lexicon: [],
+    }),
+  )
+  const source = registered[0]
+
+  // Typing one team's expert title matches that team's haystack (card titles
+  // live there) but not the other's: only alpha's team row + its roster appear,
+  // and they stay adjacent so the host renders one team section + one expert
+  // section without beta interleaving.
+  const out = await source.candidates(null, { query: '阿尔法' })
+  assert.deepEqual(out, [
+    { name: '阿尔法团队', value: 'alpha', section: 'panel.tabTeams' },
+    { name: '阿尔法师', value: '阿尔法师', section: 'panel.tabExperts', description: '阿尔法团队' },
+  ])
 })
 
 test('an aborted request short-circuits without touching the route', async (t) => {

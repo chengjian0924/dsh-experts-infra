@@ -1617,19 +1617,46 @@ window.__ModuleLoader__.load({
         }
         const query = String(req?.query ?? '').trim().toLowerCase()
         const tokens = query === '' ? [] : query.split(/\s+/).filter((token) => token !== '')
-        const visible = tokens.length === 0
-          ? menu.teams
-          : menu.teams.filter((entry) => tokens.every((token) => entry.search.includes(token)))
-        return visible.map((entry) => {
-          // Row shows the team label: the Chinese displayName first, else the
-          // coordinator persona title, else the kebab id. Host MenuView renders
-          // `label ?? name` as the primary line and appends an alias twin only
-          // when label is set and differs from name — so the title rides in
-          // `name` and `label` stays absent. The team id rides in `value`, the
-          // opaque pick payload the pipeline hands back, keeping the inserted
-          // mention the pre-step claim key.
-          return { name: entry.displayName ?? entry.label ?? entry.name, value: entry.name }
-        })
+        // The host MenuView renders `label ?? name` as the primary line and
+        // appends an alias twin only when label is set and differs from name,
+        // so the Chinese text rides in `name` and `label` stays absent. Any
+        // candidate carrying `section` makes the view drop the source-title
+        // row and render section headings instead (types.ts:64-72), and a
+        // `description` shows right-aligned (MenuView.tsx:186-190) — which is
+        // how the expert rows state their team containment, mirroring the
+        // composer button's two tabs in one sectioned column.
+        const teamSection = t('panel.tabTeams')
+        const expertSection = t('panel.tabExperts')
+        const out = []
+        // Whole-team dispatch rows first: selecting one inserts the kebab team
+        // id (the pre-step's team-level claim key), shown under its Chinese name.
+        for (const entry of menu.teams) {
+          const teamHit = tokens.length === 0 || tokens.every((token) => entry.search.includes(token))
+          if (!teamHit) continue
+          out.push({ name: entry.displayName ?? entry.label ?? entry.name, value: entry.name, section: teamSection })
+        }
+        // Then the persona-title expert roster, grouped by the same team. An
+        // expert row inserts the cardTitle (the lexicon's expert-level term),
+        // never the id; rows with no card title are skipped, and the team
+        // Chinese name rides in `description` only when it exists (so no kebab
+        // id leaks into the expert column).
+        for (const entry of menu.teams) {
+          const teamHit = tokens.length === 0 || tokens.every((token) => entry.search.includes(token))
+          const teamName = entry.displayName ?? entry.label ?? entry.name
+          for (const expert of entry.experts) {
+            const title = expert.label
+            if (title === undefined) continue
+            const titleHit = tokens.length === 0 || tokens.every((token) => title.toLowerCase().includes(token))
+            if (!teamHit && !titleHit) continue
+            out.push({
+              name: title,
+              value: title,
+              section: expertSection,
+              ...(entry.displayName === undefined ? {} : { description: entry.displayName }),
+            })
+          }
+        }
+        return out
       },
       warm() {
         freshMenu().catch(() => {})

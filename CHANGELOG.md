@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `@` 输入下拉（inputTriggers 源）改为「专家团 / 专家」两段分组，与 composer 双 Tab 呼应。
+  此前只列整团派遣行，现改为：专家团段一行整团（`name` 取 displayName→coordinator persona→kebab
+  id，`value` 仍为团队 kebab id，选中插入 `@<团队id> ` 走团队级 pre-step 认领）；专家段按团队列出
+  persona 标题行（`name`=`value`=cardTitle，选中插入 `@<persona 标题> ` 走专家级认领，与 buildLexicon
+  的 `add(expert.cardTitle,{expertId})` 对齐，绝不插 id），并以团队中文名作 `description` 右对齐小字体现
+  包含关系。用宿主 `InputTriggerCandidate.section`（相邻同段只插一次表头、任一行带 section 即隐藏源标题行，
+  见 input-trigger types.ts:64-72 + MenuView 段逻辑）实现，段标题复用 locale `panel.tabTeams`/`panel.tabExperts`。
+  仅 `expert.label`（cardTitle）存在才出专家行（无标题即跳过，避免泄漏内部 id）；`description` 仅 displayName
+  存在才出。过滤：团队段按 `entry.search`，专家行按其所属团队命中或自身标题命中保留。onPick 不变。
+  测试：tests/client-mention.test.js 候选断言改为两段，新增跨团队分组防回归（输入某团队专家标题只 surfacing
+  该团队行+其花名册、他团队整段掉出）。全量 350 + guard 13 绿。
 - 修复：每次重启宿主专家面板必现只读（无法停用团队/专家）。根因是
   schema.js 用 `require(schemastery/lib/index.cjs)` 探测宿主 schema 工厂，
   CJS 构建内部 require 纯 ESM 的 `@deepseek-ai/cosmokit` 走 Node require(esm)

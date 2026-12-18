@@ -309,6 +309,9 @@ my-team/
 | `teamWatchPollIntervalMs` | `5000` | M5-1：`fs.watch` 不可用时的指纹轮询间隔 |
 | `teamWatchMaxWatchers` | `256` | M5-1：同时挂起的 watcher 上限（超出即截断并依赖轮询） |
 | `modelHintAuditEnabled` | `true` | M5-2：花名册 modelHint 与实际派遣模型的不一致告警（收不到 descriptor 事件时静默，不阻断会话） |
+| `disabledTeams` | `[]` | M8：停用的团队 id 列表（面板/设置表单写入；停用团队保留在目录但技能加载返回不可用，@ 词典与输入菜单同步剔除） |
+| `disabledExperts` | `[]` | M8：停用的专家键列表（`团队id/专家id`；coordinator 不可停用；连带剔除其升级矩阵行） |
+| `teamEdits` | `[]` | M8：团队覆盖层（description/whenToUse/专家卡片文本），面板编辑卡片即写此键，引擎组装时叠加 |
 
 环境变量：`DSH_EXPERTS_PROVIDER_NAME`、`DSH_HOME`、`DSH_EXPERTS_MENTION=0`、`DSH_EXPERTS_MENTION_MODE`、`DSH_EXPERTS_MENTION_EXTRA_TERMS`、`DSH_EXPERTS_MENTION_RENDER_BODY=0`、`DSH_EXPERTS_MENTION_ARBITRATION`（`ask`/`nearest`）、`DSH_EXPERTS_WIKI=0`、`DSH_EXPERTS_WIKI_PATH`、`DSH_EXPERTS_WIKI_MODEL`、`DSH_EXPERTS_WIKI_MAX_TOKENS`、`DSH_EXPERTS_WIKI_MAX_CHARS`、`DSH_EXPERTS_WIKI_TIMEOUT_MS`、`DSH_EXPERTS_WIKI_SCOPE`、`DSH_EXPERTS_WIKI_REDACT`、`DSH_EXPERTS_WIKI_SINK`（`file`/`mnemon`）、`DSH_EXPERTS_WIKI_MEMORY_STORE`、`DSH_EXPERTS_WIKI_MEMORY_BIN`、`DSH_EXPERTS_WIKI_MEMORY_DATA_DIR`、`DSH_EXPERTS_EGRESS=0`、`DSH_EXPERTS_EGRESS_BLOCKED`、`DSH_EXPERTS_EGRESS_MCP_ALLOW`（分号/逗号分隔）、`DSH_EXPERTS_WIKI_READ=0`、`DSH_EXPERTS_TEAM_WATCH=0`、`DSH_EXPERTS_TEAM_WATCH_DEBOUNCE_MS`、`DSH_EXPERTS_TEAM_WATCH_POLL_MS`、`DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS`。
 

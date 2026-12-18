@@ -20,6 +20,14 @@
  * M7-1 registers a read-only JSON route on the optional `webServer` service
  * (see src/web.js) feeding the Web UI expert panel (see client.js).
  *
+ * M8 (2026-12-18) adds live team state: the panel disables teams/experts and
+ * edits persona cards through the host settings namespace (`ctx.remote.settings`
+ * client-side; `ctx.settings` node-side), and every consumer here reads the
+ * three volatile keys (`disabledTeams`, `disabledExperts`, `teamEdits`)
+ * through one live reader so writes take effect without a plugin remount.
+ * The client pings POST /api/dsh-experts/refresh after a successful write so
+ * the harness skill catalog and the mention lexicon drop their caches.
+ *
  * Verified harness seams (see docs/seams.md 接点台账):
  * - `inject = ['skills']` (SkillRegistry service name)
  * - `ctx.skills.registerProvider(create)` with `{signal, invalidate}` control
@@ -28,7 +36,7 @@
  *   `source.kind === 'agent-inject'` (same channel as harness's own injects)
  */
 
-import { resolveConfig } from './config.js'
+import { readTeamState, resolveConfig } from './config.js'
 import { createMentionInjector } from './mention.js'
 import { pluginError } from './errors.js'
 import { discoverTeams, loadTeam, teamRoots } from './teams.js'
@@ -36,11 +44,15 @@ import { createWikiTracker, splitModel } from './wiki.js'
 import { createEgressGuard } from './egress.js'
 import { createModelHintAuditor } from './modelhint.js'
 import { createTeamWatcher } from './watch.js'
-import { registerMentionMenuRoute, registerTeamsRoute } from './web.js'
+import { registerMentionMenuRoute, registerRefreshRoute, registerTeamsRoute } from './web.js'
 
 export const version = '0.1.0'
 export const name = 'dsh-experts'
 export const inject = ['skills', 'llm']
+// Host settings-form schema for the three live keys (src/schema.js resolves
+// the host's schemastery; undefined on hosts without it, where the panel
+// degrades to read-only).
+export { Config } from './schema.js'
 
 /**
  * Plugin entry. Cordis passes the patch-layer `config` object; invalid config
@@ -48,6 +60,33 @@ export const inject = ['skills', 'llm']
  */
 export function apply(ctx, config = {}) {
   const resolved = resolveConfig(config)
+
+  // ---------- M8 live team state ----------
+  // Volatile settings writes call fiber.resolveConfig() on the running fiber,
+  // so the settings service's describe() (which reads the fiber's effective
+  // config) always answers fresh values — the verified live channel. The
+  // settings service is core on DSH hosts; when it is absent this falls back
+  // to the apply-time snapshot (writes still persist for the next start).
+  let liveSettings = null
+  ctx.inject(['settings'], (settings) => {
+    liveSettings = settings
+    return () => {
+      liveSettings = null
+    }
+  })
+  const teamState = () => {
+    if (liveSettings !== null) {
+      try {
+        const descriptor = liveSettings.describe().find((row) => row.ns === 'dsh-experts')
+        if (descriptor !== undefined && descriptor.value !== null && typeof descriptor.value === 'object') {
+          return readTeamState(descriptor.value)
+        }
+      } catch (error) {
+        ctx.logger?.warn?.(`dsh-experts: live settings read failed, falling back to startup config: ${String(error)}`)
+      }
+    }
+    return readTeamState(config)
+  }
 
   // ---------- M5-1 team hot reload ----------
   // The harness caches completed skill catalogs, so an edit stays invisible
@@ -71,8 +110,8 @@ export function apply(ctx, config = {}) {
   if (resolved.mentionEnabled) {
     injector = createMentionInjector({
       resolved,
-      discover: (options) => discoverTeams(resolved, options),
-      load: (candidate) => loadTeam(resolved, candidate, {}),
+      discover: (options) => discoverTeams(resolved, { ...options, teamState }),
+      load: (candidate) => loadTeam(resolved, candidate, { teamState }),
       logger: ctx.logger,
       now: () => Date.now(),
       randomId: () => randomUuid(),
@@ -116,9 +155,9 @@ export function apply(ctx, config = {}) {
     return {
       name: resolved.providerName,
       list: async (options = {}) => {
-        return discoverTeams(resolved, options)
+        return discoverTeams(resolved, { ...options, teamState })
       },
-      get: async (candidate, options = {}) => loadTeam(resolved, candidate, options),
+      get: async (candidate, options = {}) => loadTeam(resolved, candidate, { ...options, teamState }),
     }
   })
   // M3/M4 share one session/event dispatcher: wiki needs turn facts, egress
@@ -166,7 +205,7 @@ export function apply(ctx, config = {}) {
     // discovery the provider uses, so M5-1 invalidations propagate here too.
     const auditor = createModelHintAuditor({
       resolved,
-      discoverCandidates: async (options) => discoverTeams(resolved, options ?? {}),
+      discoverCandidates: async (options) => discoverTeams(resolved, { ...options, teamState }),
       logger: ctx.logger,
     })
     eventListeners.push(auditor.onEvent)
@@ -186,14 +225,23 @@ export function apply(ctx, config = {}) {
   ctx.inject(['webServer'], (hostCtx) => {
     registerTeamsRoute(hostCtx, {
       resolved,
-      discover: async (options = {}) => discoverTeams(resolved, options),
+      discover: async (options = {}) => discoverTeams(resolved, { ...options, teamState }),
+      teamState,
+      onStateChange: invalidateAll,
       logger: ctx.logger,
     })
     // P3 composer '@' menu: same discovery, mention-derived payload; the
     // client module's inputTriggers source consumes it.
     registerMentionMenuRoute(hostCtx, {
       resolved,
-      discover: async (options = {}) => discoverTeams(resolved, options),
+      discover: async (options = {}) => discoverTeams(resolved, { ...options, teamState }),
+      logger: ctx.logger,
+    })
+    // M8: explicit write-then-refresh channel. The client calls this after a
+    // successful settings write so the skill catalog and mention lexicon drop
+    // their caches immediately (the model never sees a stale roster).
+    registerRefreshRoute(hostCtx, {
+      onRefresh: invalidateAll,
       logger: ctx.logger,
     })
   })

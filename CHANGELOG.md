@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- 面板活配置：停用团队/专家 + 团队卡片编辑（M8，复刻 dsh-agency-agents 交互）：
+  三个 volatile 活配置键 `disabledTeams`/`disabledExperts`/`teamEdits` 经宿主
+  settings 表单通道写入（client `ctx.inject(['settings'])` → `form.set()` →
+  configEditor.edit → fiber.resolveConfig 热重解析，写后无需重启插件；schema
+  由 schema.js 运行时探测宿主 schemastery（候选实测 `.volatile` 支持，本机
+  profiles 层 3.18.2 无 volatile 跳过、desktop 3.20.0 可用；探测不到时面板
+  降级只读并标记不可写，绝不伪装写入成功）。引擎侧 readTeamState() 每次重
+  校验三键形状（坏形状 fail loud `INVALID_CONFIG`）、applyTeamOverlay() 把
+  状态叠加到已校验 manifest（停用专家连带剪除其升级矩阵行；coordinator 不可
+  停用；卡片覆盖与文件卡片同源校验 MAX_CARD_BYTES/CARD_FENCE_PATTERN）；
+  discoverTeams 候选 metadata 携带 disabled/edited/disabledRoster 供面板渲染
+  停用区，loadTeam 对停用团队返回 undefined（面板保留行、技能不再装载）；
+  `@` 词典与输入菜单同步剔除停用团队/专家。热失效三通道：web 路由每次请求
+  比对活状态指纹变化即 invalidateAll()（惰性守卫）、面板写后主动 ping
+  `POST /api/dsh-experts/refresh`（405/400/500 分层 fail loud）、mention 注入
+  器 2s TTL 快照兜底。面板 UI 复刻参考仓库侧栏交互（团队卡列表 + 详情弹层
+  + 编辑对话框 + 停用开关 + coordinator 锁 + 重置编辑，见 client.js 与
+  tests/panelform.test.js）。接点出处记 docs/seams.md §16 S13 与 CLAUDE.md
+  台账「settings 活配置写通道」行。测试：新增 tests/overlay.test.js 21 例
+  （readTeamState 校验/冻结/volatile 解包、overlay 过滤与升级矩阵剪除、发现
+  metadata 旗标、停用团队不装载、未知引用 fail loud、陈旧 disabledTeams 键
+  惰性）+ tests/panelform.test.js（fork 交付）。
+
 - 团队重构为 12 内设部门经理 + 每专家 lucide 彩色图标（用户 2026-12-18 拍板）：
   njcb-digital-banking 花名册由 1 负责人 + 8 经理改为 1 负责人 + 12 内设部门
   经理（对应部门「3 中心 12 内设部门」真实架构）：general-admin（综合管理）、

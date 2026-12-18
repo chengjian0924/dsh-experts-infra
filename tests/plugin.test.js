@@ -79,14 +79,15 @@ describe('apply (plugin entry)', () => {
     assert.ok(listeners.some((l) => l.event === 'session/event'))
   })
 
-  it('apply wires the panel and mention-menu bridges on the optional webServer service', () => {
+  it('apply wires the panel and mention-menu bridges on the optional webServer service', async () => {
     const { ctx, injections } = fakeContext()
     apply(ctx, { wikiEnabled: false })
     const wired = injections.find((i) => Array.isArray(i.serviceNames) && i.serviceNames.includes('webServer'))
     assert.notEqual(wired, undefined, 'apply must inject on the optional webServer service')
 
-    // Simulate the service resolving: the nested callback registers both
-    // read-only routes (roster panel + composer '@' mention menu).
+    // Simulate the service resolving: the nested callback registers the
+    // read-only routes (roster panel + composer '@' mention menu) plus the
+    // M8 write-through refresh ping.
     const routes = []
     wired.callback({ webServer: { register(route) { routes.push(route); return () => {} } } })
     assert.deepEqual(
@@ -94,8 +95,17 @@ describe('apply (plugin entry)', () => {
       [
         { kind: 'exact', path: '/api/dsh-experts/teams' },
         { kind: 'exact', path: '/api/dsh-experts/mention-menu' },
+        { kind: 'exact', path: '/api/dsh-experts/refresh' },
       ],
     )
+    // M8: the refresh route answers POST (running the shared invalidator) and
+    // refuses everything else, mirroring the read-only routes' discipline.
+    const refresh = routes.find((r) => r.path === '/api/dsh-experts/refresh')
+    const ok = await refresh.resource({ method: 'POST', url: 'http://x/api/dsh-experts/refresh', body: null })
+    assert.equal(ok.status, 200)
+    assert.deepEqual(await ok.json(), { ok: true })
+    const bad = await refresh.resource({ method: 'GET', url: 'http://x/api/dsh-experts/refresh', body: null })
+    assert.equal(bad.status, 405)
   })
 
   it('list() surfaces the bundled team end-to-end through the provider closure', async () => {

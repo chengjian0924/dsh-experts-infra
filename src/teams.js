@@ -6,13 +6,20 @@
  * (2026-12-17) — rosters ship with the plugin. An unreadable root and a
  * malformed team both fail loud with the precise path, and two bundled teams
  * claiming the same name are an authoring bug that fails loud too.
+ *
+ * M8 (2026-12-18): discovery and loading accept `options.teamState`, a
+ * function returning the live snapshot from readTeamState(). Disabling and
+ * editing apply at both layers so the panel, the skill catalog, and the
+ * mention lexicon all see the same effective rosters.
  */
 
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pluginError } from './errors.js'
+import { EMPTY_TEAM_STATE } from './config.js'
 import { bundledTeamsDir, templatesDir } from './paths.js'
 import { validateTeam } from './manifest.js'
+import { applyTeamOverlay } from './overlay.js'
 import { composeTeamSkill, readWorkflowTemplate } from './compose.js'
 
 const BUNDLED_RANK = 600
@@ -83,6 +90,7 @@ export function teamRoots() {
 
 export async function discoverTeams(resolved, options = {}) {
   const signal = options.signal
+  const teamState = typeof options.teamState === 'function' ? options.teamState : () => EMPTY_TEAM_STATE
   const roots = teamRoots()
 
   const availableWorkflows = await listWorkflows()
@@ -100,12 +108,49 @@ export async function discoverTeams(resolved, options = {}) {
   }
   const byName = dedupeBundledTeams(scanned)
   const candidates = []
+  const state = teamState()
   for (const team of byName.values()) {
     const manifest = await validateTeam(team.teamDir, { availableWorkflows })
-    candidates.push(toCandidate(resolved, manifest, team.source, team.rank))
+    const overlay = state.teamEdits.find((edit) => edit.team === manifest.name) ?? null
+    const { manifest: effective, disabledRoster, edited } = applyTeamOverlay(manifest, state, overlay)
+    candidates.push(toCandidate(resolved, effective, team.source, team.rank, {
+      disabled: state.disabledTeams.includes(manifest.name) || undefined,
+      edited: edited || undefined,
+      disabledRoster: disabledRoster.length > 0 ? disabledRoster : undefined,
+    }))
   }
   candidates.sort((a, b) => a.name.localeCompare(b.name))
+  if (!aborted) assertStateReferences(state, candidates)
   return aborted ? { candidates, complete: false } : candidates
+}
+
+/**
+ * Cross-team checks for live state: every disabledExperts key and every
+ * teamEdits overlay must reference a discovered team. Fail loud (红线 2) so a
+ * stale config key (team renamed/removed) surfaces as a precise error instead
+ * of being silently ignored.
+ */
+function assertStateReferences(state, candidates) {
+  const names = new Set(
+    candidates.map((candidate) => candidate.metadata?.team).filter((name) => typeof name === 'string'),
+  )
+  for (const key of state.disabledExperts) {
+    const team = key.slice(0, key.indexOf('/'))
+    if (!names.has(team)) {
+      throw pluginError(
+        `dsh-experts: disabledExperts references unknown team "${team}" (key ${JSON.stringify(key)})`,
+        'INVALID_CONFIG',
+      )
+    }
+  }
+  for (const edit of state.teamEdits) {
+    if (!names.has(edit.team)) {
+      throw pluginError(
+        `dsh-experts: teamEdits references unknown team ${JSON.stringify(edit.team)}`,
+        'INVALID_CONFIG',
+      )
+    }
+  }
 }
 
 /**
@@ -130,7 +175,7 @@ export function dedupeBundledTeams(scanned) {
   return byName
 }
 
-function toCandidate(resolved, manifest, source, rank) {
+function toCandidate(resolved, manifest, source, rank, flags = {}) {
   return {
     name: `experts-${manifest.name}`,
     description: manifest.description,
@@ -142,7 +187,13 @@ function toCandidate(resolved, manifest, source, rank) {
     rank,
     locator: { teamDir: manifest.teamDir, source, rank },
     path: join(manifest.teamDir, 'team.json'),
-    metadata: candidateMetadata(manifest),
+    metadata: {
+      ...candidateMetadata(manifest),
+      // M8 live state flags (additive; absent stays absent for old consumers):
+      ...(flags.disabled === undefined ? {} : { disabled: true }),
+      ...(flags.edited === undefined ? {} : { edited: true }),
+      ...(flags.disabledRoster === undefined ? {} : { disabledExperts: flags.disabledRoster }),
+    },
   }
 }
 
@@ -184,50 +235,62 @@ function candidateMetadata(manifest) {
  * Load one team's full skill definition for a previously listed candidate.
  * The team is re-validated on load so edits between list() and get() surface
  * as loud errors instead of stale content.
+ *
+ * M8: a team whose live state is disabled resolves to `undefined` (the skill
+ * stays listed for the panel but loads nothing — same semantics as any other
+ * unloadable candidate), and teamEdits/card overlays apply to the body.
  */
 export async function loadTeam(resolved, candidate, options = {}) {
   if (candidate === null || typeof candidate !== 'object') {
     throw pluginError('dsh-experts: get() requires a candidate object from list()', 'INVALID_CONFIG')
   }
   if (options.signal !== undefined && options.signal.aborted) return undefined
+  const teamState = typeof options.teamState === 'function' ? options.teamState : () => EMPTY_TEAM_STATE
   const locator = candidate.locator
   if (locator === null || typeof locator !== 'object' || typeof locator.teamDir !== 'string') {
     throw pluginError('dsh-experts: candidate locator is missing teamDir; candidates are borrowed from this provider only', 'INVALID_CONFIG')
   }
   const availableWorkflows = await listWorkflows()
+  const state = teamState()
   const manifest = await validateTeam(locator.teamDir, { availableWorkflows })
+  if (state.disabledTeams.includes(manifest.name)) return undefined
+  const overlay = state.teamEdits.find((edit) => edit.team === manifest.name) ?? null
+  const { manifest: effective, disabledRoster, edited } = applyTeamOverlay(manifest, state, overlay)
   const template = await readWorkflowTemplate(manifest.workflow)
-  const content = composeTeamSkill(manifest, template, {
+  const content = composeTeamSkill(effective, template, {
     wikiReadEnabled: resolved.wikiReadEnabled,
     wikiSink: resolved.wikiSink,
     wikiMemoryStore: resolved.wikiMemoryStore,
   })
   return {
-    name: `experts-${manifest.name}`,
-    description: manifest.description,
-    ...(manifest.whenToUse === undefined ? {} : { whenToUse: manifest.whenToUse }),
+    name: `experts-${effective.name}`,
+    description: effective.description,
+    ...(effective.whenToUse === undefined ? {} : { whenToUse: effective.whenToUse }),
     invocation: { modelInvocable: true, userInvocable: true },
     source: locator.source,
     // M5-3: rank travels with the definition so the mention layer can arbitrate
     // same-term hits across teams deterministically (additive field, no rename).
     ...(locator.rank === undefined ? {} : { rank: locator.rank }),
     provider: resolved.providerName,
-    resourceBase: { kind: 'directory', path: manifest.teamDir },
+    resourceBase: { kind: 'directory', path: effective.teamDir },
     content,
-    path: join(manifest.teamDir, 'team.json'),
+    path: join(effective.teamDir, 'team.json'),
     metadata: {
-      team: manifest.name,
-      workflow: manifest.workflow,
-      coordinator: manifest.experts.find((expert) => expert.role === 'coordinator').id,
-      experts: manifest.experts.map((expert) => expert.id),
-      expertRoster: manifest.experts.map((expert) => ({
+      team: effective.name,
+      workflow: effective.workflow,
+      coordinator: effective.experts.find((expert) => expert.role === 'coordinator').id,
+      experts: effective.experts.map((expert) => expert.id),
+      expertRoster: effective.experts.map((expert) => ({
         id: expert.id,
         role: expert.role,
-        card: manifest.cards.get(expert.id),
+        card: effective.cards.get(expert.id),
         // M5-2 audit prerequisite: the hint the lead is expected to pass to
         // subagent. Additive field; absent stays absent for old consumers.
         ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
       })),
+      // M8 live state flags (additive):
+      ...(edited ? { edited: true } : {}),
+      ...(disabledRoster.length > 0 ? { disabledExperts: disabledRoster } : {}),
     },
   }
 }

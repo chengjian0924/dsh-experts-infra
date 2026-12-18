@@ -23,6 +23,12 @@ const KNOWLEDGE_MCP_KEYS = ['server']
 const MAX_EXPERTS = 13
 const MAX_DESCRIPTION = 500
 const MAX_CARD_BYTES = 32 * 1024
+const CARD_FENCE_PATTERN = /^\s*`{4,}/m
+
+// Single source of truth for the card-size/fence limits; config.js reuses
+// both for teamEdits card overrides so file cards and edited cards follow
+// exactly one rule set.
+export { MAX_CARD_BYTES, CARD_FENCE_PATTERN }
 const MAX_TEAM_PROSE_BYTES = 64 * 1024
 
 function fail(teamDir, message) {
@@ -120,7 +126,7 @@ async function readCard(teamDir, cardPath) {
       cause,
     })
   }
-  if (/^\s*`{4,}/m.test(content)) {
+  if (CARD_FENCE_PATTERN.test(content)) {
     fail(teamDir, `expert card contains a 4+ backtick fence line which would break skill-body fencing: ${cardPath}`)
   }
   return content

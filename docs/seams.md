@@ -451,3 +451,63 @@ grep/find 对包内路径静默落空（本仓库早前对 asar 内源码的个�
 onSelect/onClose 行为、side/portal/align 常量；原语以 marker 桩替换（真原语
 是编译产物，Node 侧不可渲染）。`package.json` external 声明与工厂 require 的
 一致性由测试双向锁定（漏声明 → require 名漂移即红）。
+
+## 16. M8 接点核查（S13，settings 活配置写通道 2026-12-18 实证）
+
+**结论：客户端可以经宿主 settings 服务写本插件的 volatile 配置键；写后宿主对
+运行中插件原重解析配置（不重启），引擎在发现/装配/路由各层惰性重读活状态并
+自行失效缓存。三个活键（disabledTeams/disabledExperts/teamEdits）由此获得
+「面板写 → 下一次发现即生效」的闭环，无需重启会话。**
+
+**settings 服务（client 侧，`@deepseek-ai/dsh-client-ui-settings`）**
+
+- package.json：`dsh.client.inject` 追加 `@deepseek-ai/dsh-client-ui-settings`；
+  client 工厂内消费其 `configForms` 服务（`ConfigForms extends
+  Service(ctx, 'configForms')`）。
+- `ctx.configForms.get('dsh-experts')` → `ConfigFormController`：
+  `getSnapshot()`（`{status, value, revision, writable}`）、`subscribe`、
+  `set(field, value)`（内部 `mutate([{op:'set', path:[field], value}])` →
+  `remote.settings.mutate(ns, ops, revision)`，带 revision 乐观并发）、
+  `unset(field)`；`SettingsForms.write()` → `configEditor.edit()` 落盘并热
+  重解析（见下）。
+- 远端异常统一 `RemoteError`（`dsh-api-settings-controller` 分类），客户端
+  按 message 呈现为通知，不静默吞（红线 2 的客户端面）。
+- 表单渲染走宿主 config-form（schemastery schema 即表单定义），本插件在
+  schema.js 内以运行时探测的宿主 schemastery 工厂构造 Config。
+- 与插件进程内 `ctx.inject(['settings'])` 的 `svc.describe()`（settings-mirror
+  惯用法）是同一 settings 后端的两张面：client 写、引擎读。
+
+**volatile 语义（`@deepseek-ai/schemastery` + fiber，装机实码）**
+
+- 只有 schema 标记 `volatile()` 的字段可经 settings 表单写；未标记的字段写
+  路径抛 `Config field ... is not volatile`。本插件三个活键全部标记
+  `z.array(...).default([]).volatile()`。
+- 写完成路径：configEditor.edit() → replaceConfig() 中
+  `if (fiber?.state === FiberState.ACTIVE) fiber.resolveConfig(next)` —— 对
+  运行中插件原重解析配置，fiber 状态非 ACTIVE 时退化为下次加载生效。
+- 候选探测：本机存在两层 schemastery（`profiles/node_modules` 3.18.2 无
+  `.volatile`，`profiles/desktop/node_modules` 3.20.0 有）。schema.js 的
+  loadHostSchemastery() 对每个候选实测 `factory.object({}).volatile` 是否为
+  函数，无 volatile 的候选跳过，保证只有支持活键的宿主才启用表单通道
+  （不支持时 hasLiveConfig()=false，面板降级为只读，不伪装可写）。
+
+**引擎侧活状态读取（红线 1 的「不猜 API」边界）**
+
+- 插件进程内 `ctx.inject(['settings'])`（宿主 settings 服务，服务名已验证）
+  → `svc.describe()` 返回命名空间列表，取 `namespace === 'dsh-experts'` 的
+  `value` 即当前活配置（settings-mirror 惯用法）。
+- readTeamState() 每次 unwrap volatile 引用（`{get()}`）并重校验三键形状，
+  坏形状 fail loud `INVALID_CONFIG`（不静默降级为零值）。
+- 失效策略：provider 的 catalog 与 `@` 词典缓存按「读写不对称」处理——
+  web 路由每次请求比对活状态指纹（stateKey），变化即调 invalidateAll()
+  失效技能目录与词典缓存；mention 注入器自身 2s TTL 快照兜底。另注册
+  `POST /api/dsh-experts/refresh` 供面板写后主动 ping（405/400/500 分层，
+  失败 fail loud 落 REFRESH_FAILED 事件）。
+
+**风险与边界**
+
+- settings 服务缺席（禁用相关 bundle）时面板只读，标记「不可写」而不是隐藏
+  （部署一致性：能力缺失必须可见，禁止伪装成已写入）。
+- teamEdits 的卡片文本走 config.js 的 manifest 同源校验
+  （MAX_CARD_BYTES/CARD_FENCE_PATTERN 自 manifest.js 导出，单一事实源），
+  编辑后的卡片与文件卡片遵循完全相同的规则。

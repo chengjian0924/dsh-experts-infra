@@ -2,12 +2,43 @@
  * Plugin config resolution. Cordis passes the `config:` object from the patch
  * layer; env overrides happen in cordis.patch.yml expressions, so here we only
  * validate what arrives. Unknown keys are rejected (typo protection).
+ *
+ * M8 (2026-12-18): three live team-state keys (disabledTeams, disabledExperts,
+ * teamEdits) are validated here but deliberately excluded from the frozen
+ * result — they are volatile on the host (settings-form editable) and arrive
+ * as cosmokit live refs after `Config()` runs, so a apply-time snapshot would
+ * go stale. Live consumers read them through readTeamState() instead.
  */
 
 import { pluginError } from './errors.js'
 import { MCP_SERVER_NAME } from './mcp.js'
+import { CARD_FENCE_PATTERN, MAX_CARD_BYTES } from './manifest.js'
 
-const ALLOWED_KEYS = ['providerName', 'dshHome', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiSink', 'wikiMemoryStore', 'wikiMemoryDataDir', 'wikiMemoryBin', 'wikiReadEnabled', 'egressEnabled', 'egressBlockedTools', 'egressMcpAllowServers', 'teamWatchEnabled', 'teamWatchDebounceMs', 'teamWatchPollIntervalMs', 'teamWatchMaxWatchers', 'mentionArbitration', 'modelHintAuditEnabled']
+const ALLOWED_KEYS = ['providerName', 'dshHome', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiSink', 'wikiMemoryStore', 'wikiMemoryDataDir', 'wikiMemoryBin', 'wikiReadEnabled', 'egressEnabled', 'egressBlockedTools', 'egressMcpAllowServers', 'teamWatchEnabled', 'teamWatchDebounceMs', 'teamWatchPollIntervalMs', 'teamWatchMaxWatchers', 'mentionArbitration', 'modelHintAuditEnabled', 'disabledTeams', 'disabledExperts', 'teamEdits']
+
+const TEAM_EDIT_KEYS = ['team', 'description', 'whenToUse', 'experts']
+const EXPERT_EDIT_KEYS = ['id', 'card']
+const QUALIFIED_EXPERT_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+/** Empty live team state: nothing disabled, nothing overridden. */
+export const EMPTY_TEAM_STATE = Object.freeze({
+  disabledTeams: Object.freeze([]),
+  disabledExperts: Object.freeze([]),
+  teamEdits: Object.freeze([]),
+})
+
+/**
+ * Unwrap a cosmokit volatile live reference to its current value. Values
+ * marked volatile in the schema (see schema.js) reach `apply()` as
+ * `{ get() }` refs once the host loader has run `Config()`; plain values
+ * (hosts without schemastery, unit tests) pass through unchanged.
+ */
+export function unwrapLive(value) {
+  if (value !== null && typeof value === 'object' && typeof value.get === 'function') {
+    return value.get()
+  }
+  return value
+}
 
 function nonEmptyString(value, fallback, field) {
   const resolved = value === null ? invalidNull(field) : value ?? fallback
@@ -96,6 +127,11 @@ export function resolveConfig(config = {}) {
       'INVALID_CONFIG',
     )
   }
+  // Validate the live team-state keys once at apply time (fail loud early);
+  // their live values are re-read through readTeamState() on every use.
+  stringArray(unwrapLive(config.disabledTeams), [], 'disabledTeams')
+  disabledExpertKeys(unwrapLive(config.disabledExperts))
+  teamEdits(unwrapLive(config.teamEdits))
   if (config.dshHome !== undefined) nonEmptyString(config.dshHome, undefined, 'dshHome') // null is rejected here too
   const dshHome = config.dshHome === undefined ? undefined : config.dshHome.trim()
   const wikiSink = sinkMode(config.wikiSink)
@@ -139,6 +175,133 @@ export function resolveConfig(config = {}) {
     mentionArbitration: arbitration(config.mentionArbitration),
     modelHintAuditEnabled: strictBoolean(config.modelHintAuditEnabled, true, 'modelHintAuditEnabled'),
   })
+}
+
+/**
+ * Live snapshot of the three volatile team-state keys. Volatile refs are
+ * unwrapped and the values re-validated on every read, so a host-side
+ * settings write that somehow bypasses schema validation still fails loud
+ * here (红线 2) instead of silently poisoning discovery.
+ * @param {Record<string, unknown>} config raw plugin config object
+ */
+export function readTeamState(config = {}) {
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    throw pluginError('dsh-experts: config must be an object', 'INVALID_CONFIG')
+  }
+  return Object.freeze({
+    disabledTeams: Object.freeze(stringArray(unwrapLive(config.disabledTeams), [], 'disabledTeams')),
+    disabledExperts: disabledExpertKeys(unwrapLive(config.disabledExperts)),
+    teamEdits: teamEdits(unwrapLive(config.teamEdits)),
+  })
+}
+
+/** disabledExperts entries are qualified "teamId/expertId" keys. */
+function disabledExpertKeys(value) {
+  const resolved = value === null ? invalidNull('disabledExperts') : value ?? []
+  if (!Array.isArray(resolved) || resolved.some((item) => typeof item !== 'string' || item.trim() === '')) {
+    throw pluginError('dsh-experts: disabledExperts must be an array of "teamId/expertId" keys', 'INVALID_CONFIG')
+  }
+  for (const entry of resolved) {
+    if (!QUALIFIED_EXPERT_KEY.test(entry.trim())) {
+      throw pluginError(
+        `dsh-experts: disabledExperts entry must look like "teamId/expertId", got ${JSON.stringify(entry)}`,
+        'INVALID_CONFIG',
+      )
+    }
+  }
+  return Object.freeze(resolved.map((item) => item.trim()))
+}
+
+/** Single-line, pipe-free inline text (same rule as manifest.js inline fields). */
+function inlineTextField(value, field) {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw pluginError(`dsh-experts: ${field} must be a non-empty string`, 'INVALID_CONFIG')
+  }
+  const trimmed = value.trim()
+  if (/[\n\r|]/.test(trimmed)) {
+    throw pluginError(`dsh-experts: ${field} must be single-line and pipe-free (it is inlined into the skill body tables)`, 'INVALID_CONFIG')
+  }
+  return trimmed
+}
+
+/**
+ * teamEdits: ordered team overlays. One overlay per team (duplicates fail
+ * loud); expert card overrides follow the manifest card rules byte-for-byte
+ * (MAX_CARD_BYTES / CARD_FENCE_PATTERN from manifest.js — single source of
+ * truth). Returns a frozen array of frozen overlays.
+ */
+function teamEdits(value) {
+  const resolved = value === null ? invalidNull('teamEdits') : value ?? []
+  if (!Array.isArray(resolved)) {
+    throw pluginError('dsh-experts: teamEdits must be an array of team overlays', 'INVALID_CONFIG')
+  }
+  const seen = new Set()
+  const out = []
+  for (const [index, entry] of resolved.entries()) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw pluginError(`dsh-experts: teamEdits[${index}] must be an object`, 'INVALID_CONFIG')
+    }
+    const unknown = Object.keys(entry).filter((key) => !TEAM_EDIT_KEYS.includes(key))
+    if (unknown.length > 0) {
+      throw pluginError(
+        `dsh-experts: teamEdits[${index}] has unknown key(s) ${unknown.join(', ')}; allowed: ${TEAM_EDIT_KEYS.join(', ')}`,
+        'INVALID_CONFIG',
+      )
+    }
+    if (typeof entry.team !== 'string' || entry.team.trim() === '') {
+      throw pluginError(`dsh-experts: teamEdits[${index}].team must be a non-empty team id`, 'INVALID_CONFIG')
+    }
+    const team = entry.team.trim()
+    if (seen.has(team)) {
+      throw pluginError(`dsh-experts: teamEdits has more than one overlay for team ${JSON.stringify(team)}`, 'INVALID_CONFIG')
+    }
+    seen.add(team)
+    const overlay = { team }
+    if (entry.description !== undefined) overlay.description = inlineTextField(entry.description, `teamEdits[${index}].description`)
+    if (entry.whenToUse !== undefined) overlay.whenToUse = inlineTextField(entry.whenToUse, `teamEdits[${index}].whenToUse`)
+    if (entry.experts !== undefined) {
+      if (!Array.isArray(entry.experts)) {
+        throw pluginError(`dsh-experts: teamEdits[${index}].experts must be an array of expert overlays`, 'INVALID_CONFIG')
+      }
+      const expertIds = new Set()
+      overlay.experts = Object.freeze(entry.experts.map((expert, expertIndex) => {
+        const field = `teamEdits[${index}].experts[${expertIndex}]`
+        if (expert === null || typeof expert !== 'object' || Array.isArray(expert)) {
+          throw pluginError(`dsh-experts: ${field} must be an object`, 'INVALID_CONFIG')
+        }
+        const expertUnknown = Object.keys(expert).filter((key) => !EXPERT_EDIT_KEYS.includes(key))
+        if (expertUnknown.length > 0) {
+          throw pluginError(
+            `dsh-experts: ${field} has unknown key(s) ${expertUnknown.join(', ')}; allowed: ${EXPERT_EDIT_KEYS.join(', ')}`,
+            'INVALID_CONFIG',
+          )
+        }
+        if (typeof expert.id !== 'string' || expert.id.trim() === '') {
+          throw pluginError(`dsh-experts: ${field}.id must be a non-empty expert id`, 'INVALID_CONFIG')
+        }
+        const id = expert.id.trim()
+        if (expertIds.has(id)) {
+          throw pluginError(`dsh-experts: teamEdits[${index}].experts has a duplicate overlay for expert ${JSON.stringify(id)}`, 'INVALID_CONFIG')
+        }
+        expertIds.add(id)
+        if (typeof expert.card !== 'string') {
+          throw pluginError(`dsh-experts: ${field}.card must be a string`, 'INVALID_CONFIG')
+        }
+        if (Buffer.byteLength(expert.card, 'utf8') > MAX_CARD_BYTES) {
+          throw pluginError(`dsh-experts: ${field}.card exceeds ${MAX_CARD_BYTES} bytes`, 'INVALID_CONFIG')
+        }
+        if (CARD_FENCE_PATTERN.test(expert.card)) {
+          throw pluginError(`dsh-experts: ${field}.card contains a 4+ backtick fence line which would break skill-body fencing`, 'INVALID_CONFIG')
+        }
+        if (expert.card.includes('\0')) {
+          throw pluginError(`dsh-experts: ${field}.card must not contain NUL`, 'INVALID_CONFIG')
+        }
+        return Object.freeze({ id, card: expert.card })
+      }))
+    }
+    out.push(Object.freeze(overlay))
+  }
+  return Object.freeze(out)
 }
 
 /** alias map: { "<alias text>": "<team name>" }; keys and values are non-empty strings. */

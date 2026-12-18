@@ -53,3 +53,8 @@
         teamWatchMaxWatchers: !!js Number(process.env.DSH_EXPERTS_TEAM_WATCH_MAX_WATCHERS || 256)
         # M5-2 模型偏差审计：观察 subagent/descriptor 与花名册 modelHint 的不一致，仅告警不阻断
         modelHintAuditEnabled: !!js process.env.DSH_EXPERTS_MODEL_HINT_AUDIT !== '0'
+        # M8 面板活配置（settings 表单可写，写后热生效，见 docs/seams.md §16 S13）：
+        # 停用团队/专家与团队卡片覆盖；客户端经 ctx.remote.settings 写入本命名空间
+        disabledTeams: []
+        disabledExperts: []
+        teamEdits: []

@@ -1,0 +1,646 @@
+/**
+ * M8 panel tests (client.js): the configForms write layer.
+ *
+ * Drives the real browser module the same way tests/composerbutton.test.js
+ * does (ModuleLoader stub + fresh dynamic import + stubbed fetch + fake host
+ * context), then renders the registered `main` panel component with a
+ * hook-capable React shim. The host primitives (Menu / Button / Switch /
+ * Input / Modal) are marker stubs: the tests assert the exact bridge atoms
+ * the panel builds — team rows with enable switches, the detail modal with
+ * per-expert switches, the edit dialog with validation, the confirm-reset
+ * dialog — and the whole-array writes they produce through form.set
+ * (seam S13: disabledTeams / disabledExperts / teamEdits).
+ *
+ * Composer behavior (conversation.input.left) is covered by
+ * tests/composerbutton.test.js and stays untouched here.
+ */
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const MODULE_PATH = new URL('../client.js', import.meta.url)
+const PRIMITIVES_ID = '@deepseek-ai/dsh-client-ui-primitives/client'
+const SETTINGS_ID = '@deepseek-ai/dsh-client-ui-settings'
+
+let capturedEntry = null
+globalThis.window = {
+  __ModuleLoader__: {
+    load(entry) {
+      capturedEntry = entry
+    },
+  },
+  // ExpertsPanel installs a window-level '/' / Escape handler via
+  // useEffect; the fake window only needs to accept the listener.
+  addEventListener() {},
+  removeEventListener() {},
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve))
+
+// ---------- minimal hook-capable React shim (one component instance) ----------
+
+function createReact() {
+  const hooks = []
+  let cursor = 0
+  const pendingEffects = []
+  const ReactShim = {
+    createElement(type, props, ...children) {
+      return {
+        type,
+        props: props ?? {},
+        children: children.flat(Infinity).filter((child) => child !== null && child !== undefined),
+      }
+    },
+    Fragment: Symbol('react.fragment'),
+    useState(initial) {
+      const i = cursor++
+      if (hooks[i] === undefined) hooks[i] = { value: typeof initial === 'function' ? initial() : initial }
+      const slot = hooks[i]
+      return [
+        slot.value,
+        (next) => {
+          slot.value = typeof next === 'function' ? next(slot.value) : next
+        },
+      ]
+    },
+    useRef(initial) {
+      const i = cursor++
+      if (hooks[i] === undefined) hooks[i] = { current: initial }
+      return hooks[i]
+    },
+    useEffect(fn, deps) {
+      const i = cursor++
+      if (hooks[i] === undefined) hooks[i] = { deps: undefined, cleanup: null, ran: false }
+      const slot = hooks[i]
+      const changed = !slot.ran || deps === undefined || deps.some((dep, k) => dep !== slot.deps[k])
+      if (changed) {
+        if (typeof slot.cleanup === 'function') slot.cleanup()
+        pendingEffects.push(() => {
+          slot.cleanup = fn()
+          slot.ran = true
+          slot.deps = deps
+        })
+      }
+    },
+  }
+  function render(Component, props) {
+    cursor = 0
+    const tree = Component(props)
+    for (const run of pendingEffects.splice(0)) run()
+    return tree
+  }
+  return { ReactShim, render }
+}
+
+// ---------- host primitives stubs ----------
+
+function MenuStub() {}
+function ButtonStub() {}
+function SwitchStub() {}
+function InputStub() {}
+function ModalStub() {}
+
+const primitivesStub = {
+  Menu: MenuStub,
+  Button: ButtonStub,
+  Switch: SwitchStub,
+  Input: InputStub,
+  Modal: ModalStub,
+  IconAgentsOutlineMedium: function IconAgentsOutlineMediumStub() {},
+  IconChevronDownOutlineRegular: function IconChevronDownOutlineRegularStub() {},
+}
+
+// ---------- tree walking helpers ----------
+
+function findNodes(node, pred, out = []) {
+  if (node === null || node === undefined) return out
+  if (Array.isArray(node)) {
+    for (const child of node) findNodes(child, pred, out)
+    return out
+  }
+  if (typeof node !== 'object') return out
+  if (pred(node)) out.push(node)
+  for (const child of node.children) findNodes(child, pred, out)
+  return out
+}
+
+function collectTexts(node, out = []) {
+  if (node === null || node === undefined) return out
+  if (typeof node === 'string') {
+    out.push(node)
+    return out
+  }
+  if (Array.isArray(node)) {
+    for (const child of node) collectTexts(child, out)
+    return out
+  }
+  if (typeof node === 'object') {
+    for (const child of node.children) collectTexts(child, out)
+  }
+  return out
+}
+
+const switches = (node) => findNodes(node, (n) => n.type === SwitchStub)
+const buttons = (node) => findNodes(node, (n) => n.type === ButtonStub)
+const modals = (node) => findNodes(node, (n) => n.type === ModalStub)
+const inputs = (node) => findNodes(node, (n) => n.type === InputStub)
+const textareas = (node) => findNodes(node, (n) => n.type === 'textarea')
+
+/** Find a primitives button by its (translated) label text. */
+function buttonByLabel(node, label) {
+  return buttons(node).find((button) => collectTexts(button).join('') === label)
+}
+
+// ---------- module loading + fake host context ----------
+
+/** Fake settings form (seam S13). Records writes; `result` steers set(). */
+function fakeForm({ value, result = true, fail = null, status = 'ready', writable = true } = {}) {
+  const sets = []
+  const listeners = []
+  return {
+    sets,
+    listeners,
+    form: {
+      getSnapshot: () => ({ status, value: value ?? {}, revision: 1, writable }),
+      subscribe(listener) {
+        listeners.push(listener)
+        return () => {}
+      },
+      set: async (field, next) => {
+        if (fail !== null) throw fail
+        sets.push({ field, next })
+        return result
+      },
+    },
+  }
+}
+
+/**
+ * Fresh module instance with a fake host context. `configForms` is the
+ * property the panel's apply() reads (seam S13: service delivered via
+ * dsh.client.inject, not via ctx.get).
+ */
+async function loadPanel({ configForms, translate } = {}) {
+  const { ReactShim, render } = createReact()
+  capturedEntry = null
+  const requireNames = []
+  const url = `${MODULE_PATH.href}?v=${Math.random().toString(36).slice(2)}`
+  await import(url)
+  assert.ok(capturedEntry, 'ModuleLoader.load was not called')
+  assert.equal(capturedEntry.id, 'dsh-experts')
+
+  const mod = capturedEntry.factory((name) => {
+    requireNames.push(name)
+    if (name === 'react') return ReactShim
+    if (name === PRIMITIVES_ID) return primitivesStub
+    throw new Error(`unexpected require: ${name}`)
+  })
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers'])
+
+  const registrations = []
+  const configFormsCalls = []
+  const ctx = {
+    locale: {
+      register: () => () => {},
+      bind: () => (translate ?? ((key) => key)),
+    },
+    slots: {
+      inject(slot, thunk) {
+        thunk()
+        return () => {}
+      },
+      register(options, component) {
+        const entry = { options, component }
+        registrations.push(entry)
+        return () => {
+          const index = registrations.indexOf(entry)
+          if (index >= 0) registrations.splice(index, 1)
+        }
+      },
+    },
+    effect(fn) {
+      fn()
+      return undefined
+    },
+    get(name) {
+      if (name === 'inputTriggers') return { registerSource: () => () => {} }
+      throw new Error(`unexpected ctx.get: ${name}`)
+    },
+    configForms: configForms === undefined ? undefined : {
+      get: (id) => {
+        configFormsCalls.push(id)
+        return configForms
+      },
+    },
+  }
+  mod.apply(ctx)
+
+  const entry = registrations.find((candidate) => candidate.options.name === 'main')
+  assert.ok(entry, 'main registration missing')
+  return { entry, render, registrations, configFormsCalls, requireNames }
+}
+
+/** Stub global fetch to serve one teams payload. */
+function stubFetch(t, payload) {
+  const calls = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (input, init) => {
+    calls.push({ input: String(input), init })
+    return Promise.resolve({ ok: true, json: async () => payload })
+  }
+  t.after(() => { globalThis.fetch = realFetch })
+  return calls
+}
+
+// ---------- payload fixtures ----------
+
+const BASE_VALUE = {
+  disabledTeams: ['legacy-team'],
+  disabledExperts: ['legacy-team/lead'],
+  teamEdits: [{ team: 'legacy-team', description: '改过的描述' }],
+}
+
+function basePayload() {
+  return {
+    complete: true,
+    teams: [
+      {
+        skillName: 'experts-demo-team',
+        team: 'demo-team',
+        description: 'Demo team for panel tests',
+        whenToUse: 'Use for demos',
+        workflow: 'advice',
+        coordinator: 'lead',
+        source: 'bundled',
+        rank: 600,
+        reportLanguage: 'zh',
+        experts: [
+          { id: 'lead', role: 'coordinator', card: '# 首席\nleads the demo' },
+          { id: 'coder', role: 'engineer', card: '# 工程师\nwrites the demo' },
+        ],
+        escalations: [{ from: 'coder', to: 'lead', when: 'stuck', priority: 'P1' }],
+        teamProse: '## 约定\n按流程走',
+      },
+      {
+        skillName: 'experts-legacy-team',
+        team: 'legacy-team',
+        description: 'Legacy disabled team',
+        workflow: 'review',
+        coordinator: 'lead',
+        source: 'bundled',
+        rank: 600,
+        reportLanguage: 'en',
+        disabled: true,
+        edited: true,
+        experts: [],
+        escalations: [],
+        disabledExperts: [{ id: 'lead', role: 'coordinator' }],
+      },
+    ],
+  }
+}
+
+/** Load + fetch + render until the panel is ready; returns tree + helpers. */
+async function readyPanel(t, { form, payload, translate } = {}) {
+  const harness = await loadPanel({
+    configForms: form === null ? undefined : (form ?? fakeForm({ value: BASE_VALUE }).form),
+    translate,
+  })
+  const calls = stubFetch(t, payload ?? basePayload())
+  const props = harness.entry.options.inject()
+  let tree = harness.render(harness.entry.component, props)
+  await tick()
+  tree = harness.render(harness.entry.component, props)
+  return { ...harness, calls, props, get tree() { return harness.render(harness.entry.component, props) } }
+}
+
+// ---------- tests ----------
+
+test('main registration injects the configForms form with the entry id', async () => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const harness = await loadPanel({ configForms: fake.form })
+  assert.deepEqual(harness.configFormsCalls, ['dsh-experts'])
+  const props = harness.entry.options.inject()
+  assert.equal(props.form, fake.form)
+  assert.equal(typeof props.t, 'function')
+  // The settings service is delivered through dsh.client.inject, never a
+  // factory require: only react + primitives are required.
+  assert.deepEqual(harness.requireNames.sort(), [PRIMITIVES_ID, 'react'])
+})
+
+test('readonly degradation: no configForms service at all', async (t) => {
+  const panel = await readyPanel(t, { form: null })
+  const tree = panel.tree
+  // No write affordances without the form...
+  assert.equal(switches(tree).length, 0)
+  assert.equal(buttons(tree).length, 0)
+  // ...and one explicit readonly notice line.
+  assert.ok(collectTexts(tree).includes('panel.readonly'))
+  // Rows still render with the disabled chip for the legacy team.
+  assert.ok(collectTexts(tree).includes('team.disabled'))
+})
+
+test('readonly degradation: settings form reports unavailable', async (t) => {
+  const unavailable = {
+    getSnapshot: () => ({ status: 'unavailable' }),
+    subscribe: () => () => {},
+  }
+  const panel = await readyPanel(t, { form: unavailable })
+  const tree = panel.tree
+  assert.equal(switches(tree).length, 0)
+  assert.equal(buttons(tree).length, 0)
+  assert.ok(collectTexts(tree).includes('panel.readonly'))
+})
+
+test('writable rows: enable switches, edit buttons, status chips', async (t) => {
+  const panel = await readyPanel(t)
+  const tree = panel.tree
+  const rowSwitches = switches(tree)
+  assert.equal(rowSwitches.length, 2)
+  const demo = rowSwitches.find((n) => n.props.checked === true)
+  const legacy = rowSwitches.find((n) => n.props.checked === false)
+  assert.ok(demo, 'demo-team switch missing')
+  assert.ok(legacy, 'legacy-team switch missing')
+  assert.equal(demo.props.label, 'team.enabled')
+  assert.equal(demo.props.title, 'team.disableHint')
+  const editButtons = buttons(tree).filter((n) => collectTexts(n).join('') === 'team.edit')
+  assert.equal(editButtons.length, 2)
+  const texts = collectTexts(tree).join('\n')
+  assert.ok(texts.includes('team.edited'))
+  assert.ok(texts.includes('team.disabled'))
+})
+
+test('disabling a team writes the whole disabledTeams array', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form })
+  const tree = panel.tree
+  const demo = switches(tree).find((n) => n.props.checked === true)
+  demo.props.onChange(false)
+  await tick()
+  panel.tree // re-render to flush busy state
+  assert.deepEqual(fake.sets.map((s) => s.field), ['disabledTeams'])
+  assert.deepEqual(fake.sets[0].next, ['legacy-team', 'demo-team'])
+})
+
+test('re-enabling a disabled team removes it from disabledTeams', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form })
+  const legacy = switches(panel.tree).find((n) => n.props.checked === false)
+  legacy.props.onChange(true)
+  await tick()
+  panel.tree
+  assert.deepEqual(fake.sets.map((s) => s.field), ['disabledTeams'])
+  assert.deepEqual(fake.sets[0].next, [])
+})
+
+test('detail modal: roster switches, coordinator lock, disabled-expert re-enable', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form })
+  // Open the demo team row.
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  assert.ok(rowButton.length >= 1, 'demo team row button missing')
+  rowButton[0].props.onClick()
+  let tree = panel.tree
+  assert.equal(modals(tree).length, 1)
+  // Roster rows: lead locked, coder free. Roster switches carry the
+  // detail.expertEnabled label; team-row switches carry team.enabled.
+  const roster = switches(tree).filter((n) => n.props.label === 'detail.expertEnabled')
+  const lead = roster.find((n) => n.props.title === 'detail.coordinatorLock')
+  const coder = roster.find((n) => n.props.title === 'team.disableHint')
+  assert.ok(lead, 'coordinator switch missing')
+  assert.equal(lead.props.disabled, true)
+  assert.ok(coder, 'coder switch missing')
+  coder.props.onChange(false)
+  await tick()
+  tree = panel.tree
+  assert.deepEqual(fake.sets.map((s) => s.field), ['disabledExperts'])
+  assert.deepEqual(fake.sets[0].next, ['legacy-team/lead', 'demo-team/coder'])
+
+  // Re-enable path: open the legacy team and flip its disabled expert back.
+  fake.sets.length = 0
+  const legacyButton = findNodes(tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: legacy-team')
+  legacyButton[0].props.onClick()
+  tree = panel.tree
+  const reenable = switches(tree).find((n) => n.props.label === 'detail.reenable')
+  assert.ok(reenable, 're-enable switch missing')
+  reenable.props.onChange(true)
+  await tick()
+  assert.deepEqual(fake.sets[0].next, [])
+})
+
+test('detail modal: reset-edits is offered only for edited teams', async (t) => {
+  const panel = await readyPanel(t)
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  rowButton[0].props.onClick()
+  let tree = panel.tree
+  const modal = modals(tree)[0]
+  assert.ok(buttonByLabel(modal.props.footer, 'detail.resetEdits') === undefined)
+  assert.ok(buttonByLabel(modal.props.footer, 'team.edit') !== undefined)
+  assert.ok(buttonByLabel(modal.props.footer, 'modal.close') !== undefined)
+
+  const legacyButton = findNodes(tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: legacy-team')
+  legacyButton[0].props.onClick()
+  tree = panel.tree
+  assert.ok(buttonByLabel(modals(tree)[0].props.footer, 'detail.resetEdits') !== undefined)
+})
+
+test('edit dialog: only changed fields are written via upsert', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form })
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  rowButton[0].props.onClick()
+  let tree = panel.tree
+  buttonByLabel(modals(tree)[0].props.footer, 'team.edit').props.onClick()
+  tree = panel.tree
+  // One text Input per team-level field, one textarea per roster expert.
+  assert.equal(inputs(tree).length, 2)
+  assert.equal(textareas(tree).length, 2)
+  const description = inputs(tree).find((n) => n.props.value === 'Demo team for panel tests')
+  description.props.onChange({ target: { value: '新描述' } })
+  tree = panel.tree
+  buttonByLabel(modals(tree)[0].props.footer, 'edit.save').props.onClick()
+  await tick()
+  tree = panel.tree
+  assert.deepEqual(fake.sets.map((s) => s.field), ['teamEdits'])
+  // Whole-array upsert: the pre-existing legacy-team entry is preserved.
+  assert.deepEqual(fake.sets[0].next, [
+    { team: 'legacy-team', description: '改过的描述' },
+    { team: 'demo-team', description: '新描述' },
+  ])
+  // A successful save closes the dialog.
+  assert.equal(inputs(tree).length, 0)
+
+  // Card-only edit: description untouched, one expert card rewritten.
+  fake.sets.length = 0
+  const again = findNodes(tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  again[0].props.onClick()
+  buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
+  let editTree = panel.tree
+  const coderCard = textareas(editTree).find((n) => n.props.value.includes('writes the demo'))
+  coderCard.props.onChange({ target: { value: '# 工程师\n新卡片' } })
+  editTree = panel.tree
+  buttonByLabel(modals(editTree)[0].props.footer, 'edit.save').props.onClick()
+  await tick()
+  assert.deepEqual(fake.sets[0].next, [
+    { team: 'legacy-team', description: '改过的描述' },
+    { team: 'demo-team', experts: [{ id: 'coder', card: '# 工程师\n新卡片' }] },
+  ])
+})
+
+test('edit dialog: unchanged save closes without any write', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form })
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  rowButton[0].props.onClick()
+  buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
+  buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.save').props.onClick()
+  await tick()
+  assert.equal(fake.sets.length, 0)
+  assert.equal(inputs(panel.tree).length, 0)
+})
+
+test('edit dialog: client-side validation blocks bad fields before any write', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form })
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  assert.ok(rowButton.length >= 1)
+  /** Row click → detail modal → footer edit click; returns the edit tree. */
+  const openEdit = () => {
+    rowButton[0].props.onClick()
+    buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
+    return panel.tree
+  }
+
+  const badCases = [
+    { value: '两行\n描述', expect: 'edit.err.line' },
+    { value: '带竖线|的字段', expect: 'edit.err.line' },
+    { value: '', expect: 'edit.err.empty' },
+  ]
+  for (const { value, expect } of badCases) {
+    const editTree = openEdit()
+    const description = inputs(editTree).find((n) => n.props.value === 'Demo team for panel tests')
+    description.props.onChange({ target: { value } })
+    const saveTree = panel.tree
+    buttonByLabel(modals(saveTree)[0].props.footer, 'edit.save').props.onClick()
+    await tick()
+    assert.ok(
+      collectTexts(panel.tree).includes(expect),
+      `expected error text ${expect} for value ${JSON.stringify(value)}`,
+    )
+    assert.equal(fake.sets.length, 0, 'no write may happen for an invalid draft')
+    // Cancel out of the still-open dialog.
+    buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.cancel').props.onClick()
+  }
+
+  // Persona-card gates: fence, then byte budget.
+  const cardCases = [
+    { value: '````bad fence', expect: 'edit.err.cardFence' },
+    { value: 'a'.repeat(32769), expect: 'edit.err.cardBytes' },
+  ]
+  for (const { value, expect } of cardCases) {
+    const editTree = openEdit()
+    const coderCard = textareas(editTree).find((n) => n.props.value.includes('writes the demo'))
+    coderCard.props.onChange({ target: { value } })
+    const saveTree = panel.tree
+    buttonByLabel(modals(saveTree)[0].props.footer, 'edit.save').props.onClick()
+    await tick()
+    assert.ok(collectTexts(panel.tree).includes(expect))
+    assert.equal(fake.sets.length, 0)
+    buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.cancel').props.onClick()
+  }
+})
+
+test('form.set rejection surfaces a loud notice and keeps the dialog open', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE, result: false })
+  const panel = await readyPanel(t, { form: fake.form })
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  rowButton[0].props.onClick()
+  buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
+  const description = inputs(panel.tree).find((n) => n.props.value === 'Demo team for panel tests')
+  description.props.onChange({ target: { value: '新描述' } })
+  buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.save').props.onClick()
+  await tick()
+  const tree = panel.tree
+  assert.ok(collectTexts(tree).includes('panel.writeRejected'))
+  assert.equal(inputs(tree).length, 2, 'dialog stays open after a rejected write')
+})
+
+test('form.set throwing surfaces the failure reason', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE, fail: new Error('engine offline') })
+  // Identity translation keeps every assertion key-shaped; this one test
+  // maps the writeFailed template so tfmt's {reason} interpolation shows.
+  const translate = (key) => (key === 'panel.writeFailed' ? 'panel.writeFailed {reason}' : key)
+  const panel = await readyPanel(t, { form: fake.form, translate })
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  rowButton[0].props.onClick()
+  buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
+  const description = inputs(panel.tree).find((n) => n.props.value === 'Demo team for panel tests')
+  description.props.onChange({ target: { value: '新描述' } })
+  buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.save').props.onClick()
+  await tick()
+  const texts = collectTexts(panel.tree).join('\n')
+  assert.ok(texts.includes('panel.writeFailed'))
+  assert.ok(texts.includes('engine offline'))
+})
+
+test('reset-edits confirms, then removes the team entry from teamEdits', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form })
+  const legacyButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: legacy-team')
+  legacyButton[0].props.onClick()
+  let tree = panel.tree
+  buttonByLabel(modals(tree)[0].props.footer, 'detail.resetEdits').props.onClick()
+  tree = panel.tree
+  const confirm = modals(tree).find((n) => n.props.tone === 'warning')
+  assert.ok(confirm, 'confirm dialog missing')
+  buttonByLabel(confirm.props.footer, 'confirm.resetOk').props.onClick()
+  await tick()
+  assert.deepEqual(fake.sets.map((s) => s.field), ['teamEdits'])
+  assert.deepEqual(fake.sets[0].next, [])
+  assert.equal(modals(panel.tree).length, 0)
+})
+
+test('a form subscription bumps formTick and refetches the roster', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form })
+  assert.equal(panel.calls.length, 1)
+  assert.equal(fake.listeners.length, 1)
+  fake.listeners[0]()
+  panel.tree // re-render: the effect deps [reloadKey, formTick] changed
+  await tick()
+  panel.tree
+  assert.equal(panel.calls.length, 2)
+})
+
+test('an expert id outside the qualified-key grammar is refused without a write', async (t) => {
+  const payload = basePayload()
+  payload.teams[0].experts.push({ id: 'evil id', role: 'engineer', card: '# 坏人\ninjection' })
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form, payload })
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  rowButton[0].props.onClick()
+  const tree = panel.tree
+  // The malformed expert renders a switch (payload is engine-shaped), but
+  // the client gate refuses its key before any write leaves the panel.
+  const unlocked = switches(tree).filter(
+    (n) => n.props.label === 'detail.expertEnabled' && n.props.title === 'team.disableHint',
+  )
+  assert.equal(unlocked.length, 2, 'expected coder + malformed expert switches')
+  const evil = unlocked[1]
+  evil.props.onChange(false)
+  await tick()
+  assert.equal(fake.sets.length, 0)
+  assert.ok(collectTexts(panel.tree).includes('panel.writeRejected'))
+})
+
+test('package.json wires the settings service into dsh.client.inject', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.deepEqual(manifest.dsh.client.inject, [
+    '@deepseek-ai/dsh-client-locale',
+    '@deepseek-ai/dsh-client-ui-input-trigger',
+    SETTINGS_ID,
+  ])
+  // Primitives stay the only factory externals.
+  assert.deepEqual(manifest.dsh.client.external, [PRIMITIVES_ID])
+})

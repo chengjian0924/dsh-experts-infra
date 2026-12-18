@@ -18,6 +18,15 @@
  * (card grid + drill-down detail); all styling re-expressed with host theme
  * tokens per the dsh-doc client-module rules.
  *
+ * M8 (2026-12-18) — the sidebar panel becomes a dsh-agency-agents-style
+ * replica: stacked team rows, a host-Modal team detail, and per-team /
+ * per-expert enable switches plus an edit dialog writing back through
+ * ctx.configForms (seam S13: whole-array writes of disabledTeams /
+ * disabledExperts / teamEdits; snapshot status 'unavailable' or a missing
+ * configForms service degrades the panel to read-only). The engine folds
+ * writes back into GET /api/dsh-experts/teams (disabled / edited /
+ * disabledExperts fields); the form subscription refetches on every fold.
+ *
  * Rules honored (docs/seams.md M7-1/S10/S12 台账): host theme tokens only
  * (--dsw-alias-*), every visible string through ctx.locale (zh/en inline),
  * effects owned by apply with disposers, no DOM outside this component, fetch
@@ -44,6 +53,7 @@ window.__ModuleLoader__.load({
     // (seam S12); icons inherit currentColor from the ui-theme sprite.
     const {
       Menu, IconAgentsOutlineMedium, IconChevronDownOutlineRegular,
+      Button, Switch, Input, Modal,
     } = require('@deepseek-ai/dsh-client-ui-primitives/client')
 
     const NS = 'dsh-experts'
@@ -74,6 +84,38 @@ window.__ModuleLoader__.load({
       'panel.expand': '展开人设卡',
       'panel.collapse': '收起',
       'panel.badPayload': '接口响应格式不符',
+      'panel.readonly': '当前部署未开放插件配置写入：面板为只读模式。',
+      'panel.writeFailed': '写入失败：{reason}',
+      'panel.writeRejected': '宿主拒绝了本次写入，请稍后重试。',
+      'panel.busy': '正在写入…',
+      'team.enabled': '启用团队',
+      'team.disabled': '已停用',
+      'team.edited': '已编辑',
+      'team.disableHint': '停用后，@ 提及与专家菜单不再出现。',
+      'team.edit': '编辑团队',
+      'modal.close': '关闭',
+      'detail.disabledExperts': '已停用专家',
+      'detail.disabledExpertsEmpty': '没有已停用的专家。',
+      'detail.reenable': '重新启用',
+      'detail.expertEnabled': '启用专家',
+      'detail.coordinatorLock': '团队负责人不可停用。',
+      'detail.resetEdits': '重置本团队编辑',
+      'edit.title': '编辑团队：{team}',
+      'edit.description': '团队描述（单行）',
+      'edit.whenToUse': '适用场景 whenToUse（单行）',
+      'edit.expertCard': '{name} 人设卡',
+      'edit.expertCardHint': '完整人设卡 markdown，≤32768 字节，不得含 4 连反引号开头的行。',
+      'edit.save': '保存',
+      'edit.saving': '保存中…',
+      'edit.cancel': '取消',
+      'edit.err.empty': '不能为空。',
+      'edit.err.line': '只能单行，且不能包含竖线 |。',
+      'edit.err.cardBytes': '人设卡超过 32768 字节上限。',
+      'edit.err.cardFence': '人设卡不得包含 4 个及以上连续反引号开头的行。',
+      'confirm.resetTitle': '重置本团队编辑？',
+      'confirm.resetBody': '将丢弃该团队的描述、适用场景与全部人设卡叠加修改。',
+      'confirm.resetOk': '重置',
+      'confirm.cancel': '取消',
       'card.open': '查看团队详情',
       'card.hit': '命中',
       'detail.back': '返回列表',
@@ -127,6 +169,38 @@ window.__ModuleLoader__.load({
       'panel.expand': 'Show persona card',
       'panel.collapse': 'Collapse',
       'panel.badPayload': 'unexpected response shape',
+      'panel.readonly': 'This deployment does not expose plugin settings writing: the panel is read-only.',
+      'panel.writeFailed': 'Write failed: {reason}',
+      'panel.writeRejected': 'The host refused this write; please retry shortly.',
+      'panel.busy': 'Writing…',
+      'team.enabled': 'Enable team',
+      'team.disabled': 'Disabled',
+      'team.edited': 'Edited',
+      'team.disableHint': 'Disabled teams disappear from @ mentions and the expert menu.',
+      'team.edit': 'Edit team',
+      'modal.close': 'Close',
+      'detail.disabledExperts': 'Disabled experts',
+      'detail.disabledExpertsEmpty': 'No disabled experts.',
+      'detail.reenable': 'Re-enable',
+      'detail.expertEnabled': 'Enable expert',
+      'detail.coordinatorLock': 'The team coordinator cannot be disabled.',
+      'detail.resetEdits': 'Reset edits for this team',
+      'edit.title': 'Edit team: {team}',
+      'edit.description': 'Team description (single line)',
+      'edit.whenToUse': 'When to use (single line)',
+      'edit.expertCard': '{name} persona card',
+      'edit.expertCardHint': 'Full persona-card markdown, ≤32768 bytes, no lines starting with 4+ backticks.',
+      'edit.save': 'Save',
+      'edit.saving': 'Saving…',
+      'edit.cancel': 'Cancel',
+      'edit.err.empty': 'Must not be empty.',
+      'edit.err.line': 'Must be a single line without the pipe character |.',
+      'edit.err.cardBytes': 'Persona card exceeds the 32768-byte limit.',
+      'edit.err.cardFence': 'Persona card must not contain lines starting with 4+ backticks.',
+      'confirm.resetTitle': 'Reset edits for this team?',
+      'confirm.resetBody': 'Local overlay edits to this team\'s description, when-to-use and persona cards will be discarded.',
+      'confirm.resetOk': 'Reset',
+      'confirm.cancel': 'Cancel',
       'card.open': 'View team details',
       'card.hit': 'Matched',
       'detail.back': 'Back to list',
@@ -224,12 +298,6 @@ window.__ModuleLoader__.load({
       border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8,
       background: 'var(--dsw-alias-bg-layer-1)', padding: '3px 8px',
     }
-    const TEAM_CARD = {
-      display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer',
-      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
-      background: 'var(--dsw-alias-bg-layer-1)', padding: '14px 16px',
-      fontFamily: 'inherit', fontSize: 'inherit', lineHeight: 'inherit', color: 'inherit',
-    }
     const GRID = {
       display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 12,
     }
@@ -245,6 +313,36 @@ window.__ModuleLoader__.load({
     }
     const ERROR_TEXT = { color: 'var(--dsw-alias-state-error-primary)', margin: '0 0 10px' }
     const WARN_TEXT = { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 13, margin: '0 0 12px' }
+    // M8 team-row / dialog atoms (dsh-agency-agents replica, host tokens only)
+    const TEAM_LIST = { display: 'flex', flexDirection: 'column', gap: 10 }
+    const TEAM_ROW = {
+      display: 'flex', alignItems: 'flex-start', gap: 12,
+      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
+      background: 'var(--dsw-alias-bg-layer-1)', padding: '12px 14px',
+    }
+    const TEAM_ROW_META = { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8 }
+    const TEXTAREA = {
+      display: 'block', width: '100%', boxSizing: 'border-box', margin: '6px 0 0',
+      border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8,
+      background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)',
+      fontFamily: MONO_FONT, fontSize: 12, lineHeight: 1.55, padding: '8px 10px',
+      resize: 'vertical', minHeight: 120,
+    }
+    const FIELD_LABEL = {
+      display: 'block', margin: '16px 0 0', fontSize: 12.5, fontWeight: 600,
+      color: 'var(--dsw-alias-label-primary)',
+    }
+    const FIELD_ERROR = { margin: '4px 0 0', fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' }
+    const NOTICE_BAR = {
+      margin: '0 0 12px', padding: '8px 12px', borderRadius: 8, fontSize: 12.5,
+      border: '1px solid var(--dsw-alias-state-warn-primary)',
+      color: 'var(--dsw-alias-state-warn-primary)',
+      background: 'var(--dsw-alias-bg-layer-1)',
+    }
+    const DISABLED_CHIP = { ...CHIP, fontStyle: 'italic' }
+    const EDITED_CHIP = {
+      ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)',
+    }
 
     // ---------- composer expert chip (M7-2b, conversation.input.left seam S11) ----------
     // Trigger mirrors the host permission-select chip idiom (height 28,
@@ -283,6 +381,10 @@ window.__ModuleLoader__.load({
       '.dsh-experts-chip:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));outline:none}',
       '.dsh-experts-chip .dsh-experts-chevron{display:inline-flex;transition:transform .15s ease;color:var(--dsw-alias-label-caption)}',
       '.dsh-experts-chip[aria-expanded="true"] .dsh-experts-chevron{transform:rotate(180deg)}',
+      '.dsh-experts-teamrow{transition:border-color .12s ease,opacity .12s ease}',
+      '.dsh-experts-teamrow:hover{border-color:var(--dsw-alias-border-l2)}',
+      '.dsh-experts-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+      '.dsh-experts-modal-body{max-height:70vh;overflow:auto}',
     ].join('\n')
 
     // ---------- glyphs ----------
@@ -457,24 +559,101 @@ window.__ModuleLoader__.load({
       )
     }
 
-    // ---------- roster (detail view) ----------
-    function ExpertRow({ expert }) {
-      const [expanded, setExpanded] = useState(false)
+    // ---------- M8 write-layer helpers (configForms seam S13) ----------
+    // Whole-array writes only: the engine contract has no incremental
+    // mutation, so every toggle or edit-dialog commit rewrites the full
+    // disabledTeams / disabledExperts / teamEdits value from the snapshot.
+    const EXPERT_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/
+    const CARD_MAX_BYTES = 32768
+    const CARD_FENCE_RE = /^`{4,}/m
+
+    function expertKey(teamId, expertId) {
+      return `${teamId}/${expertId}`
+    }
+
+    /** Protocol field gate: non-empty, single line, no pipe. */
+    function validateLineField(value) {
+      if (value === '') return 'edit.err.empty'
+      if (/\r|\n/.test(value) || value.includes('|')) return 'edit.err.line'
+      return null
+    }
+
+    /** Persona-card gate: non-empty, byte budget, no 4+ backtick fences. */
+    function validateCard(card) {
+      if (card === '') return 'edit.err.empty'
+      if (new TextEncoder().encode(card).length > CARD_MAX_BYTES) return 'edit.err.cardBytes'
+      if (CARD_FENCE_RE.test(card)) return 'edit.err.cardFence'
+      return null
+    }
+
+    /** Only fields whose draft value diverges from the team payload are
+     *  validated and sent — untouched fields never block a save. */
+    function validateDraft(draft) {
+      const errors = {}
+      if (draft.description !== draft.origDescription) {
+        const err = validateLineField(draft.description)
+        if (err !== null) errors.description = err
+      }
+      if (draft.whenToUse !== draft.origWhenToUse) {
+        const err = validateLineField(draft.whenToUse)
+        if (err !== null) errors.whenToUse = err
+      }
+      const cardErrors = {}
+      for (const expert of draft.experts) {
+        const value = draft.cards[expert.id] ?? ''
+        if (value === (draft.baseCards[expert.id] ?? '')) continue
+        const err = validateCard(value)
+        if (err !== null) cardErrors[expert.id] = err
+      }
+      if (Object.keys(cardErrors).length > 0) errors.cards = cardErrors
+      return errors
+    }
+
+    function nextDisabledList(current, key, disable) {
+      const list = Array.isArray(current) ? current.filter((item) => item !== key) : []
+      return disable ? [...list, key] : list
+    }
+
+    function upsertTeamEdit(current, teamId, patch) {
+      const list = Array.isArray(current) ? [...current] : []
+      const index = list.findIndex((item) => item?.team === teamId)
+      if (index === -1) return [...list, { team: teamId, ...patch }]
+      list[index] = { ...list[index], ...patch, team: teamId }
+      return list
+    }
+
+    function removeTeamEdit(current, teamId) {
+      return (Array.isArray(current) ? current : []).filter((item) => item?.team !== teamId)
+    }
+
+    // ---------- M8 panel atoms (plain render helpers) ----------
+    // Every interactive atom (Switch / Button / Input / textarea / the Modal
+    // nodes themselves) is produced directly by these helpers into the
+    // ExpertsPanel tree: the in-repo test harness expands one component
+    // deep, and the panel tests drive exactly those atoms.
+
+    const AVATAR_BASE = {
+      width: 26, height: 26, borderRadius: 999, flexShrink: 0,
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+    }
+
+    function renderRosterRow(expert, opts) {
       const isLead = expert.role === 'coordinator'
       const title = cardTitle(expert.card)
       const excerpt = personaExcerpt(expert.card)
       const glyph = EXPERT_ICONS[expert.id] ?? FALLBACK_ICON
-      const avatar = {
-        width: 28, height: 28, borderRadius: 999, flexShrink: 0,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        // Per-expert identity tint: the alias tokens carry no per-expert
-        // palette, so the colored icons (user 2026-12-18) use literal hex.
-        background: `${glyph.color}1F`,
-        ...(isLead ? { border: `1.5px solid ${glyph.color}` } : { border: `1px solid ${glyph.color}55` }),
-      }
       return h('div', { className: 'dsh-experts-row', style: EXPERT_ROW },
         h('div', { style: { display: 'flex', gap: 10, alignItems: 'flex-start' } },
-          h('span', { style: avatar, 'aria-hidden': 'true' }, h(ExpertGlyph, { expertId: expert.id, size: 16 })),
+          h('span', {
+            style: {
+              ...AVATAR_BASE,
+              // Per-expert identity tint: the alias tokens carry no per-expert
+              // palette, so the colored icons (user 2026-12-18) use literal hex.
+              background: `${glyph.color}1F`,
+              ...(isLead ? { border: `1.5px solid ${glyph.color}` } : { border: `1px solid ${glyph.color}55` }),
+            },
+            'aria-hidden': 'true',
+          }, h(ExpertGlyph, { expertId: expert.id, size: 15 })),
           h('div', { style: { flex: 1, minWidth: 0 } },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
               h('strong', { style: { fontSize: 13.5 } }, title !== '' ? title : expert.id),
@@ -487,12 +666,39 @@ window.__ModuleLoader__.load({
                 : h('span', { style: CHIP }, `${t('panel.modelHint')}: ${expert.modelHint}`),
             ),
             excerpt === '' ? null : h('p', { style: { ...MUTED, margin: '6px 0 0' } }, excerpt),
-            h('button', {
-              type: 'button', className: 'dsh-experts-link', style: { ...LINK_BUTTON, marginTop: 6 },
-              onClick: () => setExpanded((value) => !value), 'aria-expanded': expanded,
-            }, expanded ? t('panel.collapse') : t('panel.expand')),
-            expanded ? h('pre', { style: CARD_BLOCK }, expert.card ?? '') : null,
           ),
+          opts.writable ? h(Switch, {
+            checked: true,
+            onChange: (next) => opts.onToggle(expert.id, next),
+            label: t('detail.expertEnabled'),
+            title: isLead ? t('detail.coordinatorLock') : t('team.disableHint'),
+            disabled: isLead || opts.busy === true,
+          }) : null,
+        ),
+      )
+    }
+
+    function renderDisabledRow(entry, opts) {
+      const glyph = EXPERT_ICONS[entry.id] ?? FALLBACK_ICON
+      const label = typeof entry.role === 'string' && entry.role !== '' ? entry.role : String(entry.id)
+      return h('div', { className: 'dsh-experts-row', style: { ...EXPERT_ROW, opacity: 0.6 } },
+        h('div', { style: { display: 'flex', gap: 10, alignItems: 'center' } },
+          h('span', {
+            style: { ...AVATAR_BASE, background: `${glyph.color}1F`, border: `1px dashed ${glyph.color}55` },
+            'aria-hidden': 'true',
+          }, h(ExpertGlyph, { expertId: entry.id, size: 15 })),
+          h('div', { style: { flex: 1, minWidth: 0 } },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+              h('strong', { style: { fontSize: 13.5 } }, label),
+              h('span', { style: DISABLED_CHIP }, t('team.disabled')),
+            ),
+          ),
+          opts.writable ? h(Switch, {
+            checked: false,
+            onChange: (next) => opts.onEnable(entry.id, next),
+            label: t('detail.reenable'),
+            disabled: opts.busy === true,
+          }) : null,
         ),
       )
     }
@@ -538,39 +744,39 @@ window.__ModuleLoader__.load({
       borderColor: 'var(--dsw-alias-state-success-primary)',
     }
 
-    function TeamDetail({ team, onBack }) {
+    /** Team detail dialog (host Modal). Roster rows and disabled-expert rows
+     *  carry per-expert switches; the footer owns edit / reset / close. */
+    function renderDetailModal(team, opts) {
       const experts = Array.isArray(team.experts) ? team.experts : []
+      const disabledExperts = Array.isArray(team.disabledExperts) ? team.disabledExperts : []
       // Display layer: the roster is always title-first. The coordinator line
       // and the escalation matrix render persona titles; ids stay internal.
       const titleOf = (id) => {
         const found = experts.find((expert) => expert.id === id)
         return found === undefined ? String(id) : (cardTitle(found.card) || String(id))
       }
-      const coordinatorTitle = experts.length === 0
-        ? (team.coordinator ?? '?')
-        : titleOf(team.coordinator)
       const escalations = (Array.isArray(team.escalations) ? team.escalations : []).map((row) => ({
         ...row,
         ...(row?.from === undefined ? {} : { from: titleOf(row.from) }),
         ...(row?.to === undefined ? {} : { to: titleOf(row.to) }),
       }))
-      return h('div', null,
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, margin: '2px 0 16px' } },
-          h('button', {
-            type: 'button', className: 'dsh-experts-btn', style: BUTTON, onClick: onBack,
-            'aria-keyshortcuts': 'Escape',
-          }, `← ${t('detail.back')}`),
-          h('kbd', { style: KBD, 'aria-hidden': 'true', title: t('detail.back') }, 'Esc'),
+      return h(Modal, {
+        open: true,
+        onClose: opts.onClose,
+        title: team.team,
+        closeLabel: t('modal.close'),
+        description: typeof team.description === 'string' && team.description !== '' ? team.description : undefined,
+        contentClassName: 'dsh-experts-modal-body',
+        footer: h('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
+          team.edited === true && opts.writable
+            ? h(Button, { variant: 'ghost', onClick: opts.onResetEdits }, t('detail.resetEdits'))
+            : null,
+          opts.writable
+            ? h(Button, { variant: 'primary', onClick: opts.onEdit }, t('team.edit'))
+            : null,
+          h(Button, { variant: 'ghost', onClick: opts.onClose }, t('modal.close')),
         ),
-        h('div', { style: { display: 'flex', gap: 12, alignItems: 'flex-start' } },
-          h(TeamGlyph, { size: 34 }),
-          h('div', { style: { flex: 1, minWidth: 0 } },
-            h('h1', { style: { margin: 0, fontSize: 19, fontWeight: 600, wordBreak: 'break-word' } }, team.team),
-            team.description === undefined || team.description === ''
-              ? null
-              : h('p', { style: { margin: '6px 0 0', color: 'var(--dsw-alias-label-secondary)', fontSize: 13.5 } }, team.description),
-          ),
-        ),
+      },
         h('div', { style: CHIP_ROW },
           h('span', { style: CHIP }, `${t('panel.workflow')}: ${team.workflow ?? '?'}`),
           team.skillName === undefined ? null : h('span', { style: CHIP }, `${t('detail.skill')}: ${team.skillName}`),
@@ -580,18 +786,33 @@ window.__ModuleLoader__.load({
             : h('span', { style: { ...CHIP, ...OK_CHIP } }, `${t('detail.reportLanguage')}: ${t(`lang.${team.reportLanguage}`)}`),
           team.knowledge?.mcp?.server === undefined ? null
             : h('span', { style: { ...CHIP, ...OK_CHIP } }, `${t('detail.knowledge')}: ${team.knowledge.mcp.server}`),
+          team.edited === true ? h('span', { style: EDITED_CHIP }, t('team.edited')) : null,
+          team.disabled === true ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
         ),
-        team.whenToUse === undefined ? null
+        team.whenToUse === undefined || team.whenToUse === '' ? null
           : h('p', { style: { ...MUTED, margin: '10px 0 0', fontStyle: 'italic' } }, team.whenToUse),
         h('p', { style: { ...MUTED, margin: '10px 0 0', fontSize: 12.5 } },
           `${experts.length} ${t('panel.expertCount')}`
           + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')
-          + ` · ${t('panel.coordinator')}: ${coordinatorTitle}`),
+          + ` · ${t('panel.coordinator')}: ${titleOf(team.coordinator)}`),
         h('h3', { style: SECTION_HEAD }, t('detail.roster')),
         experts.length === 0
           ? h('p', { style: { ...MUTED, margin: 0 } }, t('detail.rosterEmpty'))
           : h('div', { className: 'dsh-experts-roster' },
-            experts.map((expert) => h(ExpertRow, { key: expert.id, expert }))),
+            experts.map((expert) => renderRosterRow(expert, {
+              writable: opts.writable, busy: opts.busy === true,
+              onToggle: (expertId, next) => opts.onToggleExpert(team, expertId, next),
+            }))),
+        opts.writable ? h(Fragment, null,
+          h('h3', { style: SECTION_HEAD }, t('detail.disabledExperts')),
+          disabledExperts.length === 0
+            ? h('p', { style: { ...MUTED, margin: 0 } }, t('detail.disabledExpertsEmpty'))
+            : h('div', { className: 'dsh-experts-roster' },
+              disabledExperts.map((entry) => renderDisabledRow(entry, {
+                writable: opts.writable, busy: opts.busy === true,
+                onEnable: (expertId, next) => opts.onEnableExpert(team, expertId, next),
+              }))),
+        ) : null,
         h('h3', { style: SECTION_HEAD }, t('detail.escalation')),
         h(EscalationTable, { escalations }),
         team.teamProse === undefined || team.teamProse === '' ? null : h(Fragment, null,
@@ -603,46 +824,130 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Edit dialog: team-level description / whenToUse and one card textarea
+     *  per roster expert. Only changed fields are written back. */
+    function renderEditModal(draft, errors, opts) {
+      const nameOf = (expert) => cardTitle(expert.card) || expert.id
+      return h(Modal, {
+        open: true,
+        onClose: opts.onCancel,
+        title: tfmt('edit.title', { team: draft.teamId }),
+        closeLabel: t('modal.close'),
+        contentClassName: 'dsh-experts-modal-body',
+        footer: h('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
+          h(Button, { variant: 'ghost', onClick: opts.onCancel }, t('edit.cancel')),
+          h(Button, { variant: 'primary', onClick: opts.onSave, disabled: opts.saving === true },
+            opts.saving === true ? t('edit.saving') : t('edit.save')),
+        ),
+      },
+        h('label', { style: FIELD_LABEL }, t('edit.description')),
+        h(Input, {
+          type: 'text', value: draft.description,
+          onChange: (event) => opts.onField('description', event.target.value),
+          'aria-label': t('edit.description'),
+        }),
+        errors?.description === undefined ? null : h('p', { style: FIELD_ERROR }, t(errors.description)),
+        h('label', { style: FIELD_LABEL }, t('edit.whenToUse')),
+        h(Input, {
+          type: 'text', value: draft.whenToUse,
+          onChange: (event) => opts.onField('whenToUse', event.target.value),
+          'aria-label': t('edit.whenToUse'),
+        }),
+        errors?.whenToUse === undefined ? null : h('p', { style: FIELD_ERROR }, t(errors.whenToUse)),
+        draft.experts.map((expert) => h('div', { key: expert.id, style: { marginTop: 18 } },
+          h('label', { style: FIELD_LABEL }, tfmt('edit.expertCard', { name: nameOf(expert) })),
+          h('textarea', {
+            className: 'dsh-experts-textarea', style: TEXTAREA, rows: 10,
+            value: draft.cards[expert.id] ?? '',
+            onChange: (event) => opts.onCard(expert.id, event.target.value),
+            'aria-label': tfmt('edit.expertCard', { name: nameOf(expert) }),
+          }),
+          h('p', { style: { ...MUTED, fontSize: 11.5, margin: '4px 0 0' } }, t('edit.expertCardHint')),
+          errors?.cards?.[expert.id] === undefined ? null
+            : h('p', { style: FIELD_ERROR }, t(errors.cards[expert.id])),
+        )),
+      )
+    }
+
+    /** Confirm dialog before dropping a team's local edits. */
+    function renderConfirmReset(opts) {
+      return h(Modal, {
+        open: true,
+        onClose: opts.onCancel,
+        title: t('confirm.resetTitle'),
+        closeLabel: t('modal.close'),
+        description: t('confirm.resetBody'),
+        tone: 'warning',
+        footer: h('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
+          h(Button, { variant: 'ghost', onClick: opts.onCancel }, t('confirm.cancel')),
+          h(Button, { variant: 'primary', onClick: opts.onConfirm }, t('confirm.resetOk')),
+        ),
+      })
+    }
+
     // ---------- overview ----------
-    function TeamCard({ team, matchedExpertNames, onOpen }) {
+    /** Overview row: whole-row open button plus a right-side enable switch
+     *  and edit button (configForms writes). Disabled teams render dimmed. */
+    function renderTeamRow(team, matchedExpertNames, opts) {
       const experts = Array.isArray(team.experts) ? team.experts : []
       const escalations = Array.isArray(team.escalations) ? team.escalations : []
-      return h('button', {
-        type: 'button', className: 'dsh-experts-card', style: TEAM_CARD, onClick: onOpen,
-        'aria-label': `${t('card.open')}: ${team.team}`,
+      const disabled = team.disabled === true
+      return h('div', {
+        className: 'dsh-experts-teamrow',
+        style: { ...TEAM_ROW, ...(disabled ? { opacity: 0.55 } : {}) },
       },
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
-          h(TeamGlyph, { size: 24 }),
-          h('span', {
-            style: {
-              flex: 1, minWidth: 0, fontSize: 15, fontWeight: 600,
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-            },
-          }, team.team),
-          h('span', { style: CHIP }, team.workflow ?? '?'),
-        ),
-        h('p', {
-          className: 'dsh-experts-clamp2', style: { ...MUTED, margin: '8px 0 0' },
-          title: typeof team.description === 'string' ? team.description : undefined,
-        }, team.description ?? ''),
-        team.whenToUse === undefined ? null : h('p', {
-          className: 'dsh-experts-clamp1', style: { ...MUTED, margin: '6px 0 0', fontStyle: 'italic' },
-          title: team.whenToUse,
-        }, team.whenToUse),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 12 } },
-          h(AvatarStack, { experts }),
-          h('span', { style: { ...MUTED, fontSize: 12, minWidth: 0 } },
-            `${experts.length} ${t('panel.expertCount')}`
-            + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')),
-        ),
-        matchedExpertNames.length === 0 ? null : h('div', {
-          style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 },
+        h('button', {
+          type: 'button', onClick: opts.onOpen,
+          'aria-label': `${t('card.open')}: ${team.team}`,
+          style: {
+            flex: 1, minWidth: 0, display: 'block', textAlign: 'left', cursor: 'pointer',
+            border: 'none', background: 'none', padding: 0, color: 'inherit',
+            fontFamily: 'inherit', fontSize: 'inherit', lineHeight: 'inherit',
+          },
         },
-          matchedExpertNames.map((name) => h('span', {
-            key: name,
-            style: { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' },
-          }, `${t('card.hit')}: ${name}`)),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
+            h(AvatarStack, { experts }),
+            h('span', {
+              style: {
+                flex: 1, minWidth: 0, fontSize: 15, fontWeight: 600,
+                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              },
+            }, team.team),
+            team.edited === true ? h('span', { style: EDITED_CHIP }, t('team.edited')) : null,
+            disabled ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
+            h('span', { style: { ...CHIP, flexShrink: 0 } }, team.workflow ?? '?'),
+          ),
+          team.description === undefined || team.description === '' ? null : h('p', {
+            className: 'dsh-experts-clamp2', style: { ...MUTED, margin: '8px 0 0' },
+            title: team.description,
+          }, team.description),
+          team.whenToUse === undefined || team.whenToUse === '' ? null : h('p', {
+            className: 'dsh-experts-clamp1', style: { ...MUTED, margin: '6px 0 0', fontStyle: 'italic' },
+            title: team.whenToUse,
+          }, team.whenToUse),
+          h('div', { style: TEAM_ROW_META },
+            h('span', { style: { ...MUTED, fontSize: 12 } },
+              `${experts.length} ${t('panel.expertCount')}`
+              + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')),
+            matchedExpertNames.length === 0 ? null
+              : matchedExpertNames.map((name) => h('span', {
+                key: name,
+                style: { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' },
+              }, `${t('card.hit')}: ${name}`)),
+          ),
         ),
+        opts.writable ? h('div', {
+          style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 10, flexShrink: 0 },
+        },
+          h(Switch, {
+            checked: !disabled,
+            onChange: (next) => opts.onToggle(next),
+            label: t('team.enabled'),
+            title: t('team.disableHint'),
+            disabled: opts.busy === true,
+          }),
+          h(Button, { variant: 'ghost', size: 'sm', onClick: opts.onEdit }, t('team.edit')),
+        ) : null,
       )
     }
 
@@ -681,16 +986,35 @@ window.__ModuleLoader__.load({
     }
 
     // ---------- root ----------
-    function ExpertsPanel() {
+    function ExpertsPanel({ form } = {}) {
       const [state, setState] = useState({ phase: 'loading' })
       const [reloadKey, setReloadKey] = useState(0)
       const [query, setQuery] = useState('')
-      const [view, setView] = useState({ mode: 'overview' })
+      const [formTick, setFormTick] = useState(0)
+      const [selectedTeamId, setSelectedTeamId] = useState(null)
+      const [editDraft, setEditDraft] = useState(null)
+      const [editErrors, setEditErrors] = useState(null)
+      const [confirmReset, setConfirmReset] = useState(false)
+      const [notice, setNotice] = useState(null)
+      const [busy, setBusy] = useState(false)
       const inputRef = useRef(null)
-      const viewRef = useRef(view)
       const queryRef = useRef(query)
-      viewRef.current = view
       queryRef.current = query
+
+      // Read side of the settings seam (S13): snapshot per render. The
+      // subscription below bumps formTick whenever the engine folds one of
+      // our writes back, which refetches the teams payload.
+      const snapshot = form !== null && form !== undefined && typeof form.getSnapshot === 'function'
+        ? form.getSnapshot()
+        : null
+      const writable = snapshot !== null && snapshot.status === 'ready' && snapshot.writable === true
+      const readonlyNotice = snapshot === null || snapshot.status === 'unavailable'
+
+      useEffect(() => {
+        if (form === null || form === undefined || typeof form.subscribe !== 'function') return undefined
+        const off = form.subscribe(() => setFormTick((value) => value + 1))
+        return () => { off() }
+      }, [form])
 
       useEffect(() => {
         const controller = new AbortController()
@@ -722,17 +1046,10 @@ window.__ModuleLoader__.load({
             setState({ phase: 'error', message: String(error?.message ?? error) })
           })
         return () => controller.abort()
-      }, [reloadKey])
+      }, [reloadKey, formTick])
 
-      // If a refresh removed the team being inspected, fall back to the list.
-      useEffect(() => {
-        if (state.phase === 'ready' && view.mode === 'detail'
-          && !state.index.some((entry) => entry.team.team === view.teamId)) {
-          setView({ mode: 'overview' })
-        }
-      }, [state, view])
-
-      // '/' focuses search; Escape walks back detail → query → blur.
+      // '/' focuses search; Escape clears the query, then blurs. The Modal
+      // primitives own Escape handling while a dialog is open.
       useEffect(() => {
         const onKey = (event) => {
           if (event.defaultPrevented) return
@@ -744,8 +1061,7 @@ window.__ModuleLoader__.load({
             return
           }
           if (event.key === 'Escape') {
-            if (viewRef.current.mode === 'detail') setView({ mode: 'overview' })
-            else if (queryRef.current !== '') setQuery('')
+            if (queryRef.current !== '') setQuery('')
             else if (document.activeElement === inputRef.current) inputRef.current?.blur()
           }
         }
@@ -754,9 +1070,98 @@ window.__ModuleLoader__.load({
       }, [])
 
       const reload = () => setReloadKey((value) => value + 1)
-      const onQuery = (value) => {
-        setQuery(value)
-        if (view.mode === 'detail') setView({ mode: 'overview' })
+      const onQuery = (value) => setQuery(value)
+
+      /** One whole-array write; loud on reject and on throw. */
+      async function writeField(field, value) {
+        setNotice(null)
+        setBusy(true)
+        try {
+          const accepted = await form.set(field, value)
+          if (accepted !== true) setNotice(t('panel.writeRejected'))
+          return accepted === true
+        } catch (error) {
+          setNotice(tfmt('panel.writeFailed', { reason: String(error?.message ?? error) }))
+          return false
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      async function toggleTeam(team, nextEnabled) {
+        await writeField('disabledTeams', nextDisabledList(snapshot?.value?.disabledTeams, team.team, !nextEnabled))
+      }
+
+      async function toggleExpert(team, expertId, nextEnabled) {
+        const key = expertKey(team.team, expertId)
+        if (!EXPERT_KEY_RE.test(key)) {
+          setNotice(t('panel.writeRejected'))
+          return
+        }
+        await writeField('disabledExperts', nextDisabledList(snapshot?.value?.disabledExperts, key, !nextEnabled))
+      }
+
+      function openEdit(team) {
+        setSelectedTeamId(null)
+        setEditErrors(null)
+        const experts = Array.isArray(team.experts) ? team.experts : []
+        const asCards = () => Object.fromEntries(
+          experts.map((expert) => [expert.id, typeof expert.card === 'string' ? expert.card : '']),
+        )
+        setEditDraft({
+          teamId: team.team,
+          experts,
+          description: typeof team.description === 'string' ? team.description : '',
+          whenToUse: typeof team.whenToUse === 'string' ? team.whenToUse : '',
+          origDescription: typeof team.description === 'string' ? team.description : '',
+          origWhenToUse: typeof team.whenToUse === 'string' ? team.whenToUse : '',
+          cards: asCards(),
+          baseCards: asCards(),
+        })
+      }
+
+      function onDraftField(field, value) {
+        setEditDraft((draft) => (draft === null ? draft : { ...draft, [field]: value }))
+        setEditErrors(null)
+      }
+
+      function onDraftCard(expertId, value) {
+        setEditDraft((draft) => (draft === null ? draft : { ...draft, cards: { ...draft.cards, [expertId]: value } }))
+        setEditErrors(null)
+      }
+
+      async function saveEdits() {
+        const draft = editDraft
+        if (draft === null) return
+        const errors = validateDraft(draft)
+        if (Object.keys(errors).length > 0) {
+          setEditErrors(errors)
+          return
+        }
+        const patch = {}
+        if (draft.description !== draft.origDescription) patch.description = draft.description
+        if (draft.whenToUse !== draft.origWhenToUse) patch.whenToUse = draft.whenToUse
+        const changedExperts = draft.experts
+          .filter((expert) => (draft.cards[expert.id] ?? '') !== (draft.baseCards[expert.id] ?? ''))
+          .map((expert) => ({ id: expert.id, card: draft.cards[expert.id] ?? '' }))
+        if (changedExperts.length > 0) patch.experts = changedExperts
+        if (Object.keys(patch).length === 0) {
+          // Nothing changed: close without a write.
+          setEditDraft(null)
+          setEditErrors(null)
+          return
+        }
+        const ok = await writeField('teamEdits', upsertTeamEdit(snapshot?.value?.teamEdits, draft.teamId, patch))
+        if (ok) {
+          setEditDraft(null)
+          setEditErrors(null)
+        }
+      }
+
+      async function resetEdits(team) {
+        setConfirmReset(false)
+        setSelectedTeamId(null)
+        await writeField('teamEdits', removeTeamEdit(snapshot?.value?.teamEdits, team.team))
       }
 
       if (state.phase === 'loading') {
@@ -791,26 +1196,60 @@ window.__ModuleLoader__.load({
         (sum, team) => sum + (Array.isArray(team.experts) ? team.experts.length : 0), 0,
       )
       const stats = `${data.teams.length} ${t('panel.teamCount')} · ${totalExperts} ${t('panel.expertCount')}`
-      const detailEntry = view.mode === 'detail'
-        ? index.find((entry) => entry.team.team === view.teamId)
-        : undefined
+      const selectedTeam = selectedTeamId === null
+        ? null
+        : (data.teams.find((team) => team.team === selectedTeamId) ?? null)
+      // A refetch may drop the selected team; the row click falls back to
+      // the list silently in that case (selectedTeam === null).
+      const showDetail = editDraft === null && !confirmReset && selectedTeam !== null
 
       return h('div', { style: PANEL },
         h(StyleRules),
         h('div', { style: SHELL },
           h(Toolbar, { stats, query, onQuery, onReload: reload, inputRef }),
           data.complete === false ? h('p', { style: WARN_TEXT }, t('panel.incomplete')) : null,
-          view.mode === 'detail' && detailEntry !== undefined
-            ? h(TeamDetail, { team: detailEntry.team, onBack: () => setView({ mode: 'overview' }) })
-            : data.teams.length === 0
-              ? h(NoticeBox, { kind: 'empty', title: t('panel.noTeams'), hint: t('panel.noTeamsHint') })
-              : results.length === 0
-                ? h(NoticeBox, { kind: 'nomatch', title: t('panel.noMatch'), hint: t('panel.noMatchHint') })
-                : h('div', { style: GRID }, results.map(({ entry, expertNames }) => h(TeamCard, {
-                  key: entry.team.team, team: entry.team, matchedExpertNames: expertNames,
-                  onOpen: () => setView({ mode: 'detail', teamId: entry.team.team }),
+          notice !== null ? h('div', { role: 'alert', style: NOTICE_BAR }, notice) : null,
+          busy ? h('p', { style: { ...MUTED, fontSize: 12, margin: '0 0 8px' } }, t('panel.busy')) : null,
+          writable ? null : readonlyNotice
+            ? h('div', { style: NOTICE_BAR }, t('panel.readonly'))
+            : null,
+          data.teams.length === 0
+            ? h(NoticeBox, { kind: 'empty', title: t('panel.noTeams'), hint: t('panel.noTeamsHint') })
+            : results.length === 0
+              ? h(NoticeBox, { kind: 'nomatch', title: t('panel.noMatch'), hint: t('panel.noMatchHint') })
+              : h('div', { style: TEAM_LIST },
+                results.map(({ entry, expertNames }) => renderTeamRow(entry.team, expertNames, {
+                  writable, busy,
+                  onOpen: () => setSelectedTeamId(entry.team.team),
+                  onToggle: (next) => { void toggleTeam(entry.team, next) },
+                  onEdit: () => openEdit(entry.team),
                 }))),
         ),
+        showDetail && selectedTeam !== null
+          ? renderDetailModal(selectedTeam, {
+            writable, busy,
+            onToggleExpert: (team, expertId, next) => { void toggleExpert(team, expertId, next) },
+            onEnableExpert: (team, expertId, next) => { void toggleExpert(team, expertId, next) },
+            onEdit: () => openEdit(selectedTeam),
+            onResetEdits: () => setConfirmReset(true),
+            onClose: () => setSelectedTeamId(null),
+          })
+          : null,
+        editDraft !== null
+          ? renderEditModal(editDraft, editErrors, {
+            onField: onDraftField,
+            onCard: onDraftCard,
+            onSave: () => { void saveEdits() },
+            onCancel: () => { setEditDraft(null); setEditErrors(null) },
+            saving: busy,
+          })
+          : null,
+        confirmReset && selectedTeam !== null
+          ? renderConfirmReset({
+            onConfirm: () => { void resetEdits(selectedTeam) },
+            onCancel: () => setConfirmReset(false),
+          })
+          : null,
       )
     }
 
@@ -1171,12 +1610,20 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), 'dsh-experts: dictionaries')
         t = ctx.locale.bind(NS)
+        // Settings form (seam S13): the configForms service arrives with the
+        // '@deepseek-ai/dsh-client-ui-settings' dsh.client.inject entry; the
+        // form id matches the cordis.patch.yml insert entry id. Service or
+        // entry absent → form stays null and the panel degrades read-only.
+        const settingsForm = ctx.configForms !== null && ctx.configForms !== undefined
+          && typeof ctx.configForms.get === 'function'
+          ? ctx.configForms.get(NS)
+          : null
         // Sidebar entry id and main panel key are both `dsh-experts`, matching
         // the panellist→main addressing convention. `locale: NS` keeps the
         // label thunk and injected props fresh on language switches.
         ctx.slots.inject('main', () => {
           const off = ctx.slots.register(
-            { name: 'main', key: NS, locale: NS, inject: () => ({ t }) },
+            { name: 'main', key: NS, locale: NS, inject: () => ({ t, form: settingsForm }) },
             ExpertsPanel,
           )
           return typeof off === 'function' ? off : () => {}

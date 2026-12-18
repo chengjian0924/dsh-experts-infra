@@ -117,7 +117,6 @@ window.__ModuleLoader__.load({
       'detail.reenable': '重新启用',
       'detail.expertEnabled': '启用专家',
       'detail.coordinatorLock': '团队负责人不可停用。',
-      'detail.resetEdits': '重置本团队编辑',
       'edit.title': '编辑团队：{team}',
       'edit.intro': '团队简介',
       'edit.introEmpty': '该团队未填写描述。',
@@ -131,10 +130,6 @@ window.__ModuleLoader__.load({
       'edit.err.line': '只能单行，且不能包含竖线 |。',
       'edit.err.cardBytes': '人设卡超过 32768 字节上限。',
       'edit.err.cardFence': '人设卡不得包含 4 个及以上连续反引号开头的行。',
-      'confirm.resetTitle': '重置本团队编辑？',
-      'confirm.resetBody': '将丢弃该团队的描述、适用场景与全部人设卡叠加修改。',
-      'confirm.resetOk': '重置',
-      'confirm.cancel': '取消',
       'card.hit': '命中',
       'detail.back': '返回列表',
       'detail.roster': '花名册',
@@ -220,7 +215,6 @@ window.__ModuleLoader__.load({
       'detail.reenable': 'Re-enable',
       'detail.expertEnabled': 'Enable expert',
       'detail.coordinatorLock': 'The team coordinator cannot be disabled.',
-      'detail.resetEdits': 'Reset edits for this team',
       'edit.title': 'Edit team: {team}',
       'edit.intro': 'Team intro',
       'edit.introEmpty': 'This team has no description yet.',
@@ -234,10 +228,6 @@ window.__ModuleLoader__.load({
       'edit.err.line': 'Must be a single line without the pipe character |.',
       'edit.err.cardBytes': 'Persona card exceeds the 32768-byte limit.',
       'edit.err.cardFence': 'Persona card must not contain lines starting with 4+ backticks.',
-      'confirm.resetTitle': 'Reset edits for this team?',
-      'confirm.resetBody': 'Local overlay edits to this team\'s description, when-to-use and persona cards will be discarded.',
-      'confirm.resetOk': 'Reset',
-      'confirm.cancel': 'Cancel',
       'card.hit': 'Matched',
       'detail.back': 'Back to list',
       'detail.roster': 'Roster',
@@ -480,7 +470,9 @@ window.__ModuleLoader__.load({
       border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
       background: 'var(--dsw-alias-bg-layer-1)', padding: '10px 12px',
     }
-    const EDIT_INTRO_PANEL = {
+    // Intro panel: shared by the edit dialog and (2026-12-19 m03568) the team
+    // detail dialog hero — badge + text in one bordered card.
+    const INTRO_PANEL = {
       display: 'flex', gap: 12, alignItems: 'flex-start', boxSizing: 'border-box',
       border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 12,
       background: 'var(--dsw-alias-bg-layer-1)', padding: '14px 16px',
@@ -891,10 +883,6 @@ window.__ModuleLoader__.load({
       return list
     }
 
-    function removeTeamEdit(current, teamId) {
-      return (Array.isArray(current) ? current : []).filter((item) => item?.team !== teamId)
-    }
-
     // ---------- M8 panel atoms (plain render helpers) ----------
     // Every interactive atom (Switch / Button / Input / textarea / the Modal
     // nodes themselves) is produced directly by these helpers into the
@@ -1041,19 +1029,30 @@ window.__ModuleLoader__.load({
         onClose: opts.onClose,
         title: teamLabel(team),
         closeLabel: t('modal.close'),
-        description: typeof team.description === 'string' && team.description !== '' ? team.description : undefined,
         className: 'dsh-experts-modal',
         contentClassName: 'dsh-experts-modal-body',
         footer: h('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
-          team.edited === true && opts.writable
-            ? h(Button, { variant: 'ghost', onClick: opts.onResetEdits }, t('detail.resetEdits'))
-            : null,
           opts.writable
             ? h(Button, { variant: 'primary', onClick: opts.onEdit }, t('team.edit'))
             : null,
           h(Button, { variant: 'ghost', onClick: opts.onClose }, t('modal.close')),
         ),
       },
+        // Hero (2026-12-19 用户 m03568: 详情弹窗上方加专家团图标、美化): the
+        // same intro-panel language as the edit dialog — gradient team mark
+        // leading the full description, whenToUse as the italic line under it.
+        h('div', { style: { ...INTRO_PANEL, margin: '0 0 6px' } },
+          h(TeamBadgeMark, { size: 44 }),
+          h('div', { style: { flex: 1, minWidth: 0 } },
+            team.description === undefined || team.description === ''
+              ? h('p', { style: { ...MUTED, margin: 0, fontSize: 13, lineHeight: 1.65 } }, t('edit.introEmpty'))
+              : h('p', { style: { margin: 0, fontSize: 13.5, lineHeight: 1.7, wordBreak: 'break-word' } },
+                team.description),
+            team.whenToUse === undefined || team.whenToUse === '' ? null
+              : h('p', { style: { ...MUTED, margin: '8px 0 0', fontStyle: 'italic', fontSize: 12.5, lineHeight: 1.6 } },
+                team.whenToUse),
+          ),
+        ),
         h('div', { style: CHIP_ROW },
           h('span', { style: CHIP }, `${t('panel.workflow')}: ${team.workflow ?? '?'}`),
           team.skillName === undefined ? null : h('span', { style: CHIP }, `${t('detail.skill')}: ${team.skillName}`),
@@ -1066,8 +1065,6 @@ window.__ModuleLoader__.load({
           team.edited === true ? h('span', { style: EDITED_CHIP }, t('team.edited')) : null,
           team.disabled === true ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
         ),
-        team.whenToUse === undefined || team.whenToUse === '' ? null
-          : h('p', { style: { ...MUTED, margin: '10px 0 0', fontStyle: 'italic' } }, team.whenToUse),
         h('p', { style: { ...MUTED, margin: '10px 0 0', fontSize: 12.5 } },
           `${experts.length} ${t('panel.expertCount')}`
           + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')
@@ -1124,7 +1121,7 @@ window.__ModuleLoader__.load({
         // cards (TeamBadgeMark, the one badge shared with the composer rows),
         // heading + read-only description in a bordered panel mirroring the
         // roster cells below.
-        h('div', { style: { ...EDIT_INTRO_PANEL, margin: '2px 0 0' } },
+        h('div', { style: { ...INTRO_PANEL, margin: '2px 0 0' } },
           h(TeamBadgeMark, { size: 40 }),
           h('div', { style: { flex: 1, minWidth: 0 } },
             h('h3', { style: { ...SECTION_HEAD, margin: 0 } }, t('edit.intro')),
@@ -1252,22 +1249,6 @@ window.__ModuleLoader__.load({
         }),
         error === null || error === undefined ? null : h('p', { style: FIELD_ERROR }, t(error)),
       )
-    }
-
-    /** Confirm dialog before dropping a team's local edits. */
-    function renderConfirmReset(opts) {
-      return h(Modal, {
-        open: true,
-        onClose: opts.onCancel,
-        title: t('confirm.resetTitle'),
-        closeLabel: t('modal.close'),
-        description: t('confirm.resetBody'),
-        tone: 'warning',
-        footer: h('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
-          h(Button, { variant: 'ghost', onClick: opts.onCancel }, t('confirm.cancel')),
-          h(Button, { variant: 'primary', onClick: opts.onConfirm }, t('confirm.resetOk')),
-        ),
-      })
     }
 
     // ---------- overview ----------
@@ -1450,7 +1431,6 @@ window.__ModuleLoader__.load({
       const [editErrors, setEditErrors] = useState(null)
       const [expertDraft, setExpertDraft] = useState(null)
       const [expertError, setExpertError] = useState(null)
-      const [confirmReset, setConfirmReset] = useState(false)
       const [notice, setNotice] = useState(null)
       const [busy, setBusy] = useState(false)
       const inputRef = useRef(null)
@@ -1667,12 +1647,6 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function resetEdits(team) {
-        setConfirmReset(false)
-        setSelectedTeamId(null)
-        await writeField('teamEdits', removeTeamEdit(snapshot?.value?.teamEdits, team.team))
-      }
-
       if (state.phase === 'loading') {
         return h('div', { style: PANEL },
           h(StyleRules),
@@ -1742,10 +1716,10 @@ window.__ModuleLoader__.load({
       const selectedTeam = selectedTeamId === null
         ? null
         : (data.teams.find((team) => team.team === selectedTeamId) ?? null)
-      // A refetch may drop the selected team; the row click falls back to
+      // A refetch may drop the selected team; the view button falls back to
       // the list silently in that case (selectedTeam === null). At most one
-      // dialog renders at a time (edit / expert-edit / detail / confirm).
-      const showDetail = editDraft === null && expertDraft === null && !confirmReset && selectedTeam !== null
+      // dialog renders at a time (edit / expert-edit / detail).
+      const showDetail = editDraft === null && expertDraft === null && selectedTeam !== null
 
       return h('div', { style: PANEL },
         h(StyleRules),
@@ -1794,7 +1768,6 @@ window.__ModuleLoader__.load({
             onToggleExpert: (team, expertId, next) => { void toggleExpert(team, expertId, next) },
             onEnableExpert: (team, expertId, next) => { void toggleExpert(team, expertId, next) },
             onEdit: () => openEdit(selectedTeam),
-            onResetEdits: () => setConfirmReset(true),
             onClose: () => setSelectedTeamId(null),
           })
           : null,
@@ -1813,12 +1786,6 @@ window.__ModuleLoader__.load({
             onSave: () => { void saveExpertEdit() },
             onCancel: () => { setExpertDraft(null); setExpertError(null) },
             saving: busy,
-          })
-          : null,
-        confirmReset && selectedTeam !== null
-          ? renderConfirmReset({
-            onConfirm: () => { void resetEdits(selectedTeam) },
-            onCancel: () => setConfirmReset(false),
           })
           : null,
       )

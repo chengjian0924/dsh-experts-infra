@@ -51,6 +51,15 @@
   弹窗 footer（原有 writable 门控的「编辑团队」按钮）。
   `tests/panelform.test.js` 新增 `openTeamDetail` 辅助并迁移 14 处点卡流程，
   只读降级用例断言 view 按钮保留，布局用例断言行内无 open 按钮，全量 369 绿。
+  同日六次 follow-up（用户截图圈红详情弹窗）：团队详情弹窗**删除「重置本团队编辑」
+  按钮及其确认弹窗**——`renderConfirmReset`、`confirmReset` 状态、`resetEdits`/
+  `removeTeamEdit` 与 `detail.resetEdits`/`confirm.reset*` 词典键（zh/en 各 −5）
+  整体退场，叠加修改今后只在设置项 `teamEdits` 里手工清理（面板不再提供重置入口）；
+  弹窗顶部新增**徽章引导的介绍面板**——复用编辑弹窗同款 `INTRO_PANEL`（原
+  `EDIT_INTRO_PANEL` 更名共享），`TeamBadgeMark` 44px + 团队描述全文 + 斜体
+  适用场景行，Modal 裸 `description` prop 退场。
+  `tests/panelform.test.js`：reset 流程用例删除，详情用例改为断言 footer 仅
+  edit+close、hero 徽章与描述位置，全量 368 绿。
 - M10 知识库采集（方案 B 落地，2026-12-18 用户拍板「选B方案…每周五统一上传，不含C」）：
   `src/config.js` 新增 5 键（`collectorEnabled` 默认 false 且要求 `wikiSink=mnemon` 否则 fail loud、
   `kbMemoryStore` 默认 `kb-digest`、`collectorStatePath` 默认 `<dshHome>/experts/collector/kb-state.json`

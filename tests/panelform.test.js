@@ -7,9 +7,9 @@
  * hook-capable React shim. The host primitives (Menu / Button / Switch /
  * Input / Modal) are marker stubs: the tests assert the exact bridge atoms
  * the panel builds — team rows with enable switches, the detail modal with
- * per-expert switches, the edit dialog with validation, the confirm-reset
- * dialog — and the whole-array writes they produce through form.set
- * (seam S13: disabledTeams / disabledExperts / teamEdits).
+  * per-expert switches, the edit dialog with validation — and the
+  * whole-array writes they produce through form.set
+  * (seam S13: disabledTeams / disabledExperts / teamEdits).
  *
  * Composer behavior (conversation.input.left) is covered by
  * tests/composerbutton.test.js and stays untouched here.
@@ -769,18 +769,31 @@ test('detail modal: roster switches, coordinator lock, disabled-expert re-enable
   assert.deepEqual(fake.sets[0].next, [])
 })
 
-test('detail modal: reset-edits is offered only for edited teams', async (t) => {
+test('detail modal: hero badge + footer is edit/close only (reset retired)', async (t) => {
   const panel = await readyPanel(t)
   openTeamDetail(panel.tree, '数字银行管理部')
   let tree = panel.tree
   const modal = modals(tree)[0]
-  assert.ok(buttonByLabel(modal.props.footer, 'detail.resetEdits') === undefined)
-  assert.ok(buttonByLabel(modal.props.footer, 'team.edit') !== undefined)
-  assert.ok(buttonByLabel(modal.props.footer, 'modal.close') !== undefined)
+  // m03568: the reset button and its confirm dialog are gone — the footer is
+  // edit (writable) + close, nothing else, even for an edited team.
+  assert.equal(buttonByLabel(modal.props.footer, 'team.edit') !== undefined, true)
+  assert.equal(buttonByLabel(modal.props.footer, 'modal.close') !== undefined, true)
+  assert.equal(buttons(modal.props.footer).length, 2, 'no reset affordance left in the footer')
+  // Hero: the shared gradient team mark leads the body, carrying the full
+  // description (Modal description prop retired) with whenToUse under it.
+  assert.equal(modal.props.description, undefined, 'description moved into the hero panel')
+  const first = Array.isArray(modal.children) ? modal.children[0] : modal.children
+  assert.equal(findNodes(first, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 1,
+    'team badge renders at the top of the detail dialog')
+  const heroTexts = collectTexts(first).join('\n')
+  assert.ok(heroTexts.includes('Demo team for panel tests'), 'hero carries the description')
+  assert.ok(heroTexts.includes('Use for demos'), 'hero carries the whenToUse line')
 
   openTeamDetail(tree, 'legacy-team')
   tree = panel.tree
-  assert.ok(buttonByLabel(modals(tree)[0].props.footer, 'detail.resetEdits') !== undefined)
+  const legacy = modals(tree)[0]
+  assert.equal(buttons(legacy.props.footer).length, 2, 'edited team: still just edit + close, no reset')
+  assert.ok(collectTexts(legacy).join('\n').includes('team.edited'), 'edited chip still informs')
 })
 
 test('edit dialog: only changed fields are written via upsert', async (t) => {
@@ -962,22 +975,6 @@ test('form.set throwing surfaces the failure reason', async (t) => {
   const texts = collectTexts(panel.tree).join('\n')
   assert.ok(texts.includes('panel.writeFailed'))
   assert.ok(texts.includes('engine offline'))
-})
-
-test('reset-edits confirms, then removes the team entry from teamEdits', async (t) => {
-  const fake = fakeForm({ value: BASE_VALUE })
-  const panel = await readyPanel(t, { form: fake.form })
-  openTeamDetail(panel.tree, 'legacy-team')
-  let tree = panel.tree
-  buttonByLabel(modals(tree)[0].props.footer, 'detail.resetEdits').props.onClick()
-  tree = panel.tree
-  const confirm = modals(tree).find((n) => n.props.tone === 'warning')
-  assert.ok(confirm, 'confirm dialog missing')
-  buttonByLabel(confirm.props.footer, 'confirm.resetOk').props.onClick()
-  await tick()
-  assert.deepEqual(fake.sets.map((s) => s.field), ['teamEdits'])
-  assert.deepEqual(fake.sets[0].next, [])
-  assert.equal(modals(panel.tree).length, 0)
 })
 
 test('a form subscription bumps formTick and refetches the roster', async (t) => {

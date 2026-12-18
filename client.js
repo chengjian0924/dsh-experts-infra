@@ -267,7 +267,8 @@ window.__ModuleLoader__.load({
       const parts = [`dshHome=${probe.dshHome ?? '?'}`]
       for (const candidate of Array.isArray(probe.candidates) ? probe.candidates : []) {
         if (candidate === null || typeof candidate !== 'object') continue
-        parts.push(`${candidate.path ?? '?'} → ${candidate.outcome ?? '?'}`)
+        const detail = candidate.error === undefined ? '' : ` (${candidate.error})`
+        parts.push(`${candidate.path ?? '?'} → ${candidate.outcome ?? '?'}${detail}`)
       }
       return `schemastery: ${parts.join('；')}`
     }

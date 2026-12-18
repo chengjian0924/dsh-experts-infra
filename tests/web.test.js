@@ -110,6 +110,9 @@ test('GET answers the roster JSON with cards and coordinator', async (t) => {
   for (const row of payload.liveConfig.probe.candidates) {
     assert.equal(typeof row.path, 'string')
     assert.ok(['missing', 'load-failed', 'not-a-factory', 'no-volatile-support', 'loaded'].includes(row.outcome), `outcome ${row.outcome} must stay in the published vocabulary`)
+    if (row.outcome === 'load-failed' && row.error !== undefined) {
+      assert.equal(typeof row.error, 'string', 'load-failed error text must survive serialization')
+    }
   }
   assert.equal(payload.teams.length, 1)
   const team = payload.teams[0]

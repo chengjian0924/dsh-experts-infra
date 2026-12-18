@@ -389,6 +389,7 @@ test('readonly degradation: liveConfig probe detail renders when unavailable', a
       candidates: [
         { path: '/home/qa/.dsh/profiles/node_modules/@deepseek-ai/schemastery', outcome: 'no-volatile-support' },
         { path: '/home/qa/.dsh/profiles/desktop/node_modules/@deepseek-ai/schemastery', outcome: 'missing' },
+        { path: '/home/qa/.dsh/profiles/acp/node_modules/@deepseek-ai/schemastery', outcome: 'load-failed', error: 'Error: Cannot find module @deepseek-ai/cosmokit' },
       ],
     },
   }
@@ -400,6 +401,9 @@ test('readonly degradation: liveConfig probe detail renders when unavailable', a
   assert.match(detail, /dshHome=\/home\/qa\/\.dsh/)
   assert.match(detail, /no-volatile-support/)
   assert.match(detail, /missing/)
+  // load-failed rows carry the failure text so a user locates the cause in
+  // one read instead of guessing (2026-12-18 desktop load-failed incident).
+  assert.match(detail, /load-failed \(Error: Cannot find module @deepseek-ai\/cosmokit\)/)
 })
 
 test('readonly degradation: no probe detail when liveConfig reports available', async (t) => {

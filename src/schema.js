@@ -86,9 +86,12 @@ function loadHostSchemastery() {
       entry.outcome = 'loaded'
       probe.loaded = candidate
       return factory
-    } catch {
-      // unreadable or incompatible build — try the next candidate
-      // (outcome stays load-failed for the diagnostics surface)
+    } catch (error) {
+      // Unreadable or incompatible build — try the next candidate, but keep
+      // the failure text: the panel diagnostics surface must let a user
+      // locate the cause in one read (宪法红线 2, 2026-12-18 desktop
+      // load-failed incident: outcome alone never said why).
+      entry.error = `${error?.name ?? 'Error'}: ${String(error?.message ?? error).slice(0, 200)}`
     }
   }
   return undefined
@@ -126,7 +129,8 @@ export function hasLiveConfig() {
  * @returns {object} a detached copy of the schemastery probe report:
  *   `dshHome` the home the search used, `candidates` one `{path, outcome}`
  *   row per candidate (outcome ∈ missing | load-failed | not-a-factory |
- *   no-volatile-support | loaded), and `loaded` the winning path or null.
+ *   no-volatile-support | loaded; load-failed rows carry an `error` text),
+ *   and `loaded` the winning path or null.
  */
 export function schemasteryProbe() {
   return JSON.parse(JSON.stringify(probe))

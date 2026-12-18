@@ -25,7 +25,7 @@ const NJCB_DEFINITION = {
   name: 'experts-njcb-digital-banking',
   metadata: {
     team: 'njcb-digital-banking',
-    expertRoster: [{ id: 'director', role: 'coordinator', card: '# 专家：director（数字银行管理部负责人）\n\n## 人设\n' }],
+    expertRoster: [{ id: 'director', role: 'coordinator', card: '# 专家：director（数字银行管理部总经理）\n\n## 人设\n' }],
   },
   content: '# 专家团：njcb-digital-banking\n正文',
 }
@@ -37,7 +37,7 @@ function lexicon() {
 describe('lexicon construction (from team DATA)', () => {
   it('covers skill name, team name, card title, and config aliases; ids are never terms', () => {
     const texts = new Set(lexicon().map((entry) => entry.text))
-    for (const expected of ['experts-njcb-digital-banking', 'njcb-digital-banking', '数字银行管理部负责人', '数字银行管理部专家']) {
+    for (const expected of ['experts-njcb-digital-banking', 'njcb-digital-banking', '数字银行管理部总经理', '数字银行管理部专家']) {
       assert.ok(texts.has(expected), `missing lexicon entry ${expected}`)
     }
     // 2026-12-18 decision: expert ids are display-hidden, so they must not
@@ -91,12 +91,12 @@ describe('detectMentions', () => {
   const lex = lexicon()
 
   it('hits roster terms inside a realistic prompt', () => {
-    const hits = detectMentions('@数字银行管理部专家 帮我看这份务虚材料，@数字银行管理部负责人 也看下', lex, { matchMode: 'prefix' })
+    const hits = detectMentions('@数字银行管理部专家 帮我看这份务虚材料，@数字银行管理部总经理 也看下', lex, { matchMode: 'prefix' })
     assert.deepEqual(hits.map((h) => h.skillName).filter(Boolean), [
       'experts-njcb-digital-banking',
       'experts-njcb-digital-banking',
     ])
-    assert.ok(hits.some((h) => h.text === '数字银行管理部负责人' && h.expertId === 'director'))
+    assert.ok(hits.some((h) => h.text === '数字银行管理部总经理' && h.expertId === 'director'))
   })
 
   it('longest entry wins at the same position', () => {
@@ -117,11 +117,11 @@ describe('detectMentions', () => {
   })
 
   it('exact mode refuses word-character continuation; prefix mode allows it', () => {
-    const text = '@数字银行管理部负责人助手 是谁'
+    const text = '@数字银行管理部总经理助手 是谁'
     assert.deepEqual(detectMentions(text, lex, { matchMode: 'exact' }), [])
     const hits = detectMentions(text, lex, { matchMode: 'prefix' })
     assert.equal(hits.length, 1)
-    assert.equal(hits[0].text, '数字银行管理部负责人')
+    assert.equal(hits[0].text, '数字银行管理部总经理')
   })
 
   it('requireMentionLineStart restricts to line-initial @', () => {
@@ -222,7 +222,7 @@ describe('createMentionInjector (pre-step wiring)', () => {
   it('same turn repeats do not double-inject; a new turn re-fires', async () => {
     const { services: svcs } = services()
     const injector = createMentionInjector(svcs)
-    const mk = (turn, step) => ({ messages: [userMessage(`@数字银行管理部负责人 追问${step}`, 'm' + turn + step)], turn, agent: { id: 'a4' } })
+    const mk = (turn, step) => ({ messages: [userMessage(`@数字银行管理部总经理 追问${step}`, 'm' + turn + step)], turn, agent: { id: 'a4' } })
     const first = mk(2, 1)
     await injector(first, () => nextEnter(first))
     const again = mk(2, 2) // same turn (step 2): already seen
@@ -236,7 +236,7 @@ describe('createMentionInjector (pre-step wiring)', () => {
   it('discovery failure passes the turn through untouched (failure isolation)', async () => {
     const { services: svcs } = services({ discoverFail: true })
     const injector = createMentionInjector(svcs)
-    const payload = { messages: [userMessage('@数字银行管理部负责人 看材料', 'm1')], turn: 1, agent: { id: 'a5' } }
+    const payload = { messages: [userMessage('@数字银行管理部总经理 看材料', 'm1')], turn: 1, agent: { id: 'a5' } }
     const decision = await injector(payload, () => nextEnter(payload))
     assert.equal(decision.messages, payload.messages)
   })
@@ -244,7 +244,7 @@ describe('createMentionInjector (pre-step wiring)', () => {
   it('respects a downstream reject: injection is skipped when the turn will not enter', async () => {
     const { services: svcs } = services()
     const injector = createMentionInjector(svcs)
-    const payload = { messages: [userMessage('@数字银行管理部负责人 看材料', 'm1')], turn: 1, agent: { id: 'a6' } }
+    const payload = { messages: [userMessage('@数字银行管理部总经理 看材料', 'm1')], turn: 1, agent: { id: 'a6' } }
     const decision = await injector(payload, async () => ({ kind: 'reject' }))
     assert.deepEqual(decision, { kind: 'reject' })
   })
@@ -254,14 +254,14 @@ describe('createMentionInjector (pre-step wiring)', () => {
     const pack = services({ ttlClock: () => clock })
     const injector = createMentionInjector(pack.services)
     const mk = (turn, text) => ({ messages: [userMessage(text, 'm' + turn)], turn, agent: { id: 'a7' } })
-    const p1 = mk(1, '@数字银行管理部负责人 一')
+    const p1 = mk(1, '@数字银行管理部总经理 一')
     await injector(p1, () => nextEnter(p1))
     clock = 1500 // within 2s TTL
-    const p2 = mk(2, '@数字银行管理部负责人 二')
+    const p2 = mk(2, '@数字银行管理部总经理 二')
     await injector(p2, () => nextEnter(p2))
     assert.equal(pack.calls(), 1)
     clock = 4000 // expired
-    const p3 = mk(3, '@数字银行管理部负责人 三')
+    const p3 = mk(3, '@数字银行管理部总经理 三')
     await injector(p3, () => nextEnter(p3))
     assert.equal(pack.calls(), 2)
   })

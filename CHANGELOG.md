@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- director 专家头衔改名（2026-12-18 用户「数字银行管理部负责人统一改成数字银行管理部总经理」）：
+  仅替换精确专家名串 `数字银行管理部负责人` → `数字银行管理部总经理`。人设卡标题是权威源，改
+  `teams/njcb-digital-banking/experts/director.md:1` 后运行时全链自动生效（面板展示名、`@` 下拉候选
+  name、mention 词元、组装技能体花名册/人设卡块）；同步 `src/mention.js`（两处 CARD_TITLE 示例注释）、
+  `README.md`、`docs/spikes/panel-preview.html`、`tests/mention.test.js`（合成夹具 12 处随之更新）。
+  **刻意保留**描述协调者职能的词——「专家团负责人」「负责人（coordinator）」「本团队的负责人」——它们
+  指代团队 lead 角色而非职务名，非专家名称；历史证据记录（`docs/seams.md` R1、`tests/fixtures/e2e/
+  m1-mention-bundle.json` 2026-12-15 快照，无测试加载）原样不动。全量 359 绿 + guard 13 绿。
+
 - `@` 选团队后输入框插入**中文显示名**而非 kebab id（2026-12-18 用户反馈「@专家团的时候，
   会话框中出现的是英文id，改成中文」）：composer 团队行 settle 值、下拉面包屑、右侧面板
   composer 按钮三处统一插 `@<displayName> `（无 displayName 的团队回退 kebab id）；下降路径

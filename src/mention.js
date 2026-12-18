@@ -15,7 +15,7 @@
  * - the skill name itself (`experts-<team>`),
  * - the team name (`<team>`),
  * - the parenthesised display name on a persona card title line
- *   (`# 专家：director（数字银行管理部负责人）` → `数字银行管理部负责人`),
+ *   (`# 专家：director（数字银行管理部总经理）` → `数字银行管理部总经理`),
  * - explicit `mention.aliases` config (`"数字银行管理部": "njcb-digital-banking"`).
  * - each team's manifest `displayName` (the Chinese label the composer inserts,
  *   2026-12-18: team picks surface as @中文团队名, not the kebab id).
@@ -138,7 +138,7 @@ export function matchQualified(rest, teamByName) {
   }
 }
 
-/** Persona card title line: `# 专家：director（数字银行管理部负责人）`. */
+/** Persona card title line: `# 专家：director（数字银行管理部总经理）`. */
 const CARD_TITLE = /^#\s*专家：\s*(\S+?)(?:（(.+?)）)?\s*$/m
 
 /** Reduce one loaded team definition (`loadTeam` result) to lexicon input. */

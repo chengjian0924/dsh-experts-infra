@@ -80,7 +80,7 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
 
 不改 harness 客户端：用户手打的 `@词条` 是普通文本，插件在 `agent/pre-step`（seam 已验证）扫描本轮用户消息，命中花名册词条即注入等价于 user-explicit invocation 的指令 + 技能全文。
 
-- 词条来源（全部由团队 DATA 生成，无硬编码）：技能名 `experts-<team>`、团队名、专家 id、人设卡标题括注（`# 专家：director（数字银行管理部负责人）` → 该括注）、Config `mentionAliases`/`mentionExtraTerms`。
+- 词条来源（全部由团队 DATA 生成，无硬编码）：技能名 `experts-<team>`、团队名、专家 id、人设卡标题括注（`# 专家：director（数字银行管理部总经理）` → 该括注）、Config `mentionAliases`/`mentionExtraTerms`。
 - 匹配规则：同位置最长词条优先；默认 `exact`（`@director-general` 不命中 `@director`）；邮箱等 `@` 不触发；多团队同名词条 → 注入歧义提示让模型反问，不猜。
 - 幂等：同一 `(agent, turn)` 只注入一次；检测/加载任何异常只透传回合（失败隔离）。
 - 配置：`mentionEnabled`（默认开）/ `mentionMatchMode`（exact|prefix）/ `mentionAliases`（别名→团队名）/ `mentionExtraTerms`（仅单团队时生效的裸词条）。

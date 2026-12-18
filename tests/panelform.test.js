@@ -378,6 +378,38 @@ test('readonly degradation: settings form reports unavailable', async (t) => {
   assert.ok(collectTexts(tree).includes('panel.readonly'))
 })
 
+test('readonly degradation: liveConfig probe detail renders when unavailable', async (t) => {
+  const payload = basePayload()
+  payload.liveConfig = {
+    available: false,
+    probe: {
+      dshHome: '/home/qa/.dsh',
+      loaded: false,
+      candidates: [
+        { path: '/home/qa/.dsh/profiles/node_modules/@deepseek-ai/schemastery', outcome: 'no-volatile-support' },
+        { path: '/home/qa/.dsh/profiles/desktop/node_modules/@deepseek-ai/schemastery', outcome: 'missing' },
+      ],
+    },
+  }
+  const panel = await readyPanel(t, { form: null, payload })
+  const texts = collectTexts(panel.tree)
+  assert.ok(texts.includes('panel.readonly'))
+  const detail = texts.find((s) => s.startsWith('schemastery:'))
+  assert.ok(detail, 'probe detail line missing')
+  assert.match(detail, /dshHome=\/home\/qa\/\.dsh/)
+  assert.match(detail, /no-volatile-support/)
+  assert.match(detail, /missing/)
+})
+
+test('readonly degradation: no probe detail when liveConfig reports available', async (t) => {
+  const payload = basePayload()
+  payload.liveConfig = { available: true, probe: { dshHome: '/h', loaded: true, candidates: [] } }
+  const panel = await readyPanel(t, { form: null, payload })
+  const texts = collectTexts(panel.tree)
+  assert.ok(texts.includes('panel.readonly'))
+  assert.equal(texts.find((s) => s.startsWith('schemastery:')), undefined)
+})
+
 test('writable rows: enable switches, edit buttons, status chips', async (t) => {
   const panel = await readyPanel(t)
   const tree = panel.tree

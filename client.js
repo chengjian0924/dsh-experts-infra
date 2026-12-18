@@ -253,6 +253,21 @@ window.__ModuleLoader__.load({
       return t(key).replace(/\{(\w+)\}/g, (_, name) => (vars[name] === undefined ? `{${name}}` : String(vars[name])))
     }
 
+    /** Locale-neutral diagnostics line for the engine-side schemastery probe
+     *  (payload.liveConfig.probe): paths and outcomes are raw values. */
+    function formatLiveConfigDetail(liveConfig) {
+      if (liveConfig === null || typeof liveConfig !== 'object') return null
+      if (liveConfig.available !== false) return null
+      const probe = liveConfig.probe
+      if (probe === null || typeof probe !== 'object') return null
+      const parts = [`dshHome=${probe.dshHome ?? '?'}`]
+      for (const candidate of Array.isArray(probe.candidates) ? probe.candidates : []) {
+        if (candidate === null || typeof candidate !== 'object') continue
+        parts.push(`${candidate.path ?? '?'} → ${candidate.outcome ?? '?'}`)
+      }
+      return `schemastery: ${parts.join('；')}`
+    }
+
     // ---------- card text helpers (plain string ops, no markdown engine) ----------
     function cardTitle(card) {
       if (typeof card !== 'string') return ''
@@ -1326,6 +1341,7 @@ window.__ModuleLoader__.load({
       }
 
       const { data, index } = state
+      const liveConfigDetail = formatLiveConfigDetail(data.liveConfig)
       const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
       const results = index
         .map((entry) => ({ entry, ...matchEntry(entry, tokens) }))
@@ -1374,7 +1390,11 @@ window.__ModuleLoader__.load({
           notice !== null ? h('div', { role: 'alert', style: NOTICE_BAR }, notice) : null,
           busy ? h('p', { style: { ...MUTED, fontSize: 12, margin: '0 0 8px' } }, t('panel.busy')) : null,
           writable ? null : readonlyNotice
-            ? h('div', { style: NOTICE_BAR }, t('panel.readonly'))
+            ? h('div', { style: NOTICE_BAR },
+                t('panel.readonly'),
+                liveConfigDetail === null ? null : h('div', {
+                  style: { marginTop: 6, fontSize: 12, lineHeight: 1.5, opacity: 0.85, wordBreak: 'break-all' },
+                }, liveConfigDetail))
             : null,
           data.teams.length === 0
             ? NoticeBox({ kind: 'empty', title: t('panel.noTeams'), hint: t('panel.noTeamsHint') })

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- 面板只读模式可自解释（活配置诊断面）：teams 接口负载新增顶层
+  `liveConfig: { available, probe }`（probe 为 schema.js 运行时探测宿主
+  schemastery 的报告：dshHome、逐候选路径与 outcome）。面板降级只读且
+  `available === false` 时，只读通知条追加一行 locale 中性诊断明细
+  （`schemastery: dshHome=…；<候选路径> → <outcome>`），直接指出哪个候选
+  加载失败/无 volatile 支持，不再让用户面对一句无因的「当前部署未开放
+  插件配置写入」。测试：tests/panelform.test.js 新增 2 例（不可用时
+  probe 明细渲染、可用时无明细行），tests/web.test.js 断言
+  liveConfig.available 布尔与 outcome 词汇表封闭。全量 344 测试绿。
+  运维提示：若面板长期只读，先看该诊断行；宿主侧可用
+  `cordis_inspect Config.listConfigs` 核对 `include:dsh-experts` 条目
+  status（absent = 宿主进程 ESM 缓存内是旧模块，plugin_manager 禁用→
+  启用触发 HMR 重组重导入即可换新，无需重启 App——2026-12-18 实证）。
 - 面板改版 M9（用户 2026-12-18 参考图拍板）：专家团队页改为「标题卡 + 专家/专家团
   双标签卡（含总数与已启用计数）+ 搜索/刷新条 + 卡片网格」四段布局——默认落在
   专家标签，跨团队平铺每位专家一张卡（头像、中文名、负责人/专员 chip、模型提示、

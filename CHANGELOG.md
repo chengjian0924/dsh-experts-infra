@@ -38,6 +38,12 @@
   `renderTeamBadge` 收敛为该组件的 46px 调用，`TeamGlyph` 删除。
   `tests/panelform.test.js` 两处徽章断言改为按组件名匹配（shim 不展开函数组件），
   `tests/composerbutton.test.js` 团队行新增徽章 + 尺寸断言，全量 369 绿。
+  同一提交 `4133684` 实际并入了另一会话的「编辑团队」弹窗团队简介改版（用户要求
+  「团队简介也加上图标，跟专家团图标一致，重新排版美观一点」）：`EDIT_INTRO_PANEL`
+  描边面板内嵌共享 `TeamBadgeMark`（40px，与侧栏卡片同款渐变徽章）+ 「团队简介」
+  标题与只读描述列，简介不再裸标题排印；`tests/panelform.test.js` 增徽章组件与
+  段落顺序断言。此处补记说明——并提醒：两个会话不要共用同一工作区改同一批文件，
+  未提交改动会被卷进对方的提交。
 - M10 知识库采集（方案 B 落地，2026-12-18 用户拍板「选B方案…每周五统一上传，不含C」）：
   `src/config.js` 新增 5 键（`collectorEnabled` 默认 false 且要求 `wikiSink=mnemon` 否则 fail loud、
   `kbMemoryStore` 默认 `kb-digest`、`collectorStatePath` 默认 `<dshHome>/experts/collector/kb-state.json`

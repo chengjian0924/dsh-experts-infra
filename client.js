@@ -118,7 +118,9 @@ window.__ModuleLoader__.load({
       'detail.coordinatorLock': '团队负责人不可停用。',
       'detail.resetEdits': '重置本团队编辑',
       'edit.title': '编辑团队：{team}',
-      'edit.rosterHint': '人设卡请切到「专家」页逐位编辑',
+      'edit.intro': '团队简介',
+      'edit.introEmpty': '该团队未填写描述。',
+      'edit.rosterHint': '点击成员可打开其人设卡进行编辑。',
       'edit.whenToUse': '适用场景（单行）',
       'edit.expertCard': '{name} 人设卡',
       'edit.save': '保存',
@@ -219,7 +221,9 @@ window.__ModuleLoader__.load({
       'detail.coordinatorLock': 'The team coordinator cannot be disabled.',
       'detail.resetEdits': 'Reset edits for this team',
       'edit.title': 'Edit team: {team}',
-      'edit.rosterHint': 'Persona cards are edited one by one on the Experts tab',
+      'edit.intro': 'Team intro',
+      'edit.introEmpty': 'This team has no description yet.',
+      'edit.rosterHint': 'Click a member to open their persona card.',
       'edit.whenToUse': 'When to use (single line)',
       'edit.expertCard': '{name} persona card',
       'edit.save': 'Save',
@@ -569,6 +573,8 @@ window.__ModuleLoader__.load({
       '.dsh-experts-chip[aria-expanded="true"] .dsh-experts-chevron{transform:rotate(180deg)}',
       '.dsh-experts-teamrow{transition:border-color .12s ease,opacity .12s ease}',
       '.dsh-experts-teamrow:hover{border-color:var(--dsw-alias-border-l2)}',
+      '.dsh-experts-editcell{-webkit-appearance:none;appearance:none;font:inherit;color:inherit;text-align:left;cursor:pointer}',
+      '.dsh-experts-editcell:hover{border-color:var(--dsw-alias-border-l2)}',
       '.dsh-experts-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
       // Host Modal ships a min(380px,100%) card (Modal.module.css .dialog); the
       // className prop lands on that shell. Widen detail/edit dialogs so the
@@ -1101,10 +1107,10 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** Edit dialog (2026-12-18 user redesign): title carries the Chinese team
-     *  name, no description field, the roster on top as a two-column icon grid
-     *  reusing each expert card's glyph, whenToUse below the roster. Persona
-     *  cards stay in the per-expert dialog. */
+    /** Edit dialog (2026-12-18 second-round redesign): Chinese team name in the
+     *  title; team intro (read-only) on top, whenToUse below it, then the roster
+     *  as a two-column icon grid. Clicking a member opens that expert's persona
+     *  dialog on top of this one — the team draft stays alive underneath. */
     function renderEditModal(draft, errors, opts) {
       const nameOf = (expert) => cardTitle(expert.card) || expert.id
       return h(Modal, {
@@ -1120,7 +1126,19 @@ window.__ModuleLoader__.load({
             opts.saving === true ? t('edit.saving') : t('edit.save')),
         ),
       },
-        h('h3', { style: { ...SECTION_HEAD, margin: '2px 0 0' } }, t('expert.roster')),
+        h('h3', { style: { ...SECTION_HEAD, margin: '2px 0 0' } }, t('edit.intro')),
+        draft.description === ''
+          ? h('p', { style: { ...MUTED, margin: '6px 0 0', fontSize: 12 } }, t('edit.introEmpty'))
+          : h('p', { style: { margin: '6px 0 0', fontSize: 13, lineHeight: 1.6, wordBreak: 'break-word' } },
+            draft.description),
+        h('label', { style: FIELD_LABEL }, t('edit.whenToUse')),
+        h(Input, {
+          type: 'text', value: draft.whenToUse,
+          onChange: (event) => opts.onField('whenToUse', event.target.value),
+          'aria-label': t('edit.whenToUse'),
+        }),
+        errors?.whenToUse === undefined ? null : h('p', { style: FIELD_ERROR }, t(errors.whenToUse)),
+        h('h3', { style: { ...SECTION_HEAD, margin: '18px 0 0' } }, t('expert.roster')),
         h('p', { style: { ...MUTED, margin: '6px 0 0', fontSize: 12 } }, t('edit.rosterHint')),
         draft.experts.length === 0
           ? h('p', { style: { ...MUTED, margin: '10px 0 0' } }, '—')
@@ -1129,7 +1147,14 @@ window.__ModuleLoader__.load({
               const glyph = EXPERT_ICONS[expert.id] ?? FALLBACK_ICON
               const isLead = expert.role === 'coordinator'
               const gist = oneSentence(personaExcerpt(expert.card) || String(expert.role ?? ''))
-              return h('div', { key: expert.id, style: EDIT_ROSTER_CELL },
+              return h('button', {
+                key: expert.id,
+                type: 'button',
+                className: 'dsh-experts-editcell',
+                style: EDIT_ROSTER_CELL,
+                'data-open-expert': expert.id,
+                onClick: () => opts.onOpenExpert(expert),
+              },
                 h('span', {
                   style: {
                     ...AVATAR_BASE, width: 34, height: 34,
@@ -1152,13 +1177,6 @@ window.__ModuleLoader__.load({
               )
             }),
           ),
-        h('label', { style: FIELD_LABEL }, t('edit.whenToUse')),
-        h(Input, {
-          type: 'text', value: draft.whenToUse,
-          onChange: (event) => opts.onField('whenToUse', event.target.value),
-          'aria-label': t('edit.whenToUse'),
-        }),
-        errors?.whenToUse === undefined ? null : h('p', { style: FIELD_ERROR }, t(errors.whenToUse)),
       )
     }
 
@@ -1549,6 +1567,10 @@ window.__ModuleLoader__.load({
           // Chinese-first title (2026-12-18 ruling): the dialog never shows
           // the kebab id — teamLabel carries the displayName when declared.
           teamName: teamLabel(team),
+          // Read-only intro line (2026-12-18 second round): shown on top, the
+          // panel no longer edits it; teamRef powers roster→persona shortcuts.
+          description: typeof team.description === 'string' ? team.description : '',
+          teamRef: team,
           // Read-only roster for the icon grid; editing moved to the
           // per-expert dialog (2026-12-18).
           experts: Array.isArray(team.experts) ? team.experts : [],
@@ -1562,23 +1584,36 @@ window.__ModuleLoader__.load({
         setEditErrors(null)
       }
 
-      function openExpertEdit(team, expert, row) {
-        setSelectedTeamId(null)
-        setEditDraft(null)
-        setEditErrors(null)
-        setExpertError(null)
+      function buildExpertDraft(team, expert, disabled) {
         const card = typeof expert.card === 'string' ? expert.card : ''
-        setExpertDraft({
+        return {
           teamId: team.team,
           teamName: teamLabel(team),
           expertId: expert.id,
           title: cardTitle(card) || expert.id,
           isLead: expert.role === 'coordinator',
           modelHint: typeof expert.modelHint === 'string' ? expert.modelHint : undefined,
-          disabled: row.disabled === true || team.disabled === true,
+          disabled,
           card,
           origCard: card,
-        })
+        }
+      }
+
+      function openExpertEdit(team, expert, row) {
+        setSelectedTeamId(null)
+        setEditDraft(null)
+        setEditErrors(null)
+        setExpertError(null)
+        setExpertDraft(buildExpertDraft(team, expert, row.disabled === true || team.disabled === true))
+      }
+
+      /** Roster click inside the team dialog: the persona card opens on top and
+       *  the team edit draft stays alive underneath (dismiss expert → back to it). */
+      function openExpertFromRoster(expert) {
+        const draft = editDraft
+        if (draft === null || draft.teamRef === undefined) return
+        setExpertError(null)
+        setExpertDraft(buildExpertDraft(draft.teamRef, expert, draft.teamRef.disabled === true))
       }
 
       function onExpertCard(value) {
@@ -1770,6 +1805,7 @@ window.__ModuleLoader__.load({
             onSave: () => { void saveEdits() },
             onCancel: () => { setEditDraft(null); setEditErrors(null) },
             saving: busy,
+            onOpenExpert: (expert) => openExpertFromRoster(expert),
           })
           : null,
         expertDraft !== null

@@ -785,6 +785,14 @@ test('edit dialog: only changed fields are written via upsert', async (t) => {
   const editTexts = collectTexts(tree).join('\n')
   assert.ok(editTexts.includes('expert.roster'), 'roster section missing')
   assert.ok(editTexts.includes('lead') && editTexts.includes('coder'), 'roster rows missing')
+  // Second-round ordering (2026-12-18): read-only intro on top, whenToUse under
+  // it, roster last — all scoped to the dialog itself.
+  const modalTexts = collectTexts(modals(tree)[0]).join('\n')
+  const atIntro = modalTexts.indexOf('edit.intro')
+  const atWhen = modalTexts.indexOf('edit.whenToUse')
+  const atRoster = modalTexts.indexOf('expert.roster')
+  assert.ok(modalTexts.includes('Demo team for panel tests'), 'team intro line missing')
+  assert.ok(atIntro !== -1 && atIntro < atWhen && atWhen < atRoster, 'dialog section order changed')
   assert.ok(
     findNodes(modals(tree)[0], (n) => n.type === 'span' && n.props.style?.borderRadius === 999).length >= 2,
     'roster avatar discs missing',
@@ -815,6 +823,42 @@ test('edit dialog: unchanged save closes without any write', async (t) => {
   await tick()
   assert.equal(fake.sets.length, 0)
   assert.equal(inputs(panel.tree).length, 0)
+})
+
+test('edit dialog: a roster cell opens that expert persona card on top', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form })
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
+  rowButton[0].props.onClick()
+  buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
+  // Roster cells are buttons keyed by expert id (2026-12-18 second round).
+  const cell = findNodes(panel.tree, (n) => n.type === 'button' && n.props['data-open-expert'] === 'coder')
+  assert.equal(cell.length, 1)
+  cell[0].props.onClick()
+  let tree = panel.tree
+  assert.equal(modals(tree).length, 2, 'persona dialog stacks over the team dialog')
+  assert.equal(textareas(tree).length, 1)
+  assert.equal(inputs(tree).length, 1, 'team draft stays alive underneath')
+  assert.equal(textareas(tree)[0].props.value, '# 工程师\n\nwrites the demo')
+  // Saving there upserts only this expert's card and leaves the team dialog open.
+  textareas(tree)[0].props.onChange({ target: { value: '# 工程师\n\nv2' } })
+  tree = panel.tree
+  buttonByLabel(modals(tree)[1].props.footer, 'edit.save').props.onClick()
+  await tick()
+  tree = panel.tree
+  assert.equal(fake.sets.length, 1)
+  assert.deepEqual(fake.sets[0].next, [
+    { team: 'legacy-team', description: '改过的描述' },
+    { team: 'demo-team', experts: [{ id: 'coder', card: '# 工程师\n\nv2' }] },
+  ])
+  assert.equal(modals(tree).length, 1, 'team dialog stays open after the expert save')
+  assert.equal(inputs(tree).length, 1)
+  // Cancelling the persona dialog without a save keeps the team draft untouched.
+  findNodes(tree, (n) => n.type === 'button' && n.props['data-open-expert'] === 'lead')[0].props.onClick()
+  tree = panel.tree
+  buttonByLabel(modals(tree)[1].props.footer, 'edit.cancel').props.onClick()
+  assert.equal(modals(panel.tree).length, 1)
+  assert.equal(fake.sets.length, 1, 'an unchanged persona draft must not write')
 })
 
 test('edit dialog: client-side validation blocks bad fields before any write', async (t) => {

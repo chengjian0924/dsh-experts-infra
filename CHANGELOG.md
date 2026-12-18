@@ -24,6 +24,14 @@
   每人一句 `oneSentence` 简介）；适用场景输入移到名单下方，标签去掉英文字段名。
   词典 zh/en 各 −1 +1 键（删 `edit.description`，增 `edit.rosterHint`）。
   `tests/panelform.test.js` 编辑弹窗用例同步为单输入 + 图标底盘断言，全量 368 绿。
+  同日三次 follow-up（用户要求改段落次序并打通弹窗联动）：「编辑团队」弹窗顶部
+  新增只读**团队简介**（description，空则提示未填写；面板仍不提供编辑），
+  「适用场景」输入移到简介下方，成员名单退居最底；成员图标卡改为**按钮**，
+  点击直接打开该专家的人设卡弹窗（团队草稿在底层保持不丢，保存/取消后回到编辑弹窗），
+  `openExpertEdit` 的草稿构造抽为 `buildExpertDraft` 供两路复用。
+  词典 zh/en 增 `edit.intro`/`edit.introEmpty`、改写 `edit.rosterHint`。
+  `tests/panelform.test.js` 新增弹窗联动用例（层叠/合并写回/取消保底）+ 顺序断言，
+  全量 369 绿。
 - M10 知识库采集（方案 B 落地，2026-12-18 用户拍板「选B方案…每周五统一上传，不含C」）：
   `src/config.js` 新增 5 键（`collectorEnabled` 默认 false 且要求 `wikiSink=mnemon` 否则 fail loud、
   `kbMemoryStore` 默认 `kb-digest`、`collectorStatePath` 默认 `<dshHome>/experts/collector/kb-state.json`

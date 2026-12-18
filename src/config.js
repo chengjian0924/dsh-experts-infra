@@ -10,11 +10,13 @@
  * go stale. Live consumers read them through readTeamState() instead.
  */
 
+import { join } from 'node:path'
 import { pluginError } from './errors.js'
+import { dshHome as resolveDshHome } from './paths.js'
 import { MCP_SERVER_NAME } from './mcp.js'
 import { CARD_FENCE_PATTERN, MAX_CARD_BYTES } from './manifest.js'
 
-const ALLOWED_KEYS = ['providerName', 'dshHome', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiSink', 'wikiMemoryStore', 'wikiMemoryDataDir', 'wikiMemoryBin', 'wikiReadEnabled', 'egressEnabled', 'egressBlockedTools', 'egressMcpAllowServers', 'teamWatchEnabled', 'teamWatchDebounceMs', 'teamWatchPollIntervalMs', 'teamWatchMaxWatchers', 'mentionArbitration', 'modelHintAuditEnabled', 'disabledTeams', 'disabledExperts', 'teamEdits']
+const ALLOWED_KEYS = ['providerName', 'dshHome', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiSink', 'wikiMemoryStore', 'wikiMemoryDataDir', 'wikiMemoryBin', 'wikiReadEnabled', 'collectorEnabled', 'kbMemoryStore', 'collectorStatePath', 'collectorMinProbeHours', 'collectorRecollectWeeks', 'egressEnabled', 'egressBlockedTools', 'egressMcpAllowServers', 'teamWatchEnabled', 'teamWatchDebounceMs', 'teamWatchPollIntervalMs', 'teamWatchMaxWatchers', 'mentionArbitration', 'modelHintAuditEnabled', 'disabledTeams', 'disabledExperts', 'teamEdits']
 
 const TEAM_EDIT_KEYS = ['team', 'description', 'whenToUse', 'experts']
 const EXPERT_EDIT_KEYS = ['id', 'card']
@@ -66,6 +68,26 @@ function stringArray(value, fallback, field) {
 
 function invalidNull(field) {
   throw pluginError(`dsh-experts: ${field} must not be null (omit the key to use the default)`, 'INVALID_CONFIG')
+}
+
+/**
+ * Collector state-file path: inline-rendered into skill bodies, so it must be
+ * single-line markdown-safe text (no backticks, pipes, NUL or control chars),
+ * same stance as manifest inline fields. Relative values are resolved against
+ * dshHome by the caller.
+ */
+function inlineSafePath(value, field) {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw pluginError(`dsh-experts: ${field} must be a non-empty string`, 'INVALID_CONFIG')
+  }
+  const trimmed = value.trim()
+  if (/[\u0000-\u001f\u007f`|\\]/.test(trimmed)) {
+    throw pluginError(
+      `dsh-experts: ${field} must not contain control characters, backticks, pipes or backslashes (rendered into skill bodies; Windows paths are accepted with forward slashes, e.g. C:/Users/me/x.json): ${JSON.stringify(trimmed.slice(0, 80))}`,
+      'INVALID_CONFIG',
+    )
+  }
+  return trimmed
 }
 
 /** M4 blocked-tool entries: exact names or `prefix*` wildcards (trailing star only). */
@@ -144,6 +166,23 @@ export function resolveConfig(config = {}) {
       'INVALID_CONFIG',
     )
   }
+  // M10 collector (knowledge-base cache sub-session). The policy is only
+  // meaningful in memory-space mode: the collector writes kb digests into a
+  // dsh-mnemon store via the mnemon tool surface. Enabling it otherwise is a
+  // config mistake — fail loud instead of rendering a dead policy (红线 2).
+  const collectorEnabled = strictBoolean(config.collectorEnabled, false, 'collectorEnabled')
+  if (collectorEnabled && wikiSink !== 'mnemon') {
+    throw pluginError(
+      'dsh-experts: collectorEnabled requires wikiSink "mnemon" (the collector caches knowledge-base summaries into a memory space)',
+      'INVALID_CONFIG',
+    )
+  }
+  const kbMemoryStore = nonEmptyString(config.kbMemoryStore, 'kb-digest', 'kbMemoryStore')
+  const collectorMinProbeHours = positiveInt(config.collectorMinProbeHours, 6, 'collectorMinProbeHours')
+  const collectorRecollectWeeks = positiveInt(config.collectorRecollectWeeks, 4, 'collectorRecollectWeeks')
+  const collectorStatePath = config.collectorStatePath === undefined
+    ? join(resolveDshHome(dshHome), 'experts', 'collector', 'kb-state.json')
+    : inlineSafePath(config.collectorStatePath, 'collectorStatePath')
   return Object.freeze({
     providerName: nonEmptyString(config.providerName, 'dsh-experts', 'providerName'),
     dshHome,
@@ -165,6 +204,11 @@ export function resolveConfig(config = {}) {
     wikiMemoryDataDir,
     wikiMemoryBin,
     wikiReadEnabled: strictBoolean(config.wikiReadEnabled, true, 'wikiReadEnabled'),
+    collectorEnabled,
+    kbMemoryStore,
+    collectorStatePath,
+    collectorMinProbeHours,
+    collectorRecollectWeeks,
     egressEnabled: strictBoolean(config.egressEnabled, true, 'egressEnabled'),
     egressBlockedTools: blockedTools(config.egressBlockedTools),
     egressMcpAllowServers: mcpAllowServers(config.egressMcpAllowServers),

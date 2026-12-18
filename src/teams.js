@@ -262,6 +262,11 @@ export async function loadTeam(resolved, candidate, options = {}) {
     wikiReadEnabled: resolved.wikiReadEnabled,
     wikiSink: resolved.wikiSink,
     wikiMemoryStore: resolved.wikiMemoryStore,
+    collectorEnabled: resolved.collectorEnabled,
+    kbMemoryStore: resolved.kbMemoryStore,
+    collectorStatePath: resolved.collectorStatePath,
+    collectorMinProbeHours: resolved.collectorMinProbeHours,
+    collectorRecollectWeeks: resolved.collectorRecollectWeeks,
   })
   return {
     name: `experts-${effective.name}`,

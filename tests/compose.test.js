@@ -183,3 +183,71 @@ describe('knowledge channel policy (M6)', () => {
     assert.ok(line.startsWith('2. '))
   })
 })
+
+describe('M10 collector policy ({{COLLECTOR_POLICY}} + kb read layering)', () => {
+  const collectorOpts = {
+    wikiReadEnabled: true,
+    wikiSink: 'mnemon',
+    wikiMemoryStore: 'chat-digest',
+    collectorEnabled: true,
+    kbMemoryStore: 'kb-digest',
+    collectorStatePath: '/root/.dsh/experts/collector/kb-state.json',
+    collectorMinProbeHours: 6,
+    collectorRecollectWeeks: 4,
+  }
+
+  it('renders the dispatch discipline and the 12-step handbook when enabled', async () => {
+    const manifest = await bundledNjcbTeamManifest()
+    const template = await readWorkflowTemplate('advice')
+    const body = composeTeamSkill(manifest, template, collectorOpts)
+    assert.match(body, /知识库采集（M10 collector）/)
+    assert.match(body, /`run_in_background`：`true`/)
+    assert.match(body, /不等结果、不向用户转述/)
+    assert.match(body, /〈采集作业手册（collector 子会话专用，不做业务分析）〉/)
+    assert.match(body, /（12）/)
+    assert.match(body, /≤ W−2/) // 2-week protected window baked into the watermark rule
+    assert.match(body, /滚 4 周/) // recollect window injected from config
+    assert.match(body, /距今 < 6 小时/) // self-throttle injected from config
+    assert.match(body, /\/root\/\.dsh\/experts\/collector\/kb-state\.json/)
+    assert.match(body, /skipped 时其 id 是幽灵 id/)
+    assert.match(body, /最多处理 15 个文件/)
+    assert.ok(!body.includes('schedule_create')) // plan C must never leak into bodies
+  })
+
+  it('appends the kb read layering only when enabled; off state keeps P2 wording', async () => {
+    const manifest = await bundledNjcbTeamManifest()
+    const template = await readWorkflowTemplate('advice')
+    const on = composeTeamSkill(manifest, template, collectorOpts)
+    assert.match(on, /知识库缓存（kb 空间 `kb-digest`，由 collector 子会话维护，本会话只读）/)
+    assert.match(on, /时效规则优先于缓存便利/)
+    assert.match(on, /只注入带该部门 tag 或宏观 tag（macro）的条目/)
+    const plain = composeTeamSkill(manifest, template, { wikiReadEnabled: true, wikiSink: 'mnemon', wikiMemoryStore: 'chat-digest' })
+    assert.doesNotMatch(plain, /kb 空间/)
+    assert.match(plain, /未启用（collectorEnabled=false）/)
+    // off state: no template-side layering paragraphs (card/TEAM.md prose may
+    // still name kb-digest as the deployment's intended store — that is data,
+    // the engine-side policy must stay silent)
+    assert.doesNotMatch(plain, /时效规则优先于缓存便利/)
+    assert.doesNotMatch(plain, /采集作业手册/)
+  })
+
+  it('rejects an unsafe kb store id instead of rendering forged markdown', async () => {
+    const manifest = await bundledNjcbTeamManifest()
+    const template = await readWorkflowTemplate('advice')
+    for (const kbMemoryStore of ['bad name!', '', undefined, 'a|b', 'x`y']) {
+      assert.throws(
+        () => composeTeamSkill(manifest, template, { ...collectorOpts, kbMemoryStore }),
+        (error) => error.code === 'INVALID_CONFIG' && error.message.includes('kbMemoryStore'),
+      )
+    }
+  })
+
+  it('review template carries the same slot (numbered list intact)', async () => {
+    const manifest = await bundledNjcbTeamManifest()
+    const template = await readWorkflowTemplate('review')
+    const body = composeTeamSkill(manifest, template, collectorOpts)
+    assert.match(body, /知识库采集（M10 collector）/)
+    const line = body.split('\n').find((l) => l.includes('知识库采集（M10 collector）'))
+    assert.ok(line.startsWith('4. ')) // 阶段 2 item slot, review.md
+  })
+})

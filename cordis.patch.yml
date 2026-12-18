@@ -33,13 +33,24 @@
         wikiTriggerScope: !!js process.env.DSH_EXPERTS_WIKI_SCOPE?.trim() || 'expert-label'
         wikiRedactPatterns: !!js (process.env.DSH_EXPERTS_WIKI_REDACT || '').split(/[,;]/).map((s) => s.trim()).filter(Boolean)
         # P1 写入端目的地：file=追加 wiki.md；mnemon=经外部 mnemon CLI 写入 dsh-mnemon 记忆空间（不落本地文件）
-        # 本部署默认 mnemon（store=default 即 GUI 创建的 llmwiki 空间）；回滚设 DSH_EXPERTS_WIKI_SINK=file
+        # 本部署默认 mnemon；回滚设 DSH_EXPERTS_WIKI_SINK=file
         wikiSink: !!js process.env.DSH_EXPERTS_WIKI_SINK?.trim() || 'mnemon'
-        wikiMemoryStore: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_STORE?.trim() || 'default'
+        # M10 命名拍板（2026-12-18）：会话纪要空间 kb/chat 语义对称——chat-digest=每次专家交互的会话总结；
+        # 旧 store=default 的历史条目不迁移（留在旧空间自然沉底，需要时人工 import 到 chat-digest）
+        wikiMemoryStore: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_STORE?.trim() || 'chat-digest'
         # mnemon 可执行文件（GUI 环境 PATH 不含安装目录时填绝对路径，如 /opt/homebrew/bin/mnemon）
         wikiMemoryBin: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_BIN?.trim() || 'mnemon'
         # 可选：mnemon 基础数据目录（CLI 自行追加 data/；不设置走 CLI 默认 ~/.mnemon）
         wikiMemoryDataDir: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_DATA_DIR?.trim() || undefined
+        # M10 知识库采集：lead 新任务首回合惰性派遣 collector 子会话，把 13 文件夹知识总结缓存进 kb-digest 空间
+        # （周报每周五上传：最近 2 周保护窗不入缓存、直查源库；重采窗 4 周兜修订）。要求 wikiSink=mnemon。
+        # 回滚设 DSH_EXPERTS_COLLECTOR=0
+        collectorEnabled: !!js process.env.DSH_EXPERTS_COLLECTOR !== '0'
+        kbMemoryStore: !!js process.env.DSH_EXPERTS_KB_STORE?.trim() || 'kb-digest'
+        # 状态文件（collector 子会话读写；不设置走 <dshHome>/experts/collector/kb-state.json）
+        collectorStatePath: !!js process.env.DSH_EXPERTS_COLLECTOR_STATE?.trim() || undefined
+        collectorMinProbeHours: !!js Number(process.env.DSH_EXPERTS_COLLECTOR_PROBE_HOURS || 6)
+        collectorRecollectWeeks: !!js Number(process.env.DSH_EXPERTS_COLLECTOR_RECOLLECT_WEEKS || 4)
         # M4 外发门控：专家子会话树（subagent/catalog 血缘）内禁用名单工具
         egressEnabled: !!js process.env.DSH_EXPERTS_EGRESS !== '0'
         egressBlockedTools: !!js (process.env.DSH_EXPERTS_EGRESS_BLOCKED || 'web_search,web_fetch').split(/[,;]/).map((s) => s.trim()).filter(Boolean)

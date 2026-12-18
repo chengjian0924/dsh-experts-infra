@@ -599,3 +599,22 @@ onSelect/onClose 行为、side/portal/align 常量；原语以 marker 桩替换�
 - 取证方式：ELECTRON_RUN_AS_NODE 读 app.asar 内
   `dsh/node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/Modal.tsx` +
   `Modal.module.css`（注意包在 `app.asar/dsh/node_modules` 下，非 app.asar 顶层）。
+
+## 18. M10 采集接点核查（无新 seam，2026-12-18 拍板记录）
+
+- 方案 B（惰性 collector 子会话）复用全部既有接点：`subagent`（run_in_background）、
+  child-scoped `report`、`mcp__njcb-kb__*`（M6）、`mnemon` CLI / mnemon 记忆工具（P1）——
+  台账 §11/§12 与 CLAUDE.md「mnemon CLI 变更/删除」行覆盖，无新增接点。
+- 实证约束：mnemon CLI 拒中文 store id（`Error: open database: invalid store name`，
+  2026-12-18 本机），compose 侧 `MEMORY_STORE_ID` slug 门同形——`kbMemoryStore` 在
+  `collectorPolicy()` 里 slug 不过即 INVALID_CONFIG fail loud，防伪造 markdown 结构。
+- 部署实况发现：本部署 M3 会话纪要实际写 store id `default`（GUI 显示名 llmwiki，
+  cordis.patch.yml 原文），并非 `llmwiki`。更名 `chat-digest` 属 patch.yml 默认值变更，
+  旧 default 空间条目不迁移（召回固定 memoryBodyIds 后自然沉底）。
+- egress 零改动论证（src/egress.js:72-112, wiki.js:240）：collector 由 lead 派遣，
+  `parentOf` 血缘自动继承门控（lead ∈ roots → 子树全 gated）；`bash` 不在默认拦名单；
+  `mnemon_remember/forget` 不在 `MEMORY_RECALL_TOOLS`（只拦五个召回类）；collector 的
+  description `<团队> collector` 刻意不匹配 `LEAD_LABEL`（`^(...)\s+(?:lead|expert:\S+)$`），
+  故 M3 触发层不会给采集会话生成会话纪要——设计使然，勿"顺手"把 collector 加进该正则。
+- 部署注意：若启用 `egressMcpAllowServers`，名单必须含 `njcb-kb`（KNOWLEDGE_POLICY 与
+  collector 同一依赖，缺失时采集会话在手册第 3 步 fail 上报，不静默）。

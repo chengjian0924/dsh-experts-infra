@@ -208,6 +208,21 @@ function wikiRecallPolicy(store) {
   ].join('')
 }
 
+/**
+ * Additive read-side paragraphs when the kb collector (M10) is on: two-space
+ * layering (chat store vs kb store), freshness rule over the weekly cadence,
+ * and the manager-facing tag filter. Returns '' when the collector is off so
+ * the read policy stays byte-identical to pre-M10 behavior.
+ */
+function kbReadPolicy(kbStore) {
+  if (!MEMORY_STORE_ID.test(kbStore ?? '')) return ''
+  return [
+    `**知识库缓存（kb 空间 \`${kbStore}\`，由 collector 子会话维护，本会话只读）**：背景、口径、历史做法类问题优先 \`mnemon_recall\`（\`memoryBodyIds\` 传 \`["${kbStore}"]\`，query 带部门与主题词）；缓存条目一律按「截至某周」的时间戳口径引用，条目里没有的周次就是没有，不得脑补；`,
+    '时效规则优先于缓存便利：问题涉及「最新 / 本周 / 上周 / 第 N 周 / 核实具体数字」，或问题时间窗晚于缓存水位线覆盖的周次 → 直接查询原始知识库（见下方知识库通道），缓存条目只能作为对照背景；',
+    `派遣部门 specialist 时，lead 从 kb 空间召回的条目必须按 tag 过滤——只注入带该部门 tag 或宏观 tag（macro）的条目，跨部门缓存条目不得进入该 specialist 的 prompt；specialist 自身不调用记忆工具。`,
+  ].join('')
+}
+
 const WIKI_RECALL_OFF = [
   '**Wiki 知识库当前已停用（配置 wikiReadEnabled=false，记忆空间模式 wikiSink=mnemon）**：',
   'lead 与专家子会话一律不得调用 mnemon 记忆召回类工具（`mnemon_recall`、`mnemon_related`、`mnemon_memory_bodies`、`mnemon_view_route`、`mnemon_view_action`，M4 读取门控已硬拦）；',
@@ -216,6 +231,38 @@ const WIKI_RECALL_OFF = [
 
 /** Rendered when the team declares no knowledge channel. */
 const KNOWLEDGE_ABSENT = '**知识库**：本团队未声明知识库通道（team.json 无 knowledge 字段）；以本次输入材料与人设卡为准。'
+
+/**
+ * M10 collector policy ({{COLLECTOR_POLICY}} slot): lead-side dispatch rules
+ * plus the full collector作业手册 that the lead pastes into the dispatched
+ * sub-session prompt. Rendered only when wikiSink=mnemon && collectorEnabled;
+ * otherwise a one-line filler so the numbered list stays intact.
+ * All injected values are config-validated: kb store is slug-checked here
+ * (charset gate for the embedded markdown), numbers come from positiveInt,
+ * state path passed the inlineSafePath gate in config.js.
+ */
+const KB_STORE_SLUG = MEMORY_STORE_ID
+
+function collectorPolicy(options) {
+  if (options.collectorEnabled !== true) {
+    return '**知识库缓存采集**：未启用（collectorEnabled=false）；知识库按上方通道直接查询。'
+  }
+  const kb = options.kbMemoryStore
+  if (!KB_STORE_SLUG.test(kb ?? '')) {
+    throw pluginError(
+      `dsh-experts: kbMemoryStore must match ${KB_STORE_SLUG} to render the collector policy, got ${JSON.stringify(kb)}`,
+      'INVALID_CONFIG',
+    )
+  }
+  const teamName = options.teamName
+  const statePath = options.collectorStatePath
+  const minHours = options.collectorMinProbeHours
+  const recollectWeeks = options.collectorRecollectWeeks
+  return [
+    `**知识库采集（M10 collector）**：本部署把知识库摘要缓存进记忆空间 \`${kb}\`。lead 每个**新任务**的首回合用 \`subagent\` 派遣一次后台采集会话（\`description\`：\`${teamName} collector\`，\`run_in_background\`：\`true\`）：派遣后不等结果、不向用户转述、不阻塞主任务；同一任务的后续回合与同一会话的重复提问不再派遣；采集成败与本次回答无关，失败也不得向用户解释或道歉（缓存新鲜度问题由时效规则兜底）。派遣 prompt 必须包含下方《采集作业手册》全文与今天日期。`,
+    `〈采集作业手册（collector 子会话专用，不做业务分析）〉（1）**自限流**：读状态文件 \`${statePath}\`，不存在 = 首次全量初始化；其中 \`lastProbe\` 距今 < ${minHours} 小时 → 直接收工上报「限流跳过」。（2）以你上下文里的当前日期判定 ISO 周号 W；（3）用知识库工具（\`mcp__njcb-kb__*\` 前缀，以会话实际工具名为准）枚举 13 个文件夹（12 个部门周报 + 1 个宏观战略），只取文件名列表，不读正文；（4）**水位线**：每部门状态记已采至第 N 周，周次 ≤ N 跳过；周次 > N 且 ≤ W−2 的新文件才入采（每周五上传，最近 2 周是快变保护窗，不入缓存）；（5）**重采窗**：水位线向旧滚 ${recollectWeeks} 周内的已缓存条目逐个重取原文重总结，覆盖修订；（6）每文件一条缓存条目：≤300 字要点总结（关键数字、结论、风险），正文中的姓名/电话/证件号/账号一律剔除；条目尾部记 tags：\`dept-<部门id>\`、周报另记 \`week-W<NN>\`、宏观文件夹条目用 \`macro\`；（7）**更新闭环**：新总结 remember 成功拿到 id 后才 forget 旧 id；forget 报「已删除」按非致命容忍；remember 回执为 skipped 时其 id 是幽灵 id，绝不写入状态；（8）写入通道：优先本会话可用的 mnemon 记忆写入工具，无则 bash 执行 \`mnemon\` CLI（\`--store ${kb}\`，category context，importance 3，source agent）；两者都不可用 → 上报失败原因后收工；（9）**批量预算**：本次最多处理 15 个文件，未处理项写进状态 \`pending\` 留给下次派遣；（10）**状态回写** \`${statePath}\`（JSON）：\`{"lastProbe":"<ISO时间>","departments":{"<部门id>":{"watermarkWeek":N,"files":{"<源文件名>":{"entryId":"<id>","week":N}}}},"macro":{"files":{...}},"pending":["<未处理文件>",...]}\`；（11）宏观文件夹退化为名单比对：新文件入采（tag \`macro\`），名单消失的文件 forget 对应条目并删映射；（12）结束前调用 \`report\` 向 lead 回传一行：探测文件夹数 / 新采数 / 重采数 / 失败数与原因。`,
+  ].join('\n   ')
+}
 
 /**
  * Knowledge-channel policy injected as {{KNOWLEDGE_POLICY}} into both workflow
@@ -246,7 +293,10 @@ export function composeTeamSkill(manifest, template, options = {}) {
     WIKI_READ_POLICY:
       options.wikiReadEnabled === false
         ? options.wikiSink === 'mnemon' ? WIKI_RECALL_OFF : WIKI_READ_OFF
-        : options.wikiSink === 'mnemon' ? wikiRecallPolicy(options.wikiMemoryStore) : WIKI_READ_ON,
+        : options.wikiSink === 'mnemon'
+          ? wikiRecallPolicy(options.wikiMemoryStore) + kbReadPolicy(options.collectorEnabled === true ? options.kbMemoryStore : '')
+          : WIKI_READ_ON,
+    COLLECTOR_POLICY: collectorPolicy({ ...options, teamName: manifest.name }),
     KNOWLEDGE_POLICY: knowledgePolicy(manifest),
   }, manifest.workflow)
 

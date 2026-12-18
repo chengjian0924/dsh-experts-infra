@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- M10 知识库采集（方案 B 落地，2026-12-18 用户拍板「选B方案…每周五统一上传，不含C」）：
+  `src/config.js` 新增 5 键（`collectorEnabled` 默认 false 且要求 `wikiSink=mnemon` 否则 fail loud、
+  `kbMemoryStore` 默认 `kb-digest`、`collectorStatePath` 默认 `<dshHome>/experts/collector/kb-state.json`
+  并走 inlineSafePath 单行防注入门、`collectorMinProbeHours` 6、`collectorRecollectWeeks` 4）；
+  `src/compose.js` 新增 `collectorPolicy()`（{{COLLECTOR_POLICY}} 槽：lead 派遣纪律 +〈采集作业手册〉12 条
+  ——自限流/ISO 周号水位线/最近 2 周保护窗/重采窗/≤300 字脱敏总结/tags/forget-remember 闭环（skipped 幽灵 id
+  不入状态）/mnemon 工具优先 CLI 兜底/批量预算 15+pending/状态 JSON schema/宏观名单比对/单行上报）与
+  `kbReadPolicy()`（kb 空间只读两段式 + 时效规则直查源库 + 派遣 tag 过滤；collector 关闭时返回空串保持 P2 行为）；
+  `templates/{advice,review}.md` 阶段 2 各插一个 {{COLLECTOR_POLICY}} 槽；`src/teams.js` 透传 5 键。
+  `cordis.patch.yml`：collector 默认启用（回滚 `DSH_EXPERTS_COLLECTOR=0`），`wikiMemoryStore` 默认
+  `default`→`chat-digest`（kb/chat 语义对称命名，mnemon CLI 拒中文 store id 实测所致；旧空间不迁移）。
+  njcb 卡片：12 经理卡知识边界补宏观文件夹可读 + 周五上传时效纪律；director 卡与 TEAM.md 同步缓存分层。
+  egress 零改动（collector 由 lead 派遣自动继承血缘门控；`collector` label 不匹配 LEAD_LABEL，M3 不会
+  给采集会话误生成纪要）。测试：compose 4 例 + config 4 例新增，全量 367 绿。设计文档
+  `njcb-expert-docs/COLLECTOR-DESIGN.md` 定稿（§6/§7 拍板记录，schedule_create 全文零残留）。
+
 - 专家团卡片放大并固定一行两列（2026-12-18 用户「专家团卡片放大一点，一行两列就行」）：新增
   `client.js:378` `TEAM_GRID`（`repeat(2, minmax(0,1fr))`，gap 16），`renderTeamRow` 容器由共享 `GRID`
   切到 `TEAM_GRID`（`client.js:1591`）；`TEAM_ROW` 内边距 `12px 14px`→`18px 20px`、圆角 10→12、gap 12→14；

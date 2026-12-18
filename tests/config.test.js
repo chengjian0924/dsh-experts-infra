@@ -134,3 +134,45 @@ describe('resolveConfig: P1 mnemon sink keys', () => {
     assert.equal(resolveConfig({ wikiMemoryBin: '/opt/homebrew/bin/mnemon' }).wikiMemoryBin, '/opt/homebrew/bin/mnemon')
   })
 })
+
+describe('resolveConfig: M10 collector keys', () => {
+  it('defaults: off, kb-digest, 6h throttle, 4-week recollect window', () => {
+    const resolved = resolveConfig({})
+    assert.equal(resolved.collectorEnabled, false)
+    assert.equal(resolved.kbMemoryStore, 'kb-digest')
+    assert.equal(resolved.collectorMinProbeHours, 6)
+    assert.equal(resolved.collectorRecollectWeeks, 4)
+    assert.match(resolved.collectorStatePath, /experts\/collector\/kb-state\.json$/)
+  })
+
+  it('strict boolean and positive ints', () => {
+    assert.throws(() => resolveConfig({ collectorEnabled: 'yes' }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorEnabled'))
+    assert.throws(() => resolveConfig({ collectorEnabled: null }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorEnabled'))
+    assert.throws(() => resolveConfig({ wikiSink: 'mnemon', wikiMemoryStore: 's', collectorMinProbeHours: 0 }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorMinProbeHours'))
+    assert.throws(() => resolveConfig({ wikiSink: 'mnemon', wikiMemoryStore: 's', collectorRecollectWeeks: -1 }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorRecollectWeeks'))
+    assert.throws(() => resolveConfig({ wikiSink: 'mnemon', wikiMemoryStore: 's', kbMemoryStore: '  ' }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('kbMemoryStore'))
+  })
+
+  it('collectorEnabled requires wikiSink=mnemon (fail loud, no dead policy)', () => {
+    assert.throws(
+      () => resolveConfig({ collectorEnabled: true }),
+      (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorEnabled requires wikiSink'),
+    )
+    assert.throws(
+      () => resolveConfig({ wikiSink: 'file', collectorEnabled: true }),
+      (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorEnabled requires wikiSink'),
+    )
+    assert.equal(resolveConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'chat-digest', collectorEnabled: true }).collectorEnabled, true)
+  })
+
+  it('collectorStatePath is inline-safe (single-line markdown-safe text)', () => {
+    for (const bad of ['a`b', 'a|b', 'a\nb', 'a\\b', 'a\u0001b']) {
+      assert.throws(
+        () => resolveConfig({ collectorStatePath: bad }),
+        (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorStatePath'),
+        `must reject ${JSON.stringify(bad)}`,
+      )
+    }
+    assert.equal(resolveConfig({ collectorStatePath: ' C:/tmp/kb-state.json ' }).collectorStatePath, 'C:/tmp/kb-state.json') // trims, keeps forward slashes
+  })
+})

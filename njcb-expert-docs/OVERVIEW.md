@@ -32,6 +32,7 @@
 | M5 引擎增强 | P1 ✅ | `src/watch.js`、`src/mention.js`、`src/modelhint.js` | `teamWatchEnabled` / `mentionArbitration` / `modelHintAuditEnabled` | M5-1 热更新、M5-3 @ 冲突仲裁已完成；M5-2 受 seam 上限约束拆两步：① `metadata.expertRoster` 增量携带 `modelHint` 已交付（`3505d2d`），②③ `src/modelhint.js` descriptor 偏差审计器已接线（共享 `session/event` 分发器，只告警不阻断）+ 单测 7 例完成；**遗留**：真实 headless 下 child descriptor 是否到达插件未实证，审计器按「收不到即静默」设计 |
 | M6 知识通道（引擎，2026-12-17 交付；njcb 计划表的 M6 阵容是业务数据交付，编号体系不同） | P1 ✅ | `src/mcp.js`、manifest/compose/egress/config/team.json/模板改动 | `egressMcpAllowServers` | team.json 可选 `knowledge.mcp.server`；模板阶段 2 注入单行知识纪律（`mcp__<server>__<tool>`、材料优先、不可用报 blockers）；M4 按 server 名放行（不配置不拦）。命名/字符集接点已对装机 dsh-mcp-client 实码验证（seams §11） |
 | M6 NJCB 阵容 | P0 | `teams/njcb-<领域>/` | 无 | team.json + 人设卡；validate-team 门禁；**阻塞：业务阵容未确认，先用占位团队** |
+| M10 知识库采集（2026-12-18 拍板方案 B，不含 C） | P1 ✅ | 无新文件（compose/config/模板/卡片） | `collectorEnabled` / `kbMemoryStore` / `collectorStatePath` / `collectorMinProbeHours` / `collectorRecollectWeeks` | lead 每个新任务首回合惰性派遣 `subagent(run_in_background)` collector 子会话：自限流 6h→枚举 13 文件夹→周次水位线（保护窗 2 周，周报每周五上传）→重采窗 4 周→≤300 字脱敏总结 forget/remember 进 `kb-digest` 空间→状态文件 `<dshHome>/experts/collector/kb-state.json`。读侧两段式：kb 空间只读+「截至第 N 周」口径、时效规则直查源库、派遣按 tag 过滤（本部门+macro）。会话纪要空间更名 `chat-digest`（patch.yml，旧 default 空间不迁移）。方案全文与拍板记录见 `COLLECTOR-DESIGN.md` |
 
 ## 四、实施顺序
 

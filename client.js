@@ -33,8 +33,10 @@
  * failure surfaces loudly with retry. One verified host client-package
  * import — the primitives Menu (declared in package.json dsh.client.external
  * so the module graph materializes it first; seam S12) — carries the
- * composer dropdown's portal, anchor positioning, keyboard walk and
- * outside-click dismissal.
+ * composer dropdown's portal, anchor positioning, outside-click and Escape
+ * dismissal. Its body is custom children (the host cannot stack a tab bar
+ * above its own search box), so the only local keyboard code is a native
+ * arrow-key shield on the search field.
  * The composer '@' team menu (inputTriggers source below) is the one
  * deliberate exception to loud failure: the panel already owns error
  * reporting for the same route, so a failed menu fetch just yields an empty
@@ -141,12 +143,12 @@ window.__ModuleLoader__.load({
       'detail.priority': '优先级',
       'detail.invoke': '在会话中 @提及团队名，或输入技能名 {skill} 即可派遣本团队。',
       'composer.label': '专家',
-      'composer.wholeTeam': '整团派遣',
       'composer.expertCount': '{count} 位专家',
       'composer.title': '选择专家团队，插入 @ 提及',
-      'composer.searchPlaceholder': '搜索团队或专家…',
+      'composer.searchPlaceholder': '搜索名称、领域或关键词',
       'composer.loading': '正在加载菜单…',
-      'composer.empty': '没有匹配的团队或专家',
+      'composer.emptyExperts': '暂无已启用专家，输入关键词查找。',
+      'composer.emptyTeams': '暂无已启用专家团，输入关键词查找。',
       'composer.errorDetail': '菜单加载失败：{reason}',
       'composer.retryLoad': '重试',
       'composer.insertFailed': '未能插入：草稿已变化或正在提交',
@@ -238,9 +240,10 @@ window.__ModuleLoader__.load({
       'composer.wholeTeam': 'Dispatch whole team',
       'composer.expertCount': '{count} experts',
       'composer.title': 'Pick an expert team and insert an @ mention',
-      'composer.searchPlaceholder': 'Search teams or experts…',
+      'composer.searchPlaceholder': 'Search names, domains or keywords',
       'composer.loading': 'Loading menu…',
-      'composer.empty': 'No matching team or expert',
+      'composer.emptyExperts': 'No experts enabled yet — type keywords to search.',
+      'composer.emptyTeams': 'No expert teams enabled yet — type keywords to search.',
       'composer.errorDetail': 'Menu failed to load: {reason}',
       'composer.retryLoad': 'Retry',
       'composer.insertFailed': 'Could not insert: draft changed or submitting',
@@ -421,8 +424,9 @@ window.__ModuleLoader__.load({
     // Trigger mirrors the host permission-select chip idiom (height 28,
     // radius-sm, transparent background, hover fill, focus ring); the
     // dropdown is the host primitives Menu (seam S12), which owns portal
-    // placement, keyboard walk, and outside-click dismissal — no local
-    // positioning, key handling, or portal code exists here.
+    // placement, outside-click and Escape dismissal; its body is custom
+    // children (a tab bar above a search field), so the only local key code is
+    // the search field's arrow shield. No local positioning or portal code.
     const COMPOSER_CHIP = {
       display: 'inline-flex', alignItems: 'center', gap: 4, height: 28,
       padding: '0 6px 0 12px', border: 'none', borderRadius: 'var(--dsw-radius-sm)',
@@ -437,6 +441,55 @@ window.__ModuleLoader__.load({
       ...CHIP, flexShrink: 0, color: 'var(--dsw-alias-brand-primary)',
       borderColor: 'var(--dsw-alias-brand-primary)',
     }
+    // ---------- composer popover body (host Menu shell + custom children) ----------
+    // The host primitives Menu (seam S12) supplies the portal, CSS-anchor
+    // placement, outside-click and Escape dismissal; it cannot render a tab bar
+    // above its own search box, so the body is custom children: a segmented
+    // 专家/专家团 tab bar, a search field, then the filtered list. Only these
+    // three blocks are rendered here; dismissal and placement stay the host's.
+    const POPOVER = {
+      display: 'flex', flexDirection: 'column', width: 288, height: 372,
+      boxSizing: 'border-box', fontFamily: 'inherit',
+      color: 'var(--dsw-alias-label-primary)',
+    }
+    const SEG = {
+      display: 'flex', gap: 4, padding: 4, marginBottom: 8, borderRadius: 10,
+      background: 'var(--dsw-alias-bg-layer-2)',
+      border: '1px solid var(--dsw-alias-border-l1)', flexShrink: 0,
+    }
+    const SEG_BTN = {
+      flex: '1 1 0', height: 30, border: 'none', borderRadius: 7, cursor: 'pointer',
+      background: 'transparent', color: 'var(--dsw-alias-label-secondary)',
+      fontFamily: 'inherit', fontSize: 13, fontWeight: 600,
+    }
+    const SEG_BTN_ON = {
+      background: 'var(--dsw-alias-bg-layer-1)',
+      color: 'var(--dsw-alias-label-primary)',
+      boxShadow: '0 1px 3px rgba(0,0,0,.12)',
+    }
+    const POPOVER_SEARCH = {
+      display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexShrink: 0,
+      border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8,
+      background: 'var(--dsw-alias-bg-layer-1)', padding: '5px 9px',
+    }
+    const POPOVER_INPUT = {
+      flex: 1, minWidth: 0, border: 'none', outline: 'none', background: 'transparent',
+      color: 'var(--dsw-alias-label-primary)', fontFamily: 'inherit', fontSize: 13,
+    }
+    const POPOVER_LIST = {
+      flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain',
+      display: 'flex', flexDirection: 'column', gap: 2,
+    }
+    const POPOVER_HEAD = {
+      padding: '8px 8px 3px', fontSize: 11.5, fontWeight: 700, letterSpacing: 0.2,
+      color: 'var(--dsw-alias-label-caption)',
+    }
+    const POPOVER_ROW = {
+      display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left',
+      padding: '7px 8px', border: 'none', borderRadius: 8, cursor: 'pointer',
+      background: 'transparent', color: 'inherit', fontFamily: 'inherit', fontSize: 13,
+    }
+    const POPOVER_EMPTY = { padding: '22px 10px', textAlign: 'center', ...MUTED }
     // ---------- namespaced CSS (hover/focus/clamp/animation only) ----------
     const CSS = [
       '@keyframes dsh-experts-pulse{0%,100%{opacity:.45}50%{opacity:1}}',
@@ -446,6 +499,9 @@ window.__ModuleLoader__.load({
       '.dsh-experts-clamp3{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}',
       '.dsh-experts-tab:hover{border-color:var(--dsw-alias-border-l2)}',
       '.dsh-experts-tab:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+      '.dsh-experts-prow:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+      '.dsh-experts-prow:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:-2px}',
+      '.dsh-experts-pseg:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
       '.dsh-experts-card{transition:transform .12s ease,border-color .12s ease,box-shadow .12s ease}',
       '.dsh-experts-card:hover{border-color:var(--dsw-alias-border-l2);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,.08)}',
       '.dsh-experts-card:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
@@ -1597,14 +1653,13 @@ window.__ModuleLoader__.load({
     // ---------- composer expert button (M7-2a, conversation.input.left seam S11) ----------
 
     /**
-     * Pick sections grouped by team, so the menu expresses the team→expert
-     * containment instead of one flat "teams then experts" dump. Each section
-     * = one team: a header (Chinese displayName), a whole-team dispatch row,
-     * then that team's expert rows. A roster with no specialists (coordinator
-     * only) collapses to just the team row — the lone expert row would
-     * duplicate the team pick with no dispatch distinction. The coordinator
-     * expert row still shows for rosters that have specialists, where naming
-     * the lead vs the whole team is a real distinction.
+     * 专家 tab body: sections grouped by team so the popover states the
+     * team→expert containment. Unlike the old flat list, the team row is NOT
+     * here — it lives in the 专家团 tab — so every row in a section is a single
+     * expert (the coordinator included, since picking the lead differs from
+     * dispatching the whole team). A team heads the list when it or any of its
+     * experts matches; with no match on experts (team-name hit only) the section
+     * renders no rows and the 专家 tab simply omits it — the 专家团 tab covers it.
      */
     function composerSections(menu, query) {
       const text = String(query ?? '').trim().toLowerCase()
@@ -1612,31 +1667,27 @@ window.__ModuleLoader__.load({
       const sections = []
       for (const team of menu.teams) {
         const roster = team.experts ?? []
-        const hasSpecialists = roster.some((expert) => expert.coordinator !== true)
-        const teamMatch = tokens.length === 0 || tokens.every((token) => team.search.includes(token))
-        const experts = hasSpecialists
-          ? roster.filter((expert) => {
-            if (tokens.length === 0) return true
-            // Expert ids are hidden from every display, including search:
-            // the roster filters on the persona title only.
-            const haystack = `${expert.label ?? ''}`.toLowerCase()
-            return tokens.every((token) => haystack.includes(token))
-          })
-          : []
-        if (!teamMatch && experts.length === 0) continue
-        sections.push({ team, experts })
+        const experts = roster.filter((expert) => {
+          if (tokens.length === 0) return true
+          // Expert ids stay hidden from every display, including search:
+          // the roster filters on the persona title only.
+          const haystack = `${expert.label ?? ''}`.toLowerCase()
+          return tokens.every((token) => haystack.includes(token))
+        })
+        if (experts.length > 0) sections.push({ team, experts })
       }
       return sections
     }
 
-    /** Flat row list derived from sections — the handleSelect lookup table. */
-    function composerRows(sections) {
-      const rows = []
-      for (const section of sections) {
-        rows.push({ kind: 'team', team: section.team })
-        for (const expert of section.experts) rows.push({ kind: 'expert', team: section.team, expert })
-      }
-      return rows
+    /**
+     * 专家团 tab body: whole-team dispatch rows, filtered on the team's search
+     * haystack (name + Chinese displayName + domains — ids are never indexed).
+     */
+    function composerTeamRows(menu, query) {
+      const text = String(query ?? '').trim().toLowerCase()
+      const tokens = text === '' ? [] : text.split(/\s+/).filter((token) => token !== '')
+      if (tokens.length === 0) return menu.teams
+      return menu.teams.filter((team) => tokens.every((token) => team.search.includes(token)))
     }
 
     /** Insert text for a row — the exact token the M1 pre-step claims at send time. */
@@ -1650,66 +1701,72 @@ window.__ModuleLoader__.load({
       return typeof label === 'string' && label !== '' ? `@${label} ` : `@${row.team.name} `
     }
 
-    /** Stable row id — the Menu item id handleSelect resolves back to a row. */
+    /** Stable row id — an internal handle for React keys; never user-visible. */
     function composerRowId(row) {
       return row.kind === 'team' ? `team:${row.team.name}` : `expert:${row.team.name}/${row.expert.id}`
     }
 
-    const RETRY_LOAD_ID = 'dsh-experts:retry-load'
-    const RETRY_INSERT_ID = 'dsh-experts:retry-insert'
-
-    /** One Menu data row for a pick row: leading glyph, single-line label. */
-    function composerItem(row) {
-      if (row.kind === 'team') {
-        // The team name is already the section header above this row, so the
-        // row itself states the ACTION (dispatch the whole team) plus how many
-        // experts that pulls in — never the team name again, and never the
-        // coordinator's persona title (which is its own expert row below).
-        return {
-          id: composerRowId(row),
-          icon: h(TeamGlyph, { size: 16 }),
-          label: h('span', { style: ITEM_LINE },
-            h('span', { style: ITEM_NAME }, t('composer.wholeTeam')),
-            h('span', { style: ITEM_CHIP }, tfmt('composer.expertCount', { count: (row.team.experts ?? []).length })),
-          ),
-        }
-      }
-      return {
-        id: composerRowId(row),
-        // Colored expert glyph keyed by the internal id; the row label keeps
-        // the Chinese persona title (2026-12-18 icon decision).
-        icon: h(ExpertGlyph, { expertId: row.expert.id, size: 16 }),
-        label: h('span', { style: ITEM_LINE },
-          // The persona title IS the row name; the expert id stays an
-          // internal row handle (composerRowId) and is never rendered.
+    /** One expert row button (专家 tab): colored glyph + persona title, lead chip. */
+    function composerExpertRow(row, onPick) {
+      return h('button', {
+        type: 'button', key: composerRowId(row), role: 'menuitem',
+        className: 'dsh-experts-prow', style: POPOVER_ROW,
+        onClick: () => onPick(row),
+      },
+        h(ExpertGlyph, { expertId: row.expert.id, size: 16 }),
+        h('span', { style: { ...ITEM_LINE, flex: '1 1 auto' } },
           h('span', { style: ITEM_NAME }, row.expert.label ?? row.expert.id),
-          row.expert.coordinator === true ? h('span', { style: ITEM_CHIP }, t('panel.coordinator')) : null,
         ),
-      }
+        row.expert.coordinator === true ? h('span', { style: ITEM_CHIP }, t('panel.coordinator')) : null,
+      )
+    }
+
+    /** One whole-team dispatch row button (专家团 tab): team glyph + name + count. */
+    function composerTeamRow(team, onPick) {
+      const row = { kind: 'team', team }
+      return h('button', {
+        type: 'button', key: composerRowId(row), role: 'menuitem',
+        className: 'dsh-experts-prow', style: POPOVER_ROW,
+        onClick: () => onPick(row),
+      },
+        h(TeamGlyph, { size: 18 }),
+        h('span', { style: { ...ITEM_LINE, flex: '1 1 auto' } },
+          h('span', { style: ITEM_NAME }, team.displayName ?? team.name),
+        ),
+        h('span', { style: ITEM_CHIP }, tfmt('composer.expertCount', { count: (team.experts ?? []).length })),
+      )
     }
 
     /**
-     * Chip trigger + dropdown for the composer tool row. The host injects
-     * the session standard props; only `inputActions` is consumed. The
-     * dropdown is the host primitives Menu (seam S12): it portals the list
-     * into document.body with CSS anchor positioning, walks rows with the
-     * arrow keys, focuses its controlled search field, and closes on
-     * outside click or Escape. This component owns open state, item data
-     * and what a pick does — the plain-text span-CAS insertion (VoiceInput
-     * precedent) whose token the agent/pre-step claims at send time, the
-     * same contract as the '@' dropdown.
+     * Chip trigger + dropdown for the composer tool row. The host injects the
+     * session standard props; only `inputActions` is consumed. The host
+     * primitives Menu (seam S12) is the shell — it portals the body into
+     * document.body with CSS-anchor placement and closes on outside click or
+     * Escape — but its own search/items layout (search on top, children at the
+     * bottom) cannot express the requested "专家 / 专家团" tab bar above the
+     * search field, so the entire body is custom `children` and the search prop
+     * is left unset. This component owns open/query/tab state and what a pick
+     * does — the plain-text span-CAS insertion (VoiceInput precedent) whose
+     * token the agent/pre-step claims at send time, the same contract as the
+     * '@' dropdown. The Menu's document-level keydown walks every
+     * `button:not(:disabled)` in the body, so tabs and rows are arrow-reachable
+     * for free; the search field shields its own arrow keys so typing does not
+     * steal focus out of the input.
      */
     function ExpertsComposerButton({ inputActions }) {
       const [open, setOpen] = useState(false)
       const [query, setQuery] = useState('')
+      const [tab, setTab] = useState('experts')
       const [menu, setMenu] = useState(null)
       const [loadError, setLoadError] = useState(null)
       const [reloadKey, setReloadKey] = useState(0)
       const [pending, setPending] = useState('')
+      const searchRef = useRef(null)
 
       function close() {
         setOpen(false)
         setQuery('')
+        setTab('experts')
         setPending('')
       }
 
@@ -1731,18 +1788,13 @@ window.__ModuleLoader__.load({
         setPending(text)
       }
 
-      function handleSelect(id) {
-        if (id === RETRY_LOAD_ID) {
-          setLoadError(null)
-          setReloadKey((key) => key + 1)
-          return
-        }
-        if (id === RETRY_INSERT_ID) {
-          if (insertMention(pending)) close()
-          return
-        }
-        const row = rows.find((candidate) => composerRowId(candidate) === id)
-        if (row !== undefined) handlePick(row)
+      function retryLoad() {
+        setLoadError(null)
+        setReloadKey((key) => key + 1)
+      }
+
+      function retryInsert() {
+        if (insertMention(pending)) close()
       }
 
       // Menu data while open: module-level single-flight fetch + TTL cache,
@@ -1767,42 +1819,65 @@ window.__ModuleLoader__.load({
         }
       }, [open, reloadKey])
 
-      const sections = menu === null ? [] : composerSections(menu, query)
-      const rows = composerRows(sections)
+      // On open, focus the search field and shield its arrow/Home/End keys from
+      // the host Menu's document-level walk (seam S12): a native listener on the
+      // input runs before the document bubble listener, so stopPropagation keeps
+      // caret/typing behaviour in the box instead of hopping focus to a row.
+      useEffect(() => {
+        if (open !== true) return undefined
+        const input = searchRef.current
+        if (input !== null && input !== undefined && typeof input.focus === 'function') input.focus()
+        if (input === null || input === undefined || typeof input.addEventListener !== 'function') return undefined
+        const shield = (event) => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+            event.stopPropagation()
+          }
+        }
+        input.addEventListener('keydown', shield)
+        return () => input.removeEventListener('keydown', shield)
+      }, [open])
 
-      let items
+      const sections = menu === null ? [] : composerSections(menu, query)
+      const teamRows = menu === null ? [] : composerTeamRows(menu, query)
+
+      // Body list: the active tab decides whether experts or whole teams show,
+      // which is the whole point of the split — a user never sees the two kinds
+      // interleaved as they did in the flat and section-grouped layouts.
+      const body = []
       if (loadError !== null) {
-        items = [
-          { type: 'label', id: 'dsh-experts:load-error', text: tfmt('composer.errorDetail', { reason: loadError }) },
-          { id: RETRY_LOAD_ID, label: t('composer.retryLoad') },
-        ]
+        body.push(h('div', { key: 'err', style: POPOVER_EMPTY }, tfmt('composer.errorDetail', { reason: loadError })))
+        body.push(h('div', { key: 'retry', style: { textAlign: 'center', paddingBottom: 8 } },
+          h('button', { type: 'button', className: 'dsh-experts-prow', style: { ...BUTTON, margin: '0 auto' }, onClick: retryLoad }, t('composer.retryLoad'))))
       } else if (menu === null) {
-        items = [{ type: 'label', id: 'dsh-experts:loading', text: t('composer.loading') }]
-      } else if (sections.length === 0) {
-        items = [{ type: 'label', id: 'dsh-experts:empty', text: t('composer.empty') }]
+        body.push(h('div', { key: 'load', style: POPOVER_EMPTY }, t('composer.loading')))
+      } else if (tab === 'teams') {
+        if (teamRows.length === 0) body.push(h('div', { key: 'empty', style: POPOVER_EMPTY }, t('composer.emptyTeams')))
+        for (const team of teamRows) body.push(composerTeamRow(team, handlePick))
       } else {
-        // P5 (2026-12-18): one section per team — a header naming the team, a
-        // whole-team dispatch row, then that team's experts nested under it.
-        // This shows the team→expert containment (the 13 experts belong to the
-        // named team) instead of a flat "teams then experts" dump, and the
-        // dispatch row reads as an action, not a second copy of the lead.
-        items = []
+        if (sections.length === 0) body.push(h('div', { key: 'empty', style: POPOVER_EMPTY }, t('composer.emptyExperts')))
         for (const section of sections) {
-          items.push({
-            type: 'label',
-            id: `dsh-experts:section:${section.team.name}`,
-            text: section.team.displayName ?? section.team.name,
-          })
-          items.push(composerItem({ kind: 'team', team: section.team }))
-          for (const expert of section.experts) items.push(composerItem({ kind: 'expert', team: section.team, expert }))
+          body.push(h('div', { key: `h:${section.team.name}`, style: POPOVER_HEAD }, section.team.displayName ?? section.team.name))
+          for (const expert of section.experts) body.push(composerExpertRow({ kind: 'expert', team: section.team, expert }, handlePick))
         }
       }
 
-      // Pinned retry row for a lost span CAS: visible while rows scroll.
-      const footer = pending === '' ? undefined : [
-        { type: 'label', id: 'dsh-experts:insert-conflict', text: t('composer.insertFailed') },
-        { id: RETRY_INSERT_ID, label: t('composer.retryInsert') },
-      ]
+      const segBtn = (key, active) => h('button', {
+        type: 'button',
+        key,
+        role: 'tab',
+        'aria-selected': active === true,
+        className: 'dsh-experts-pseg',
+        style: active === true ? { ...SEG_BTN, ...SEG_BTN_ON } : SEG_BTN,
+        onClick: () => setTab(key),
+      }, t(key === 'teams' ? 'panel.tabTeams' : 'panel.tabExperts'))
+
+      let footerBar = null
+      if (pending !== '') {
+        footerBar = h('div', { style: { ...POPOVER_EMPTY, padding: '6px 8px', textAlign: 'center' } },
+          h('span', null, t('composer.insertFailed')),
+          h('button', { type: 'button', style: { ...LINK_BUTTON, marginLeft: 6 }, onClick: retryInsert }, t('composer.retryInsert')),
+        )
+      }
 
       const anchor = h('button', {
         type: 'button',
@@ -1821,25 +1896,29 @@ window.__ModuleLoader__.load({
       return h(Menu, {
         open: open === true,
         anchor,
-        items,
-        footer,
-        onSelect: handleSelect,
         onClose: close,
         side: 'top',
         portal: true,
         align: 'start',
-        // Fixed-height, scrollable list: the host Menu's .scrollable viewport
-        // caps at maxVisibleRows row-heights with overflow-y:auto (seam S12).
-        // Without this the cap resolves to the near-full-viewport fallback and
-        // a 13-expert team eats the whole screen (2026-12-18 user report).
-        maxVisibleRows: 10,
-        search: {
-          label: t('composer.searchPlaceholder'),
-          value: query,
-          onChange: (value) => {
-            setQuery(String(value ?? ''))
-          },
-        },
+        autoFocus: false,
+        children: h('div', { style: POPOVER, role: 'presentation' },
+          h('div', { style: SEG, role: 'tablist' }, segBtn('experts', tab === 'experts'), segBtn('teams', tab === 'teams')),
+          h('div', { style: POPOVER_SEARCH },
+            h('span', { 'aria-hidden': 'true', style: { color: 'var(--dsw-alias-label-caption)', display: 'inline-flex' } },
+              h(IconAgentsOutlineMedium, { size: 14 })),
+            h('input', {
+              ref: searchRef,
+              type: 'text',
+              value: query,
+              placeholder: t('composer.searchPlaceholder'),
+              'aria-label': t('composer.searchPlaceholder'),
+              style: POPOVER_INPUT,
+              onChange: (event) => setQuery(String(event?.target?.value ?? '')),
+            }),
+          ),
+          h('div', { style: POPOVER_LIST, role: 'menu', 'aria-label': t('composer.title') }, body),
+          footerBar,
+        ),
       })
     }
 

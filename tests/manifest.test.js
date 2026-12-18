@@ -89,10 +89,10 @@ describe('validateTeam (fail-loud violations)', () => {
   it('overlong description', () => expectInvalid({ name: 't-desc2', description: 'x'.repeat(501) }, (m) => m.includes('500')))
   it('unknown workflow', () => expectInvalid({ name: 't-wf', workflow: 'develop' }, (m) => m.includes('workflow')))
   it('empty experts array', () => expectInvalid({ name: 't-empty', experts: [] }, (m) => m.includes('non-empty array')))
-  it('more than MAX_EXPERTS (12) experts', () => {
+  it('more than MAX_EXPERTS (13) experts', () => {
     const experts = [{ id: 'lead', role: 'coordinator', card: 'experts/lead.md' }]
-    for (let i = 1; i <= 12; i += 1) experts.push({ id: `expert-${i}`, card: 'experts/lead.md' })
-    return expectInvalid({ name: 't-toomany', experts }, (m) => m.includes('exceeds the maximum of 12'))
+    for (let i = 1; i <= 13; i += 1) experts.push({ id: `expert-${i}`, card: 'experts/lead.md' })
+    return expectInvalid({ name: 't-toomany', experts }, (m) => m.includes('exceeds the maximum of 13'))
   })
   it('duplicate expert ids', () =>
     expectInvalid(

@@ -1,7 +1,7 @@
 {
   "name": "njcb-digital-banking",
-  "description": "南京银行数字银行管理部专家团：部门负责人（专家团负责人）统筹评审与派遣，下辖产业金融数据、结算经营、代发经营、数据要素、模型工厂、超级智能体、数智治理与人才、AI 安全合规八位子部门经理专家，对务虚汇报、工作方案、发言稿、PPT 等材料给出分域结构化建议。",
-  "whenToUse": "用户请数字银行管理部专家团（部门负责人及各子部门经理视角）评审、把关或建议业务材料时使用。",
+  "description": "南京银行数字银行管理部专家团：部门负责人（专家团负责人）统筹评审与派遣，下辖综合管理、平台研发、数据架构、零售数据研发、对公数据研发、公共数据研发、人工智能创新、数据产品服务、数据智能分析、数据治理、数据资产管理、数据模型管理十二位内设部门经理专家（对应部门 3 中心 12 内设部门），对务虚汇报、工作方案、发言稿、PPT 等材料给出分域结构化建议。",
+  "whenToUse": "用户请数字银行管理部专家团（部门负责人及各内设部门经理视角）评审、把关或建议业务材料时使用。",
   "workflow": "advice",
   "knowledge": {
     "mcp": {
@@ -16,68 +16,53 @@
       "card": "experts/director.md"
     },
     {
-      "id": "industry",
-      "card": "experts/industry.md"
+      "id": "general-admin",
+      "card": "experts/general-admin.md"
     },
     {
-      "id": "settlement",
-      "card": "experts/settlement.md"
+      "id": "platform-rd",
+      "card": "experts/platform-rd.md"
     },
     {
-      "id": "payroll",
-      "card": "experts/payroll.md"
+      "id": "data-arch",
+      "card": "experts/data-arch.md"
     },
     {
-      "id": "data-space",
-      "card": "experts/data-space.md"
+      "id": "retail-data",
+      "card": "experts/retail-data.md"
     },
     {
-      "id": "model-factory",
-      "card": "experts/model-factory.md"
+      "id": "corp-data",
+      "card": "experts/corp-data.md"
     },
     {
-      "id": "agent-platform",
-      "card": "experts/agent-platform.md"
+      "id": "public-data",
+      "card": "experts/public-data.md"
     },
     {
-      "id": "org-talent",
-      "card": "experts/org-talent.md"
+      "id": "ai-innovation",
+      "card": "experts/ai-innovation.md"
     },
     {
-      "id": "security",
-      "card": "experts/security.md"
+      "id": "data-product",
+      "card": "experts/data-product.md"
+    },
+    {
+      "id": "data-analytics",
+      "card": "experts/data-analytics.md"
+    },
+    {
+      "id": "data-governance",
+      "card": "experts/data-governance.md"
+    },
+    {
+      "id": "data-asset",
+      "card": "experts/data-asset.md"
+    },
+    {
+      "id": "data-model",
+      "card": "experts/data-model.md"
     }
   ],
-  "escalations": [
-    {
-      "from": "settlement",
-      "to": "industry",
-      "when": "结算问题需要分行业资金流转规律或产业大脑数据口径支撑",
-      "priority": "P2"
-    },
-    {
-      "from": "payroll",
-      "to": "agent-platform",
-      "when": "代发专家智能体涉及知识库装配流程或智能体工程问题",
-      "priority": "P2"
-    },
-    {
-      "from": "data-space",
-      "to": "security",
-      "when": "数据对外输出或跨机构共享涉及合规边界问题",
-      "priority": "P1"
-    },
-    {
-      "from": "agent-platform",
-      "to": "org-talent",
-      "when": "知识工程涉及知识负责人机制或业务条线确认入库",
-      "priority": "P2"
-    },
-    {
-      "from": "model-factory",
-      "to": "agent-platform",
-      "when": "大小模型协同涉及智能体编排与可复用技能供给",
-      "priority": "P2"
-    }
-  ]
+  "escalations": []
 }

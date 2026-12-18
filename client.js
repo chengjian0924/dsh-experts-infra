@@ -266,13 +266,6 @@ window.__ModuleLoader__.load({
       ...CHIP, flexShrink: 0, color: 'var(--dsw-alias-brand-primary)',
       borderColor: 'var(--dsw-alias-brand-primary)',
     }
-    const ITEM_AVATAR = {
-      width: 16, height: 16, borderRadius: 999, flexShrink: 0, display: 'inline-flex',
-      alignItems: 'center', justifyContent: 'center', fontSize: 8.5, fontWeight: 600,
-      background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)',
-      border: '1px solid var(--dsw-alias-border-l1)',
-    }
-
     // ---------- namespaced CSS (hover/focus/clamp/animation only) ----------
     const CSS = [
       '@keyframes dsh-experts-pulse{0%,100%{opacity:.45}50%{opacity:1}}',
@@ -316,6 +309,39 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * Colored lucide glyph for one expert, keyed by internal expert id.
+     * Unknown ids (other teams) fall back to a neutral user glyph. Display
+     * text stays the Chinese persona title; the id only picks the picture.
+     */
+    function ExpertGlyph({ expertId, size = 16 }) {
+      const glyph = EXPERT_ICONS[expertId] ?? FALLBACK_ICON
+      return h('svg', {
+        viewBox: '0 0 24 24', width: size, height: size, fill: 'none',
+        stroke: glyph.color, strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+        'aria-hidden': 'true', style: { display: 'block', flexShrink: 0 },
+      }, glyph.elems.map(([tag, attrs]) => h(tag, attrs)))
+    }
+
+    // 专家图标：lucide-static v1.94.0（ISC 许可，https://lucide.dev/），
+    // 2026-12-18 用户拍板为每位专家配彩色图标；按专家 id 映射（id 为内部协议）。
+    const EXPERT_ICONS = {
+      'director': { icon: 'crown', color: '#f59e0b', elems: [["path",{"d":"M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"}],["path",{"d":"M5 21h14"}]] },
+      'general-admin': { icon: 'clipboard-list', color: '#6366f1', elems: [["rect",{"width":"8","height":"4","x":"8","y":"2","rx":"1","ry":"1"}],["path",{"d":"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"}],["path",{"d":"M12 11h4"}],["path",{"d":"M12 16h4"}],["path",{"d":"M8 11h.01"}],["path",{"d":"M8 16h.01"}]] },
+      'platform-rd': { icon: 'layers', color: '#3b82f6', elems: [["path",{"d":"M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"}],["path",{"d":"M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"}],["path",{"d":"M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"}]] },
+      'data-arch': { icon: 'network', color: '#06b6d4', elems: [["rect",{"x":"16","y":"16","width":"6","height":"6","rx":"1"}],["rect",{"x":"2","y":"16","width":"6","height":"6","rx":"1"}],["rect",{"x":"9","y":"2","width":"6","height":"6","rx":"1"}],["path",{"d":"M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"}],["path",{"d":"M12 12V8"}]] },
+      'retail-data': { icon: 'store', color: '#ec4899', elems: [["path",{"d":"M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5"}],["path",{"d":"M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244"}],["path",{"d":"M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05"}]] },
+      'corp-data': { icon: 'building-2', color: '#1e40af', elems: [["path",{"d":"M10 12h4"}],["path",{"d":"M10 8h4"}],["path",{"d":"M14 21v-3a2 2 0 0 0-4 0v3"}],["path",{"d":"M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"}],["path",{"d":"M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"}]] },
+      'public-data': { icon: 'globe', color: '#10b981', elems: [["circle",{"cx":"12","cy":"12","r":"10"}],["path",{"d":"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"}],["path",{"d":"M2 12h20"}]] },
+      'ai-innovation': { icon: 'brain-circuit', color: '#a855f7', elems: [["path",{"d":"M12 13h4"}],["path",{"d":"M12 18h6a2 2 0 0 1 2 2v1"}],["path",{"d":"M12 8h8"}],["path",{"d":"M12 9a4.17 4.17 0 0 1-3 4"}],["path",{"d":"M16 8V5a2 2 0 0 1 2-2"}],["path",{"d":"M6 18a4 4 0 0 1-2-7.465"}],["path",{"d":"M6.004 5.125a4 4 0 0 0-2.526 5.77"}],["path",{"d":"M6.294 6.294A3 3 0 1 1 12 5v13a4 4 0 1 1-7.967-.518"}],["circle",{"cx":"16","cy":"13","r":".5","fill":"currentColor"}],["circle",{"cx":"18","cy":"3","r":".5","fill":"currentColor"}],["circle",{"cx":"20","cy":"21","r":".5","fill":"currentColor"}],["circle",{"cx":"20","cy":"8","r":".5","fill":"currentColor"}]] },
+      'data-product': { icon: 'package', color: '#f97316', elems: [["path",{"d":"M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"}],["path",{"d":"M12 22V12"}],["polyline",{"points":"3.29 7 12 12 20.71 7"}],["path",{"d":"m7.5 4.27 9 5.15"}]] },
+      'data-analytics': { icon: 'chart-column', color: '#22c55e', elems: [["path",{"d":"M3 3v16a2 2 0 0 0 2 2h16"}],["path",{"d":"M18 17V9"}],["path",{"d":"M13 17V5"}],["path",{"d":"M8 17v-3"}]] },
+      'data-governance': { icon: 'shield-check', color: '#ef4444', elems: [["path",{"d":"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"}],["path",{"d":"m9 12 2 2 4-4"}]] },
+      'data-asset': { icon: 'database', color: '#eab308', elems: [["path",{"d":"M3 5v14a9 3 0 0 0 18 0V5"}],["path",{"d":"M3 12a9 3 0 0 0 18 0"}]] },
+      'data-model': { icon: 'boxes', color: '#8b5cf6', elems: [["path",{"d":"M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3z"}],["path",{"d":"m7 16.5-4.74-2.85"}],["path",{"d":"m7 16.5 5-3"}],["path",{"d":"M7 16.5v5.17"}],["path",{"d":"M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5z"}],["path",{"d":"m17 16.5-5-3"}],["path",{"d":"m17 16.5 4.74-2.85"}],["path",{"d":"M17 16.5v5.17"}],["path",{"d":"M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0z"}],["path",{"d":"M12 8 7.26 5.15"}],["path",{"d":"m12 8 4.74-2.85"}],["path",{"d":"M12 13.5V8"}]] },
+    }
+    const FALLBACK_ICON = { icon: 'user-round', color: '#94a3b8', elems: [["circle",{"cx":"12","cy":"8","r":"5"}],["path",{"d":"M20 21a8 8 0 0 0-16 0"}]] }
+
     /** Small status glyphs for the empty / no-match / error notices. */
     function NoticeGlyph({ kind }) {
       const color = kind === 'error' ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)'
@@ -347,11 +373,9 @@ window.__ModuleLoader__.load({
           key: expert?.id ?? index,
           style: {
             ...base, ...(index === 0 ? {} : { marginLeft: -6 }),
-            ...(expert?.role === 'coordinator'
-              ? { background: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-bg-base)' }
-              : { background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)' }),
+            background: `${(EXPERT_ICONS[expert?.id] ?? FALLBACK_ICON).color}33`,
           },
-        }, cardTitle(expert?.card).slice(0, 2) || '?')),
+        }, h(ExpertGlyph, { expertId: expert?.id, size: 14 }))),
         rest > 0 ? h('span', { style: { ...base, marginLeft: -6, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)' } }, `+${rest}`) : null,
       )
     }
@@ -439,20 +463,18 @@ window.__ModuleLoader__.load({
       const isLead = expert.role === 'coordinator'
       const title = cardTitle(expert.card)
       const excerpt = personaExcerpt(expert.card)
+      const glyph = EXPERT_ICONS[expert.id] ?? FALLBACK_ICON
       const avatar = {
         width: 28, height: 28, borderRadius: 999, flexShrink: 0,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        fontSize: 11, fontWeight: 600,
-        ...(isLead
-          ? { background: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-bg-base)' }
-          : {
-            background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)',
-            border: '1px solid var(--dsw-alias-border-l1)',
-          }),
+        // Per-expert identity tint: the alias tokens carry no per-expert
+        // palette, so the colored icons (user 2026-12-18) use literal hex.
+        background: `${glyph.color}1F`,
+        ...(isLead ? { border: `1.5px solid ${glyph.color}` } : { border: `1px solid ${glyph.color}55` }),
       }
       return h('div', { className: 'dsh-experts-row', style: EXPERT_ROW },
         h('div', { style: { display: 'flex', gap: 10, alignItems: 'flex-start' } },
-          h('span', { style: avatar, 'aria-hidden': 'true' }, title.slice(0, 2) || '?'),
+          h('span', { style: avatar, 'aria-hidden': 'true' }, h(ExpertGlyph, { expertId: expert.id, size: 16 })),
           h('div', { style: { flex: 1, minWidth: 0 } },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
               h('strong', { style: { fontSize: 13.5 } }, title !== '' ? title : expert.id),
@@ -997,7 +1019,9 @@ window.__ModuleLoader__.load({
       }
       return {
         id: composerRowId(row),
-        icon: h('span', { style: ITEM_AVATAR }, row.expert.label?.slice(0, 2) || '?'),
+        // Colored expert glyph keyed by the internal id; the row label keeps
+        // the Chinese persona title (2026-12-18 icon decision).
+        icon: h(ExpertGlyph, { expertId: row.expert.id, size: 16 }),
         label: h('span', { style: ITEM_LINE },
           // The persona title IS the row name; the expert id stays an
           // internal row handle (composerRowId) and is never rendered.

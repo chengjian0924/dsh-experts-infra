@@ -351,7 +351,10 @@ test('open menu data: team row followed by its experts, coordinator badged', asy
   assert.ok(leadTexts.includes('panel.coordinator'), 'coordinator badge on the lead row')
   assert.ok(!collectTexts(coderItem.label).includes('panel.coordinator'), 'no badge on the specialist row')
   assert.ok(collectTexts(coderItem.label).includes('演示工程师'), 'persona title shown as label')
-  assert.equal(collectTexts(coderItem.icon).join(''), '演示', 'specialist avatar shows the title glyph')})
+  assert.ok(
+    coderItem.icon && typeof coderItem.icon.type === 'function' && coderItem.icon.props.expertId === 'coder',
+    'specialist row icon is the expert glyph keyed by the internal id',
+  )})
 
 test('Menu bridge wiring: side top, portal, align start, controlled search', async (t) => {
   const { entry, render } = await loadButton()

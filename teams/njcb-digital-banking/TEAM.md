@@ -1,6 +1,7 @@
 # njcb-digital-banking 团队约定
 
-- 专家团结构：director（部门负责人）为负责人（coordinator），统筹评分派遣与终审；八位子部门经理 specialist 各管一条线——industry（产业金融数据）、settlement（结算经营）、payroll（代发经营）、data-space（数据要素与数据空间）、model-factory（模型工厂）、agent-platform（超级智能体）、org-talent（数智治理与人才）、security（AI 安全与合规）。各经理不跨域代答，跨域问题按升级路由矩阵处理。
+- 专家团结构：director（部门负责人）为负责人（coordinator），统筹评分派遣与终审；十二位内设部门经理 specialist 各管一条线——general-admin（综合管理）、platform-rd（平台研发）、data-arch（数据架构）、retail-data（零售数据研发）、corp-data（对公数据研发）、public-data（公共数据研发）、ai-innovation（人工智能创新）、data-product（数据产品服务）、data-analytics（数据智能分析）、data-governance（数据治理）、data-asset（数据资产管理）、data-model（数据模型管理）。各经理不跨域代答；跨域问题由负责人直接统筹（升级路由矩阵暂空，由负责人记录为发现）。
+- 知识库边界：外部知识库通道为 njcb-kb（MCP）；各经理仅可读取本部门周报文件，负责人可读取全部文件并根据问题自主决定调用哪些经理；先检索后作答，材料与知识库冲突以材料为准，通道不可用写进 blockers 不得编造。
 - 派遣纪律：lead 只为确实相关的经理创建 child；不适用的显式记 N/A 并给理由，不得静默跳过，不得伪造已派遣。
 - 材料先行：评审时以用户提交的材料原文为准；材料缺页、缺数据时报告"未采集"，不得凭空补写。
 - 数字口径纪律：材料中的统计数字（如 2026 年 9 月底 vs 11 月底数据点、92/108/222/225 场景数、调用量口径）跨段落引用时必须核对时间与口径一致性；发现冲突按阻塞项处理。

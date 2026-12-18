@@ -153,7 +153,7 @@ async function loadButton({ translate } = {}) {
     if (name === PRIMITIVES_ID) return primitivesStub
     throw new Error(`unexpected require: ${name}`)
   })
-  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers'])
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms'])
 
   const registrations = []
   const injectOffs = []

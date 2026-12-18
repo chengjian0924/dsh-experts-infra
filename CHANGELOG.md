@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- 修复：客户端模块 `inject` 缺 `configForms` 声明导致插件管理页「本页面的插件
+  未能完成同步」（`cannot get property "configForms" without inject`）。cordis
+  客户端运行时对未在模块 `inject` 列表声明的服务属性直接抛错而非返回
+  undefined，客户端入口整体启动失败。修复：client.js 模块 inject 补
+  `configForms`；tests/panelform.test.js 的 loadPanel harness 改用 strictCtx
+  Proxy 复现 cordis 抛错语义（全部面板用例隐性守护该契约）+ 新增静态扫描
+  回归测试（client.js 源内所有 `ctx.<prop>` 字面访问必须 ⊆ 模块 inject 列表）；
+  tests/client-mention.test.js、tests/composerbutton.test.js 的 inject 断言同步
+  更新。接点契约已固化至 CLAUDE.md 台账与 docs/seams.md §16。
 - 面板活配置：停用团队/专家 + 团队卡片编辑（M8，复刻 dsh-agency-agents 交互）：
   三个 volatile 活配置键 `disabledTeams`/`disabledExperts`/`teamEdits` 经宿主
   settings 表单通道写入（client `ctx.inject(['settings'])` → `form.set()` →

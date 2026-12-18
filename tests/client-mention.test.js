@@ -141,7 +141,7 @@ function menuPayload() {
 
 test('client module declares the inputTriggers inject and registers an @ source', async (t) => {
   const mod = await freshClientModule()
-  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers'])
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms'])
 
   const { registered, disposers } = applyClient(mod)
   assert.equal(registered.length, 1)

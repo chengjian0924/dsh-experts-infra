@@ -196,7 +196,7 @@ async function loadPanel({ configForms, translate } = {}) {
     if (name === PRIMITIVES_ID) return primitivesStub
     throw new Error(`unexpected require: ${name}`)
   })
-  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers'])
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms'])
 
   const registrations = []
   const configFormsCalls = []
@@ -234,7 +234,25 @@ async function loadPanel({ configForms, translate } = {}) {
       },
     },
   }
-  mod.apply(ctx)
+  // Cordis client-runtime semantics: reading a service property the module
+  // did not declare in `inject` throws `cannot get property "X" without
+  // inject` instead of returning undefined. Wrap the harness ctx in that
+  // exact proxy so every test here enforces the contract (regression for the
+  // 2026-12-18 plugin-manager sync failure `cannot get property
+  // "configForms" without inject`).
+  const declared = new Set(mod.inject)
+  const strictCtx = new Proxy(ctx, {
+    get(target, prop) {
+      if (typeof prop !== 'string' || prop === 'get' || prop === 'effect') {
+        return Reflect.get(target, prop)
+      }
+      if (!declared.has(prop)) {
+        throw new Error(`cannot get property "${prop}" without inject`)
+      }
+      return Reflect.get(target, prop)
+    },
+  })
+  mod.apply(strictCtx)
 
   const entry = registrations.find((candidate) => candidate.options.name === 'main')
   assert.ok(entry, 'main registration missing')
@@ -643,4 +661,25 @@ test('package.json wires the settings service into dsh.client.inject', () => {
   ])
   // Primitives stay the only factory externals.
   assert.deepEqual(manifest.dsh.client.external, [PRIMITIVES_ID])
+})
+
+test('client module declares every ctx service it touches', () => {
+  const source = readFileSync(MODULE_PATH, 'utf8')
+  const touched = new Set()
+  for (const match of source.matchAll(/\bctx\.([A-Za-z_$][\w$]*)/g)) {
+    touched.add(match[1])
+  }
+  // Base-context methods are always available, injected services are not.
+  touched.delete('get')
+  touched.delete('effect')
+  const moduleSource = source.slice(source.indexOf('return {'))
+  const injectMatch = moduleSource.match(/inject:\s*\[([^\]]+)\]/)
+  assert.ok(injectMatch, 'module inject list not found')
+  const declared = new Set(injectMatch[1].split(',').map((entry) => entry.trim().replace(/['"]/g, '')))
+  for (const service of touched) {
+    assert.ok(
+      declared.has(service),
+      `client.js reads ctx.${service} but the module inject list does not declare it — cordis throws "cannot get property without inject"`,
+    )
+  }
 })

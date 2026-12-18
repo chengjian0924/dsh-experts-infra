@@ -1606,7 +1606,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'inputTriggers'],
+      inject: ['slots', 'locale', 'inputTriggers', 'configForms'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), 'dsh-experts: dictionaries')
         t = ctx.locale.bind(NS)

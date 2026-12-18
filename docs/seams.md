@@ -506,6 +506,16 @@ onSelect/onClose 行为、side/portal/align 常量；原语以 marker 桩替换�
 
 **风险与边界**
 
+- **客户端模块的 inject 声明契约（2026-12-18 事故固化）**：client 模块导出的
+  `inject` 服务名数组是硬边界——`apply(ctx)` 里每读一个 `ctx.<服务名>`，
+  该名字必须先声明在模块自己的 `inject` 数组里；cordis 客户端运行时对未
+  声明的服务属性**直接抛错** `cannot get property "X" without inject`（不是
+  返回 undefined）。M8 首版在 `ctx.configForms` 处漏声明，客户端入口整体
+  启动失败，插件管理页报「本页面的插件未能完成同步」。`dsh.client.inject`
+  （package.json，声明模块图里物化哪些客户端包）与模块导出的 `inject`
+  （声明 apply 可读哪些服务）是两层不同声明，两个都要写全。回归防线：
+  tests/panelform.test.js 的 strictCtx Proxy（按 cordis 语义抛错）+
+  静态扫描测试（client.js 源里所有 `ctx.<prop>` 字面访问 ⊆ 模块 inject 列表）。
 - settings 服务缺席（禁用相关 bundle）时面板只读，标记「不可写」而不是隐藏
   （部署一致性：能力缺失必须可见，禁止伪装成已写入）。
 - teamEdits 的卡片文本走 config.js 的 manifest 同源校验

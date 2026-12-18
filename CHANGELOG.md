@@ -2,17 +2,27 @@
 
 ## Unreleased
 
+- 团队详情/编辑弹层加宽（2026-12-18 用户反馈「展示框太小了，看起来不舒服」）：宿主 Modal 卡片壳
+  默认 min(380px,100%)（S14 实证），现经 Modal 的 className 通道加 `.dsh-experts-modal`
+  （width:min(920px,100%);max-height:100%，封顶走宿主钦定的 100% 惯用法），滚动区
+  `.dsh-experts-modal-body` 由 70vh 提到 74vh 并补 min-height:0；详情与编辑两个弹层同改，
+  确认弹窗保持默认窄壳。接点台账与 docs/seams.md §17 S14 同步落账。
 - 专家团图标彩色化（2026-12-18 用户要求「换个好看的图标，最好是彩色的」）：面板团队行 TeamGlyph
   由「灰卡+品牌色中卡」改为三个彩色人像——琥珀 lead 居前偏高、蓝/紫专家分列两侧（字面 hex，
   与 EXPERT_ICONS 调色同族，暗/亮主题均清晰）；icon.svg（插件管理页）同步为同族设计。
   SidebarIcon 维持主题 token 单色（宿主侧栏惯例）。无测试断言这两个 glyph，全量测试不受影响。
-- `@` 输入下拉默认**折叠**为仅专家团行：空查询不再铺开整团花名册（13 人团队曾把列表撑满），
-  专家行只在「下钻」时出现——敲团队身份名（id/label/displayName，**不含**花名册标题，避免敲任一成员
-  就展开全团）即展开该团花名册，敲某专家 persona 标题则只浮出该位并保留其团队行作包含表头。
-  宿主 input-trigger 菜单为扁平列表（契约仅 name/label/description/section，无展开/tab 能力），
-  故「进入专家团」以输入下钻实现；带 tab 的字面进入在 composer 按钮（专家/专家团 双 Tab）。
-  无团队专家（当前 `{teams[].experts[]}` 载荷中不存在）若将来出现，将在专家分组无条件单列。
-  测试：tests/client-mention.test.js 折叠/下钻两例取代旧全量铺开除断言。全量 353 + guard 13 绿。
+- `@` 输入下拉改**按 Tab 就地展开**（2026-12-18 用户 m04537 否决上一版「输入团队身份名下钻」：
+  「应该是按 tab 键就能展开」）：实证宿主 input-trigger 菜单原生支持 `drill` 目录下降语义
+  （CLAUDE.md 台账「浏览器输入触发源」+ docs/seams.md §13 S10b），据此重做。
+  默认列表只列专家团行（每条 `drill:true` → 宿主渲染 chevron + `Tab` 提示），Tab/点 chevron
+  即展开该团花名册（不再撑满列表的 13 人铺开消失），花名册上方出 `[专家团 › 团队名]` 面包屑，
+  点根面包屑回团队列表。候选 listing 改由 query 路径驱动：无 `/` 列团队、`<id>/<tail>` 列该团
+  专家（tail 过标题）；`value` JSON 编码下钻态（opaque pick payload）。onPick 按 action 分流：
+  drill→`{text,continue:true}`（菜单留开、就地细化 query），settling→团队插 `@<id> `（整团派遣）、
+  专家插 `@<title> `（单人），与 pre-step 认领键一致。行为差异（有意）：折叠后团队级不再跨团队
+  按成员名浮专家——找人须先 Tab 进其团再敲标题（目录下降模型，宿主 reference 同此性质）。
+  测试：tests/client-mention.test.js 重写为折叠/下钻/面包屑/onPick 分流四组（取代旧输入下钻断言）。
+  全量 355 + guard 13 绿。
 - 停用专家展示层中文化 + 面板状态筛选下拉（2026-12-18 用户拍板「展示层只用中文专家名」的补全）。
   停用后卡片退化成 id 的根因：overlay 把停用专家从 effective.experts 移除时 disabledRoster 条目只带
   {id, role}，persona 卡片丢失。现 disabledRoster 条目随带 `card`（overlay 编辑后文本优先），

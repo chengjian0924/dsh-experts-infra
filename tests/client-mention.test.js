@@ -169,7 +169,7 @@ test('client module declares the inputTriggers inject and registers an @ source'
   assert.equal(registered.length, 0)
 })
 
-test('an empty query collapses the menu to team rows only', async (t) => {
+test('an empty query collapses the menu to drillable team rows', async (t) => {
   const mod = await freshClientModule()
   const { registered } = applyClient(mod)
   const calls = stubFetch(t, () => jsonResponse(menuPayload()))
@@ -178,34 +178,75 @@ test('an empty query collapses the menu to team rows only', async (t) => {
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url, MENTION_MENU_URL)
   // t() is identity in the fake context, so sections are the raw locale keys.
-  // A 13-expert team must not flood the default list: with no query only the
-  // whole-team dispatch row shows (Chinese displayName in `name`, kebab id in
-  // `value`); the roster stays hidden until the user drills in by typing.
+  // The list collapses to team rows. `name` is the Chinese displayName (shown
+  // primary; the host renders label ?? name, so we never set label — kebab id
+  // must not leak). `value` JSON-encodes the team id + the drill mention
+  // '@<id>/'. `drill:true` is the host's signal to render a chevron + <kbd>Tab
+  // </kbd> hint on the row and route Tab to onPick(action:'drill').
   assert.deepEqual(candidates, [
-    { name: '演示团队', value: 'demo-team', section: 'panel.tabTeams' },
+    {
+      name: '演示团队',
+      value: '{"k":"t","team":"demo-team","mention":"@demo-team/"}',
+      section: 'panel.tabTeams',
+      drill: true,
+    },
   ])
 })
 
-test('typing a team identity drills into its roster; typing a title surfaces just that expert', async (t) => {
+test('query-path with a slash lists the drilled team roster; tail filters by title', async (t) => {
   const mod = await freshClientModule()
   const { registered } = applyClient(mod)
   stubFetch(t, () => jsonResponse(menuPayload()))
   const source = registered[0]
 
-  // '演示' is in the team identity (displayName) → identityHit → whole roster
-  // revealed under the team row: 1 team + 2 expert rows.
-  assert.equal((await source.candidates(null, { query: '演示' })).length, 3)
-  // 'demo' is in the team id, which is part of the identity → same drill-in.
-  assert.equal((await source.candidates(null, { query: 'demo' })).length, 3)
-  // '工程师' matches one card title but NOT the team identity, so only that
-  // expert surfaces beside its team row (containment header): 1 + 1 rows.
-  const narrow = await source.candidates(null, { query: '工程师' })
-  assert.equal(narrow.length, 2, 'team row + the single title-matching expert')
-  assert.deepEqual(narrow, [
-    { name: '演示团队', value: 'demo-team', section: 'panel.tabTeams' },
-    { name: '演示工程师', value: '演示工程师', section: 'panel.tabExperts', description: '演示团队' },
+  // '@demo-team/' → drill state: the host has inserted '@demo-team/' at the
+  // caret, req.query='demo-team/'. The roster lists both experts; no section/
+  // description (the breadcrumb already names the team). Values JSON-encode
+  // {k:'e',team,title} so settling onPick inserts the Chinese title.
+  assert.deepEqual(await source.candidates(null, { query: 'demo-team/', drilled: true }), [
+    { name: '演示负责人', value: '{"k":"e","team":"demo-team","title":"演示负责人"}' },
+    { name: '演示工程师', value: '{"k":"e","team":"demo-team","title":"演示工程师"}' },
   ])
+  // '@demo-team/工程师' → tail filters to the one matching title.
+  assert.deepEqual(await source.candidates(null, { query: 'demo-team/工程师', drilled: true }), [
+    { name: '演示工程师', value: '{"k":"e","team":"demo-team","title":"演示工程师"}' },
+  ])
+  // '@nosuchteam/' → unknown teamKey returns empty (the breadcrumb crumb keeps
+  // the current team label; the user can click the root crumb or delete '/').
+  assert.deepEqual(await source.candidates(null, { query: 'nosuchteam/', drilled: true }), [])
+  // A trailing-slash-free query 'nomatch' at the team level filters by haystack,
+  // nothing hits — still an empty team list.
   assert.deepEqual(await source.candidates(null, { query: 'nomatch' }), [])
+})
+
+test('header returns the breadcrumb only while drilled and inside a path', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  stubFetch(t, () => jsonResponse(menuPayload()))
+  const source = registered[0]
+  await source.candidates(null, {})
+
+  // Not drilled → no breadcrumb (host header seam returns undefined).
+  assert.equal(source.header(null, { query: '', drilled: false }), undefined)
+  // Drilled but no slash in the query (e.g. after clicking the root crumb, the
+  // caret sits on a bare '@') → no breadcrumb.
+  assert.equal(source.header(null, { query: '', drilled: true }), undefined)
+  // Drilled into a known team → [root crumb, current team crumb]. Both values
+  // JSON-encode their drill payloads; the last crumb carries current:true so
+  // the host renders it disabled.
+  assert.deepEqual(source.header(null, { query: 'demo-team/', drilled: true }), [
+    { label: 'panel.tabTeams', value: '{"k":"root","mention":"@"}' },
+    {
+      label: '演示团队',
+      value: '{"k":"t","team":"demo-team","mention":"@demo-team/"}',
+      current: true,
+    },
+  ])
+  // Drilled but teamKey not in the settled menu → crumb still renders with
+  // teamKey as the fallback label; the user can still escape via the root.
+  const orphan = source.header(null, { query: 'ghost/', drilled: true })
+  assert.equal(orphan[1].label, 'ghost')
+  assert.equal(orphan[1].current, true)
 })
 
 test('a settled menu is cached: repeat keystrokes do not refetch within the TTL', async (t) => {
@@ -215,7 +256,7 @@ test('a settled menu is cached: repeat keystrokes do not refetch within the TTL'
   const source = registered[0]
 
   await source.candidates(null, {})
-  await source.candidates(null, { query: '演示' })
+  await source.candidates(null, { query: 'demo-team/', drilled: true })
   await source.candidates(null, {})
   assert.equal(calls.length, 1)
 })
@@ -256,14 +297,20 @@ test('a malformed payload is treated as a failed fetch, defensive per-entry', as
   }
   // Only the second entry survives normalization (no displayName, no roster):
   // a lone whole-team row under the team section, kebab id shown as fallback,
-  // and no expert rows (and no description, so no id leak).
+  // and no expert rows (and no description, so no id leak). drill:true still
+  // renders the chevron — Tabbing into an empty roster is a no-op, harmless.
   assert.deepEqual(await source.candidates(null, {}), [
-    { name: 'demo-team', value: 'demo-team', section: 'panel.tabTeams' },
+    {
+      name: 'demo-team',
+      value: '{"k":"t","team":"demo-team","mention":"@demo-team/"}',
+      section: 'panel.tabTeams',
+      drill: true,
+    },
   ])
   assert.deepEqual(source.lexicon(), ['demo-team'])
 })
 
-test('expert rows group by team: a matching team surfaces its roster, a non-matching team drops out', async (t) => {
+test('drilled expert rows carry no description; the breadcrumb handles containment', async (t) => {
   const mod = await freshClientModule()
   const { registered } = applyClient(mod)
   stubFetch(t, () =>
@@ -288,14 +335,12 @@ test('expert rows group by team: a matching team surfaces its roster, a non-matc
   )
   const source = registered[0]
 
-  // Typing one team's expert title matches that team's haystack (card titles
-  // live there) but not the other's: only alpha's team row + its roster appear,
-  // and they stay adjacent so the host renders one team section + one expert
-  // section without beta interleaving.
-  const out = await source.candidates(null, { query: '阿尔法' })
-  assert.deepEqual(out, [
-    { name: '阿尔法团队', value: 'alpha', section: 'panel.tabTeams' },
-    { name: '阿尔法师', value: '阿尔法师', section: 'panel.tabExperts', description: '阿尔法团队' },
+  // '@alpha/' drills into alpha only; beta is invisible. The team containment is
+  // stated by the breadcrumb + the query prefix, not by a row description — so
+  // expert rows carry only name + value. (The '阿尔法师' filter test above
+  // already proves title filtering; this proves per-team scoping under drill.)
+  assert.deepEqual(await source.candidates(null, { query: 'alpha/', drilled: true }), [
+    { name: '阿尔法师', value: '{"k":"e","team":"alpha","title":"阿尔法师"}' },
   ])
 })
 
@@ -309,14 +354,51 @@ test('an aborted request short-circuits without touching the route', async (t) =
   assert.equal(calls.length, 0)
 })
 
-test('onPick inserts the plain-text mention the pre-step claims', async () => {
+test('onPick routes settling vs drill by action, decoding the JSON value', async () => {
   const mod = await freshClientModule()
   const { registered } = applyClient(mod)
-  // value is the opaque pick payload; name only backs it up when absent.
-  const outcome = registered[0].onPick({ candidate: { name: '演示负责人', value: 'demo-team' } })
-  assert.deepEqual(outcome, { text: '@demo-team ' })
-  const fallback = registered[0].onPick({ candidate: { name: 'demo-team' } })
-  assert.deepEqual(fallback, { text: '@demo-team ' })
+  const source = registered[0]
+
+  // Settling on a team row inserts '@<team-id> ' (the pre-step's team-level
+  // claim key) and closes the menu.
+  assert.deepEqual(
+    source.onPick({ action: 'pick', candidate: { value: '{"k":"t","team":"demo-team","mention":"@demo-team/"}' } }),
+    { text: '@demo-team ' },
+  )
+  // Settling on an expert row inserts '@<title> ' (the pre-step's expert-level
+  // claim key — the persona card title).
+  assert.deepEqual(
+    source.onPick({ action: 'pick', candidate: { value: '{"k":"e","team":"demo-team","title":"演示工程师"}' } }),
+    { text: '@演示工程师 ' },
+  )
+  // Drill on a team row (Tab / chevron) inserts the mention '@<id>/' WITHOUT a
+  // trailing space (caret right after the slash so the next keystroke filters
+  // the roster) and carries continue:true so the host keeps the menu open and
+  // re-fetches candidates with req.drilled=true.
+  assert.deepEqual(
+    source.onPick({ action: 'drill', candidate: { value: '{"k":"t","team":"demo-team","mention":"@demo-team/"}' } }),
+    { text: '@demo-team/', continue: true },
+  )
+  // Drill on the root crumb resets to a bare '@', menu stays open showing teams.
+  assert.deepEqual(
+    source.onPick({ action: 'drill', candidate: { value: '{"k":"root","mention":"@"}' } }),
+    { text: '@', continue: true },
+  )
+  // Defensive: value not JSON (a borrowed source, or a stale lexicon entry) —
+  // settle falls back to candidate.value ?? name; drill defaults to bare '@'.
+  assert.deepEqual(
+    source.onPick({ action: 'pick', candidate: { name: 'legacy', value: 'legacy-id' } }),
+    { text: '@legacy-id ' },
+  )
+  assert.deepEqual(
+    source.onPick({ action: 'drill', candidate: { name: 'legacy' } }),
+    { text: '@', continue: true },
+  )
+  // Malformed JSON (e.g. someone typed into the value) — same fallbacks.
+  assert.deepEqual(
+    source.onPick({ action: 'pick', candidate: { name: 'x', value: '{not-json}' } }),
+    { text: '@{not-json} ' },
+  )
 })
 
 test('lexicon stays undefined until the first successful fetch, then mirrors the payload', async (t) => {

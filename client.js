@@ -1682,6 +1682,23 @@ window.__ModuleLoader__.load({
       return fetchMenu()
     }
 
+    /**
+     * Safe JSON parse of a drill-encoded candidate/crumb `value`. The host
+     * treats `value` as an opaque pick payload (reference source JSON-encodes
+     * `{kind,fileKind,mention}` the same way), so we round-trip our drill state
+     * through it. Returns null on anything unparseable so onPick degrades to the
+     * legacy plain-text path instead of throwing inside the host menu.
+     */
+    function parseValue(value) {
+      if (typeof value !== 'string' || value === '') return null
+      try {
+        const parsed = JSON.parse(value)
+        return parsed !== null && typeof parsed === 'object' ? parsed : null
+      } catch {
+        return null
+      }
+    }
+
     const mentionSource = {
       trigger: '@',
       name: 'dsh-experts',
@@ -1699,61 +1716,76 @@ window.__ModuleLoader__.load({
           // loud failure reporting for the same webServer route.
           return []
         }
-        const query = String(req?.query ?? '').trim().toLowerCase()
-        const tokens = query === '' ? [] : query.split(/\s+/).filter((token) => token !== '')
-        // The host MenuView renders `label ?? name` as the primary line and
-        // appends an alias twin only when label is set and differs from name,
-        // so the Chinese text rides in `name` and `label` stays absent. Any
-        // candidate carrying `section` makes the view drop the source-title
-        // row and render section headings instead (types.ts:64-72), and a
-        // `description` shows right-aligned (MenuView.tsx:186-190) — which is
-        // how the expert rows state their team containment, mirroring the
-        // composer button's two tabs in one sectioned column.
-        const teamSection = t('panel.tabTeams')
-        const expertSection = t('panel.tabExperts')
-        const drilling = tokens.length > 0
-        const out = []
-        // Whole-team dispatch rows first: selecting one inserts the kebab team
-        // id (the pre-step's team-level claim key), shown under its Chinese name.
-        // The team row surfaces on the broad haystack (id + displayName + card
-        // titles + domains), so typing a member's name still keeps its team in
-        // view as the containment header.
-        for (const entry of menu.teams) {
-          const teamHit = !drilling || tokens.every((token) => entry.search.includes(token))
-          if (!teamHit) continue
-          out.push({ name: entry.displayName ?? entry.label ?? entry.name, value: entry.name, section: teamSection })
-        }
-        // With no query the menu stays COLLAPSED to team rows: a 13-expert team
-        // would otherwise flood the list (the complaint this addresses). Expert
-        // rows appear only while drilling — this is the flat host menu's stand-in
-        // for "enter the team": type a team's identity to reveal its whole roster
-        // (identityHit), or type a person's title to surface just them (titleHit).
-        // Identity is matched on the team's own names, NOT the haystack, because
-        // the haystack also holds every card title — matching it would reveal the
-        // full roster the instant you typed any single member.
-        //
-        // Teamless experts would belong here as an unconditional standalone pass,
-        // but the route payload is shaped {teams[].experts[]} — every expert has a
-        // team, so that set is empty by construction. If a teamless-expert source
-        // is ever added, emit it in expertSection regardless of `drilling`.
-        if (!drilling) return out
-        for (const entry of menu.teams) {
-          const identity = `${entry.name} ${entry.label ?? ''} ${entry.displayName ?? ''}`.toLowerCase()
-          const identityHit = tokens.every((token) => identity.includes(token))
+        const raw = String(req?.query ?? '')
+        const slash = raw.lastIndexOf('/')
+        // Query-PATH drives the listing (directory-descend model, the host
+        // input-trigger `drill` seam — CLAUDE.md 台账「浏览器输入触发源」):
+        //   no '/'            → the COLLAPSED team list (each row drill:true, so
+        //                       Tab / its chevron expands the roster in place);
+        //   '<teamKey>/<tail>' → that team's roster, filtered by <tail> tokens.
+        // Keying off the query shape (not `req.drilled`) makes a Tab-drill and a
+        // manually typed path behave identically. A 13-expert team no longer
+        // floods the default list — that was the complaint this addresses.
+        if (slash >= 0) {
+          const teamKey = raw.slice(0, slash).trim().toLowerCase()
+          const tail = raw.slice(slash + 1).trim().toLowerCase()
+          const tailTokens = tail === '' ? [] : tail.split(/\s+/).filter((x) => x !== '')
+          const entry = menu.teams.find((tm) => String(tm.name).toLowerCase() === teamKey)
+          if (entry === undefined) return []
+          const out = []
           for (const expert of entry.experts) {
             const title = expert.label
             if (title === undefined) continue
-            const titleHit = tokens.every((token) => title.toLowerCase().includes(token))
-            if (!identityHit && !titleHit) continue
-            out.push({
-              name: title,
-              value: title,
-              section: expertSection,
-              ...(entry.displayName === undefined ? {} : { description: entry.displayName }),
-            })
+            if (tailTokens.length > 0 && !tailTokens.every((token) => title.toLowerCase().includes(token))) continue
+            // The breadcrumb (header) already states the team, so expert rows
+            // carry no `section`/`description` — matching the host reference
+            // source's drilled-directory rows. `name` holds the Chinese persona
+            // title (shown, and the pre-step claim key); the id rides in value.
+            out.push({ name: title, value: JSON.stringify({ k: 'e', team: entry.name, title }) })
           }
+          return out
+        }
+        // Collapsed team list. `name` = Chinese display name (shown); `value`
+        // JSON-encodes the kebab id (whole-team dispatch claim key) and the drill
+        // mention '@<id>/'. `drill:true` makes the host render a chevron + a
+        // <kbd>Tab</kbd> hint and route Tab to onPick(action:'drill').
+        const query = raw.trim().toLowerCase()
+        const tokens = query === '' ? [] : query.split(/\s+/).filter((x) => x !== '')
+        const teamSection = t('panel.tabTeams')
+        const out = []
+        for (const entry of menu.teams) {
+          if (tokens.length > 0 && !tokens.every((token) => entry.search.includes(token))) continue
+          out.push({
+            name: entry.displayName ?? entry.label ?? entry.name,
+            value: JSON.stringify({ k: 't', team: entry.name, mention: '@' + entry.name + '/' }),
+            section: teamSection,
+            drill: true,
+          })
         }
         return out
+      },
+      /**
+       * Breadcrumb pinned above the drilled roster (host `header` seam): a
+       * clickable root crumb (back to the team list) + the current team
+       * (disabled). Only while a drill is active AND the query holds a path —
+       * mirroring the host reference source's crumbsFor. pickCrumb routes the
+       * root crumb through onPick(action:'drill'), which resets the query to '@'.
+       */
+      header(_session, req) {
+        if (req?.drilled !== true) return undefined
+        const raw = String(req?.query ?? '')
+        const slash = raw.lastIndexOf('/')
+        if (slash < 0) return undefined
+        const teamKey = raw.slice(0, slash).trim()
+        const menu = menuSettled === null ? null : menuSettled.menu
+        const entry = menu === null
+          ? undefined
+          : menu.teams.find((tm) => String(tm.name).toLowerCase() === teamKey.toLowerCase())
+        const teamLabel = entry === undefined ? teamKey : (entry.displayName ?? entry.label ?? entry.name)
+        return [
+          { label: t('panel.tabTeams'), value: JSON.stringify({ k: 'root', mention: '@' }) },
+          { label: teamLabel, value: JSON.stringify({ k: 't', team: teamKey, mention: '@' + teamKey + '/' }), current: true },
+        ]
       },
       warm() {
         freshMenu().catch(() => {})
@@ -1767,10 +1799,22 @@ window.__ModuleLoader__.load({
           menuListeners.delete(listener)
         }
       },
-      onPick({ candidate }) {
-        // Plain-text pick mirroring the host slash-menu idiom: the engine's
-        // agent/pre-step owns the actual @<team> claim at send time.
-        return { text: '@' + (candidate.value ?? candidate.name) + ' ' }
+      onPick({ candidate, action }) {
+        const parsed = parseValue(candidate?.value)
+        if (action === 'drill') {
+          // Drill keeps the menu OPEN and refines the query in place: the root
+          // crumb resets to '@' (team list), a team row/crumb descends to
+          // '@<id>/'. `continue:true` is the host's drill signal (no trailing
+          // space — the caret stays right after the path so typing filters it).
+          const mention = parsed !== null && typeof parsed.mention === 'string' ? parsed.mention : '@'
+          return { text: mention, continue: true }
+        }
+        // Settling pick (Enter / click / space): insert the plain-text mention
+        // the engine's agent/pre-step claims — the kebab team id for whole-team
+        // dispatch, the persona title for a single expert.
+        if (parsed !== null && parsed.k === 't' && typeof parsed.team === 'string') return { text: '@' + parsed.team + ' ' }
+        if (parsed !== null && parsed.k === 'e' && typeof parsed.title === 'string') return { text: '@' + parsed.title + ' ' }
+        return { text: '@' + (candidate?.value ?? candidate?.name ?? '') + ' ' }
       },
     }
 

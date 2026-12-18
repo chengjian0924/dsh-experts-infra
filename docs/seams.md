@@ -358,6 +358,48 @@
 - 与 M5-1 热更新的联动经 10s TTL 自然生效（watcher 失效不通知 client 缓存，
   最多 10s 陈旧窗口；`plugin-manager/changed` 级失效事件未接，记为后续项）。
 
+### S10b `@` 菜单 Tab-drill（团队就地展开，2026-12-18 实证）
+
+**结论：宿主 input-trigger 菜单原生支持「按 Tab 就地展开」的目录下降语义，
+本插件据此把 `@` 菜单改为「默认只列专家团行、Tab/点 chevron 展开该团花名册」，
+取代早先自造的「输入团队身份名下钻」方案（用户 m04537 否决：「应该是按 tab 键就能展开」）。**
+
+- 取证：`@electron/asar` 未打包、`ELECTRON_RUN_AS_NODE` require('fs') 取不到
+  asar → 手撕 header 解析器（offset4=uint32 headerPickleSize、jsonStart=首个
+  '{' 花括号配平、baseOffset=8+headerPickleSize，walk files 树按 size+offset 抽
+  字节）抽 `@deepseek-ai/dsh-client-ui-input-trigger` 的
+  `src/types.ts`/`src/client/controller.ts`/`src/client/MenuView.tsx` +
+  `dsh-client-ui-reference/src/client/index.ts` 实码核对。
+- 契约（详见 CLAUDE.md 台账「浏览器输入触发源」行）：候选加 `drill?:boolean`
+  （types.ts:40-73 JSDoc：「Tab or the row's chevron refines the query in place
+  (directory descent) instead of resolving the candidate」）。controller.ts
+  `arbitrate` 的 `tab` 分支（:298-312）命中 `item.drill===true` →
+  `pick(src,index,'drill')` 返 'consumed'（菜单留开）；`settle`（:585-616）末
+  `this.drilled = action==='drill'`，故候选/crumb 的 drill 态跨 typing 存活、
+  关菜单即清。MenuView.tsx:192-213 对 `drill===true` 行尾渲染 chevron +
+  `<kbd>Tab</kbd>` 提示，chevron mousedown 同走 drill 路径。`header?(session,
+  {query,quoted,drilled})`（types.ts:83-115/171-335）出面包屑，`pickCrumb`
+  （controller.ts:234-242）把 crumb 点选也路由到 action:'drill'；crumb 形态
+  `{label,value:string,current?:boolean}`，current:true 渲染为不可点末位。
+- drill 的 PickOutcome 返 `{text:'@<path>/', continue:true}`：`continue:true`
+  是经 `'slash/input-insert-text'` 透传（input.ts:85-89/165）的「保持菜单开 +
+  就地细化 query」信号（区别于 settling 的无 continue 关菜单）。参考宿主
+  `dsh-client-ui-reference` 目录下降同源惯用法：directory 候选 name 加尾 `/`、
+  `value:JSON.stringify({kind:'file',fileKind,mention})`、`drill:true`，onPick
+  drill 分支返 `{text:value.mention, continue:true}`，crumbsFor 判
+  `drilled && query.lastIndexOf('/')>=0`。
+- 本插件落地（client.js mention source）：listing 改由 **query 路径**驱动——
+  无 `/` → 折叠的团队行（每条 `drill:true`，`value={k:'t',team,mention:'@<id>/'}`，
+  name=中文 displayName）；`<teamKey>/<tail>` → 该团花名册（按 tail token 过 title，
+  `value={k:'e',team,title}`，无 section/description，靠面包屑表态包含）。onPick 按
+  `action` 分流：drill→`{text:mention,continue:true}`（root crumb mention='@' 回团队
+  列表、团队 mention='@<id>/' 下钻）；settling→团队插 `@<id> `（整团派遣）、专家插
+  `@<title> `（单人），与 pre-step 认领键一致。`header()` 在 drilled 且 query 含 `/`
+  时出 `[根(可点), 团队(current)]` 面包屑。
+- 行为差异（有意）：折叠后**团队级列表不再按成员名跨团队浮专家**——找某人须先 Tab
+  进其团队再敲标题（目录下降模型，宿主 reference 同此性质）。`value` 是 opaque pick
+  payload，改 JSON 编码不破 onPick（candidate 原样透传回 onPick，S10 已证）。
+
 ## 14. M7-2a 接点核查（S11，会话输入栏专家按钮 2026-12-17 实证）
 
 **结论：session 槽位标准属性 + DocumentPortal + InputActions 插入惯用法成立。按钮把
@@ -532,3 +574,28 @@ onSelect/onClose 行为、side/portal/align 常量；原语以 marker 桩替换�
 - teamEdits 的卡片文本走 config.js 的 manifest 同源校验
   （MAX_CARD_BYTES/CARD_FENCE_PATTERN 自 manifest.js 导出，单一事实源），
   编辑后的卡片与文件卡片遵循完全相同的规则。
+
+## 17. M9b 接点核查（S14，宿主 Modal 原语弹层尺寸 2026-12-18 实证）
+
+- 接点：`@deepseek-ai/dsh-client-ui-primitives` 的 `Modal`（`dsh.client.external`
+  单例，S12 同源）。用户报告团队详情弹层「展示框太小」——根因是宿主卡片壳默认
+  `width:min(380px,100%)`（Modal.module.css `.dialog`），正文列宽=壳宽−48px 侧衬
+  （CSS 注释「Description and body share the 332px content column」）。
+- `ModalBaseProps`（Modal.tsx 实码）：`{open, onClose, title, closeLabel, description?,
+  children?, footer?, className?, contentClassName?, headless?, backdropBlur?, tone?,
+  shortcutModal?, onKeyDownCapture?}`。两条尺寸通道：
+  - `className` → `clsx(css.dialog, !headless && tone==='warning' && css.warning, className)`
+    落卡片壳。我们用它加宽：`.dsh-experts-modal{width:min(920px,100%);max-height:100%}`。
+    `max-height:100%` 是 CSS 注释钦定的封顶惯用法（"consumers cap growth with
+    max-height: 100%, never their own viewport calc"）——`.root` padding box 已含
+    `max(24px, --dsh-frame-overlay-top) 24px` 避让，勿自算 vh。
+  - `contentClassName` → 落 `.content`（`clsx(css.content, contentClassName)`）。注意
+    `.content` 包住 header+description+body 整体，滚动时标题一并滚出——宿主即此设计
+    （JSDoc："optional class for a scrollable content region"）。我们在此层加
+    `max-height:74vh;overflow:auto;min-height:0`。
+- headless 模式（children 直接进卡片、无默认头/体）与本面板无关，仅记录存在。
+- 用法落点：client.js renderDetailModal / renderEditModal 传 `className: 'dsh-experts-modal'`；
+  确认弹窗（短文本）保持宿主 380px 默认宽不动。
+- 取证方式：ELECTRON_RUN_AS_NODE 读 app.asar 内
+  `dsh/node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/Modal.tsx` +
+  `Modal.module.css`（注意包在 `app.asar/dsh/node_modules` 下，非 app.asar 顶层）。

@@ -102,6 +102,11 @@ test('GET answers one menu entry per team with coordinator label and lexicon', a
   assert.ok(team.search.includes('测试用最小团队'), team.search)
   assert.ok(team.search.includes('务虚汇报与方案评审'), team.search)
   assert.ok(team.search.includes('演示工程师'), team.search)
+  // Composer-button roster: coordinator pinned first, card title as label.
+  assert.deepEqual(team.experts, [
+    { id: 'lead', coordinator: true, label: '演示负责人' },
+    { id: 'coder', label: '演示工程师' },
+  ])
 
   // buildLexicon output, longest term first: every discoverable mention term
   // is offered for draft decoration.
@@ -134,6 +139,29 @@ test('GET omits label when the coordinator card declares no persona title', asyn
   assert.equal(team.name, 'demo-team')
   assert.equal('label' in team, false, 'label is optional and omitted without a card title')
   assert.ok(team.search.includes('demo-team') && !team.search.includes('undefined'), team.search)
+  assert.deepEqual(team.experts, [{ id: 'lead', coordinator: true }])
+})
+
+test('GET pins the coordinator first in the experts roster regardless of manifest order', async (t) => {
+  const root = await tempDir()
+  t.after(() => cleanup(root))
+  const { hostCtx, routes } = fakeWebServer()
+  const reordered = {
+    ...menuCandidate(),
+    metadata: {
+      ...menuCandidate().metadata,
+      expertRoster: [
+        { id: 'coder', role: 'specialist', card: '# 专家：coder（演示工程师）\n\n人设：演示。\n' },
+        { id: 'lead', role: 'coordinator', card: '# 专家：lead（演示负责人）\n\n人设：演示。\n' },
+      ],
+    },
+  }
+  registerMentionMenuRoute(hostCtx, { resolved: testConfig(), discover: async () => [reordered] })
+
+  const payload = await bodyOf(await routes[0].resource(request({ method: 'GET' })))
+  assert.deepEqual(payload.teams[0].experts.map((expert) => expert.id), ['lead', 'coder'])
+  assert.equal(payload.teams[0].experts[0].coordinator, true)
+  assert.equal('coordinator' in payload.teams[0].experts[1], false)
 })
 
 test('config aliases and extra terms extend the menu lexicon', async (t) => {

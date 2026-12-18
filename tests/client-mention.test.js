@@ -41,6 +41,14 @@ const reactShim = {
   useState: () => [null, () => {}],
 }
 
+// The client factory also requires the host UI primitives (dsh.client
+// external, seam S12); the mention path never renders them, markers suffice.
+const primitivesShim = {
+  Menu: function MenuStub() {},
+  IconAgentsOutlineMedium: function IconAgentsOutlineMediumStub() {},
+  IconChevronDownOutlineRegular: function IconChevronDownOutlineRegularStub() {},
+}
+
 /** Fresh module instance (cache state included) per call. */
 async function freshClientModule() {
   capturedEntry = null
@@ -50,6 +58,7 @@ async function freshClientModule() {
   assert.equal(capturedEntry.id, 'dsh-experts')
   return capturedEntry.factory((name) => {
     if (name === 'react') return reactShim
+    if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return primitivesShim
     throw new Error(`unexpected require: ${name}`)
   })
 }
@@ -136,7 +145,8 @@ test('client module declares the inputTriggers inject and registers an @ source'
   const source = registered[0]
   assert.equal(source.trigger, '@')
   assert.equal(source.name, 'dsh-experts')
-  assert.equal(source.order, 40)
+  // -1 pins the group above the host reference (0) and plugin (1) '@' sources.
+  assert.equal(source.order, -1)
   assert.equal(typeof source.candidates, 'function')
   assert.equal(typeof source.onPick, 'function')
   assert.equal(typeof source.warm, 'function')
@@ -157,8 +167,10 @@ test('candidates fetch the mention-menu route and return entries unfiltered', as
   const candidates = await registered[0].candidates(null, {})
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url, MENTION_MENU_URL)
+  // Rows show only the Chinese title in `name` (no label → no alias twin);
+  // the team id rides in `value` as the pick payload.
   assert.deepEqual(candidates, [
-    { name: 'demo-team', label: '演示负责人', description: '测试用最小团队' },
+    { name: '演示负责人', value: 'demo-team' },
   ])
 })
 
@@ -219,7 +231,7 @@ test('a malformed payload is treated as a failed fetch, defensive per-entry', as
     ],
     lexicon: ['demo-team', '', 42],
   }
-  assert.deepEqual(await source.candidates(null, {}), [{ name: 'demo-team', description: 'd' }])
+  assert.deepEqual(await source.candidates(null, {}), [{ name: 'demo-team', value: 'demo-team' }])
   assert.deepEqual(source.lexicon(), ['demo-team'])
 })
 
@@ -236,8 +248,11 @@ test('an aborted request short-circuits without touching the route', async (t) =
 test('onPick inserts the plain-text mention the pre-step claims', async () => {
   const mod = await freshClientModule()
   const { registered } = applyClient(mod)
-  const outcome = registered[0].onPick({ candidate: { name: 'demo-team' } })
+  // value is the opaque pick payload; name only backs it up when absent.
+  const outcome = registered[0].onPick({ candidate: { name: '演示负责人', value: 'demo-team' } })
   assert.deepEqual(outcome, { text: '@demo-team ' })
+  const fallback = registered[0].onPick({ candidate: { name: 'demo-team' } })
+  assert.deepEqual(fallback, { text: '@demo-team ' })
 })
 
 test('lexicon stays undefined until the first successful fetch, then mirrors the payload', async (t) => {

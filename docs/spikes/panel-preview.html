@@ -426,8 +426,18 @@
     root.textContent = ''
 
     const api = def.factory((id) => {
-      if (id !== 'react') throw new Error('preview: 未预期的 require ' + id)
-      return React
+      if (id === 'react') return React
+      // Host UI primitives (dsh.client.external): the panel preview never
+      // mounts the composer Menu, but the factory requires the module up
+      // front — marker stubs keep the import alive.
+      if (id === '@deepseek-ai/dsh-client-ui-primitives/client') {
+        return {
+          Menu: function MenuPreviewStub() { return createElement('div', null, 'preview: Menu stub') },
+          IconAgentsOutlineMedium: function IconAgentsPreviewStub() { return null },
+          IconChevronDownOutlineRegular: function IconChevronPreviewStub() { return null },
+        }
+      }
+      throw new Error('preview: 未预期的 require ' + id)
     })
 
     let dicts = null

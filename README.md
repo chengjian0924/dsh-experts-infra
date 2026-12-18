@@ -240,6 +240,16 @@ v0.1 之前改团队必须重载插件。现在插件监听内置 `teams/` 根�
 - **失败语义**：路由 500/不可达时当次菜单静默为空（下次键入 `@` 重试），响亮失败由同一路由的专家面板承担；这是该客户端唯一故意静默的失败面。
 - **测试**：`tests/mentionmenu.test.js` 锁路由载荷形状与 M1 词典一致性；`tests/client-mention.test.js` 在 Node 里以 ModuleLoader/fetch/假宿主 ctx 桩直接驱动 `client.js` 的提及 source（注册形状、分词过滤、TTL 单飞、静默失败恢复、坏载荷防御、aborted 短路、onPick 文本、lexicon 生命周期、订阅通知、warm 预取）。
 
+## M7-2a：会话框「专家」按钮（client.js 输入栏槽位）
+
+在输入框工具行左侧注册一个紧凑「专家」按钮，点击弹出团队/专家挑选菜单——不想手打 `@` 前缀时的图形入口：
+
+- **槽位**：`conversation.input.left`（宿主 session 槽，自动注入 `inputActions` 等标准属性；接点实证见 docs/seams.md §14 S11）。GUI 无会话输入栏时按钮自动缺席，侧栏面板与 `@` 菜单不受影响。
+- **菜单**：宿主 UI 原语 `Menu`（`@deepseek-ai/dsh-client-ui-primitives`，接点实证见 docs/seams.md §15 S12）——组件只持有 open 状态、行数据与选中行为，定位（portal 进 body + CSS anchor positioning 向上展开）、键盘走查、外点/Escape 关闭、焦点管理全部由原语负责，与宿主其余菜单一致。数据复用 M7-2 路由与同一 10s TTL 缓存，团队行 + 其下专家行两级列表（coordinator 徽章、人设头衔 label、首字母头像）；受控搜索分词过滤、加载/错误（可重试）/空态齐备。花名册只有 coordinator（如内置 njcb 团队）时折叠专家行只留团队行——单独的 coordinator 行与团队选择无派遣差别；有 specialist 的团队仍完整列出（点名 lead 与整团是真实区别）。
+- **选中行为**：经 `inputActions.insertText` 插入 `@<团队> ` 或 `@<团队>/<专家> ` 纯文本（VoiceInput 同款 span CAS 惯用法：插入时草稿恰好变化或正在提交会失败，此时在 Menu footer 钉一条「重试插入」）；认领仍由 M1 `@专家` 检测在发送时完成，语义与 M7-2 完全一致。
+- **载荷**：mention-menu 路由 `teams[]` 新增 `experts:[{id, coordinator?, label?}]`（coordinator 恒排首位），`@` 下拉 source 不消费该字段。
+- **测试**：`tests/composerbutton.test.js` 以迷你 React shim（createElement + hooks + 依赖比较的 useEffect）在 Node 里驱动真实组件，以 Menu 桥接桩断言组件侧行为（注册形状/开合/行数据/footer 冲突重试/受控搜索/加载失败重试/无 experts 降级/external 声明双向锁定）；原语内部键盘/外点行为不重测（属原语测试面）。
+
 ## 团队格式
 
 ```

@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+- 会话框专家菜单折叠单 coordinator 团队的专家行：花名册只有 coordinator
+  （如内置 njcb-digital-banking，负责人即 lead 本人、不参与评分派遣）时，
+  菜单只保留团队行——单独的 coordinator 行与团队选择无派遣差别，徒增
+  「两个专家」的误解；有 specialist 的团队行为不变（点名 lead 与整团仍是
+  真实区别）。团队行同时去掉 `@<团队名>` 提及码预览，只显示团队名
+  （提及文本在选中时才插入）。规则落在 client.js composerRows/composerItem
+  （呈现层决策，引擎载荷不动），测试 +1 例（折叠 + 按 coordinator id 搜索
+  仍出团队行），全量 296 例 + guard 13 例全绿。
+
+- M7-2b 专家按钮下拉迁移到宿主 Menu 原语（S12）：`client.js` 的
+  ExpertsComposerButton 不再手写 fixed 定位/document portal/键盘接管/外点
+  mousedown 监听（约 200 行浮层代码删除），下拉整体换成宿主
+  `@deepseek-ai/dsh-client-ui-primitives` 的 `Menu`——组件只持有 open 状态、
+  行数据（团队行+专家行/coordinator 徽章/首字母头像/加载、空、错误标签行）
+  与行为：`onSelect`（span-CAS 插入失败时把「重试插入」钉进 Menu `footer`）、
+  `onClose`、受控 `search`（owner 分词过滤）。浮层职责（portal 进 body + CSS
+  anchor positioning、键盘走查、外点/Escape 关闭、焦点管理）全部由原语负责，
+  与宿主其余菜单行为一致。`package.json` 新增
+  `dsh.client.external = ['@deepseek-ai/dsh-client-ui-primitives/client']`，按钮
+  图标换宿主 sprite 图标（`IconAgentsOutlineMedium`/`IconChevronDownOutlineRegular`
+  ，随主题 currentColor）。测试重写：tests/composerbutton.test.js 以 Menu 桥
+  接桩驱动真实组件（注册形状/开合/行数据/footer 冲突重试/受控搜索/加载失败
+  重试/无 experts 降级/external 声明与 require 双向锁定，13 例），不再重测
+  原语内部键盘/外点行为；tests/client-mention.test.js 的 ModuleLoader 桩补
+  primitives 出口。全量 295 例 + guard 13 例全绿；接点核查记入 docs/seams.md
+  §15 S12（CLAUDE.md 台账同步）。
+
+- M7-2a 会话框「专家」按钮（S11）：`client.js` 在 `conversation.input.left` 槽位注册
+  紧凑按钮（宿主 session 槽自动注入 `inputActions`/`useDocumentPortal` 标准属性，
+  GUI 无输入栏时静默缺席），点击弹出经宿主 DocumentPortal 挂到 body 的固定定位菜单
+  ——团队行 + 其下专家行（coordinator 徽章、人设头衔 label、首行高亮），搜索分词
+  过滤、↑/↓/Enter/Esc 键盘导航（焦点在菜单内才接管方向键与回车，Escape 恒关闭）、
+  菜单外点击关闭、加载/错误（可重试重载）/空态；数据复用 mention-menu 路由与
+  10s TTL 缓存。选中经 `inputActions.insertText(text, captureInsertion())` 插入
+  `@<团队> ` 或 `@<团队>/<专家> ` 纯文本（VoiceInput 同款 span-CAS 惯用法；插入
+  失败显示冲突提示可重试）。路由载荷 `teams[]` 新增
+  `experts:[{id, coordinator?, label?}]`（coordinator 恒首位，'@' 下拉不消费）。
+  测试 +13 例（tests/composerbutton.test.js 迷你 React shim 渲染真实组件：注册
+  形状/开合/行序/团队与专家挑选/冲突重试/过滤/键盘/失败重试/外点关闭，+
+  mentionmenu 乱序拍首用例），全量 294 例全绿；接点核查记入 docs/seams.md §14 S11
+  （含 asar 读取方法修正）。
 - M7-2 `@` 提及菜单（P3）：输入框键入 `@` 时宿主下拉框追加「dsh-experts」分组——
   新增 `GET /api/dsh-experts/mention-menu` 路由（与面板共用 `registerApiRoute` 骨架，
   载荷 `{teams:[{name,label,description,search}],lexicon}` 由 src/mention.js 同源纯函数

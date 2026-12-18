@@ -18,10 +18,14 @@
  * (card grid + drill-down detail); all styling re-expressed with host theme
  * tokens per the dsh-doc client-module rules.
  *
- * Rules honored (docs/seams.md M7-1/S10 台账): host theme tokens only
+ * Rules honored (docs/seams.md M7-1/S10/S12 台账): host theme tokens only
  * (--dsw-alias-*), every visible string through ctx.locale (zh/en inline),
- * effects owned by apply with disposers, no host client-package imports, no
- * DOM outside this component, fetch failure surfaces loudly with retry.
+ * effects owned by apply with disposers, no DOM outside this component, fetch
+ * failure surfaces loudly with retry. One verified host client-package
+ * import — the primitives Menu (declared in package.json dsh.client.external
+ * so the module graph materializes it first; seam S12) — carries the
+ * composer dropdown's portal, anchor positioning, keyboard walk and
+ * outside-click dismissal.
  * The composer '@' team menu (inputTriggers source below) is the one
  * deliberate exception to loud failure: the panel already owns error
  * reporting for the same route, so a failed menu fetch just yields an empty
@@ -35,6 +39,12 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const { createElement: h, Fragment, useEffect, useRef, useState } = React
+    // Host dropdown primitive — the package.json dsh.client.external entry
+    // makes the module graph arrive this package before this factory runs
+    // (seam S12); icons inherit currentColor from the ui-theme sprite.
+    const {
+      Menu, IconAgentsOutlineMedium, IconChevronDownOutlineRegular,
+    } = require('@deepseek-ai/dsh-client-ui-primitives/client')
 
     const NS = 'dsh-experts'
     const API_URL = '/api/dsh-experts/teams'
@@ -81,6 +91,15 @@ window.__ModuleLoader__.load({
       'detail.when': '条件',
       'detail.priority': '优先级',
       'detail.invoke': '在会话中 @提及团队名，或输入技能名 {skill} 即可派遣本团队。',
+      'composer.label': '专家',
+      'composer.title': '选择专家团队，插入 @ 提及',
+      'composer.searchPlaceholder': '搜索团队或专家…',
+      'composer.loading': '正在加载菜单…',
+      'composer.empty': '没有匹配的团队或专家',
+      'composer.errorDetail': '菜单加载失败：{reason}',
+      'composer.retryLoad': '重试',
+      'composer.insertFailed': '未能插入：草稿已变化或正在提交',
+      'composer.retryInsert': '重试插入',
       'lang.zh': '中文',
       'lang.en': 'English',
     }
@@ -125,6 +144,15 @@ window.__ModuleLoader__.load({
       'detail.when': 'When',
       'detail.priority': 'Priority',
       'detail.invoke': 'Mention the team name in the conversation, or type the skill name {skill} to dispatch it.',
+      'composer.label': 'Experts',
+      'composer.title': 'Pick an expert team and insert an @ mention',
+      'composer.searchPlaceholder': 'Search teams or experts…',
+      'composer.loading': 'Loading menu…',
+      'composer.empty': 'No matching team or expert',
+      'composer.errorDetail': 'Menu failed to load: {reason}',
+      'composer.retryLoad': 'Retry',
+      'composer.insertFailed': 'Could not insert: draft changed or submitting',
+      'composer.retryInsert': 'Retry insert',
       'lang.zh': 'Chinese',
       'lang.en': 'English',
     }
@@ -224,6 +252,38 @@ window.__ModuleLoader__.load({
     const ERROR_TEXT = { color: 'var(--dsw-alias-state-error-primary)', margin: '0 0 10px' }
     const WARN_TEXT = { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 13, margin: '0 0 12px' }
 
+    // ---------- composer expert chip (M7-2b, conversation.input.left seam S11) ----------
+    // Trigger mirrors the host permission-select chip idiom (height 28,
+    // radius-sm, transparent background, hover fill, focus ring); the
+    // dropdown is the host primitives Menu (seam S12), which owns portal
+    // placement, keyboard walk, and outside-click dismissal — no local
+    // positioning, key handling, or portal code exists here.
+    const COMPOSER_CHIP = {
+      display: 'inline-flex', alignItems: 'center', gap: 4, height: 28,
+      padding: '0 6px 0 12px', border: 'none', borderRadius: 'var(--dsw-radius-sm)',
+      background: 'transparent', color: 'var(--dsw-alias-label-secondary)',
+      fontFamily: 'inherit', fontSize: 13, lineHeight: '20px', fontWeight: 500,
+      cursor: 'pointer', whiteSpace: 'nowrap', maxWidth: 180,
+    }
+    const COMPOSER_CHIP_LABEL = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }
+    const ITEM_LINE = { display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }
+    const ITEM_NAME = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+    const ITEM_CODE = { fontFamily: MONO_FONT, fontSize: 11.5, color: 'var(--dsw-alias-label-secondary)' }
+    const ITEM_CHIP = {
+      ...CHIP, flexShrink: 0, color: 'var(--dsw-alias-brand-primary)',
+      borderColor: 'var(--dsw-alias-brand-primary)',
+    }
+    const ITEM_LABEL = {
+      color: 'var(--dsw-alias-label-secondary)', minWidth: 0,
+      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+    }
+    const ITEM_AVATAR = {
+      width: 16, height: 16, borderRadius: 999, flexShrink: 0, display: 'inline-flex',
+      alignItems: 'center', justifyContent: 'center', fontSize: 8.5, fontWeight: 600,
+      background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)',
+      border: '1px solid var(--dsw-alias-border-l1)',
+    }
+
     // ---------- namespaced CSS (hover/focus/clamp/animation only) ----------
     const CSS = [
       '@keyframes dsh-experts-pulse{0%,100%{opacity:.45}50%{opacity:1}}',
@@ -237,6 +297,10 @@ window.__ModuleLoader__.load({
       '.dsh-experts-input input::placeholder{color:var(--dsw-alias-label-secondary)}',
       '.dsh-experts-btn:focus-visible,.dsh-experts-link:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
       '.dsh-experts-roster > .dsh-experts-row:first-child{border-top:none;margin-top:0;padding-top:0}',
+      '.dsh-experts-chip:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+      '.dsh-experts-chip:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));outline:none}',
+      '.dsh-experts-chip .dsh-experts-chevron{display:inline-flex;transition:transform .15s ease;color:var(--dsw-alias-label-caption)}',
+      '.dsh-experts-chip[aria-expanded="true"] .dsh-experts-chevron{transform:rotate(180deg)}',
     ].join('\n')
 
     // ---------- glyphs ----------
@@ -768,11 +832,25 @@ window.__ModuleLoader__.load({
           const teams = []
           for (const entry of data.teams) {
             if (entry === null || typeof entry !== 'object' || typeof entry.name !== 'string' || entry.name === '') continue
+            // Roster for the composer button menu; absent on older payloads
+            // (the '@' dropdown source ignores it either way).
+            const experts = []
+            if (Array.isArray(entry.experts)) {
+              for (const expert of entry.experts) {
+                if (expert === null || typeof expert !== 'object' || typeof expert.id !== 'string' || expert.id === '') continue
+                experts.push({
+                  id: expert.id,
+                  coordinator: expert.coordinator === true,
+                  label: typeof expert.label === 'string' && expert.label !== '' ? expert.label : undefined,
+                })
+              }
+            }
             teams.push({
               name: entry.name,
               label: typeof entry.label === 'string' && entry.label !== '' ? entry.label : undefined,
               description: typeof entry.description === 'string' ? entry.description : undefined,
               search: String(entry.search ?? '').toLowerCase(),
+              experts,
             })
           }
           const lexicon = data.lexicon.filter((term) => typeof term === 'string' && term !== '')
@@ -798,7 +876,10 @@ window.__ModuleLoader__.load({
     const mentionSource = {
       trigger: '@',
       name: 'dsh-experts',
-      order: 40,
+      // S10 order semantics: ascending, lower = higher in the list (default 0).
+      // -1 seats the experts group above the host's reference (0) and plugin (1)
+      // '@' sources, per the user's request to pin dsh-experts at the top.
+      order: -1,
       async candidates(_session, req) {
         if (req?.signal?.aborted === true) return []
         let menu
@@ -815,10 +896,15 @@ window.__ModuleLoader__.load({
           ? menu.teams
           : menu.teams.filter((entry) => tokens.every((token) => entry.search.includes(token)))
         return visible.map((entry) => {
-          const item = { name: entry.name }
-          if (entry.label !== undefined) item.label = entry.label
-          if (entry.description !== undefined) item.description = entry.description
-          return item
+          // Row shows ONLY the Chinese coordinator title: host MenuView
+          // renders `label ?? name` as the primary line and appends a small
+          // alias twin only when label is set and differs from name — so the
+          // label stays absent and the title rides in `name`. The team id
+          // rides in `value`, the opaque pick payload the pipeline "hands
+          // straight back on pick" (input-trigger types.ts), keeping the
+          // inserted mention the pre-step claim key. `label`/`description`
+          // stay in the server payload for the panel and the composer button.
+          return { name: entry.label ?? entry.name, value: entry.name }
         })
       },
       warm() {
@@ -836,8 +922,213 @@ window.__ModuleLoader__.load({
       onPick({ candidate }) {
         // Plain-text pick mirroring the host slash-menu idiom: the engine's
         // agent/pre-step owns the actual @<team> claim at send time.
-        return { text: '@' + candidate.name + ' ' }
+        return { text: '@' + (candidate.value ?? candidate.name) + ' ' }
       },
+    }
+
+    // ---------- composer expert button (M7-2a, conversation.input.left seam S11) ----------
+
+    /**
+     * Flattened pick rows: each matching team row followed by its expert rows.
+     * A roster with no specialists (coordinator only, like the bundled njcb
+     * team) collapses to just the team row — the lone expert row would
+     * duplicate the team pick with no dispatch distinction (the coordinator
+     * is the lead itself and never a dispatched specialist). The coordinator
+     * expert row still shows for rosters that have specialists, where naming
+     * the lead vs the whole team is a real distinction.
+     */
+    function composerRows(menu, query) {
+      const text = String(query ?? '').trim().toLowerCase()
+      const tokens = text === '' ? [] : text.split(/\s+/).filter((token) => token !== '')
+      const rows = []
+      for (const team of menu.teams) {
+        const roster = team.experts ?? []
+        const hasSpecialists = roster.some((expert) => expert.coordinator !== true)
+        const teamMatch = tokens.length === 0 || tokens.every((token) => team.search.includes(token))
+        const experts = hasSpecialists
+          ? roster.filter((expert) => {
+            if (tokens.length === 0) return true
+            const haystack = `${expert.id} ${expert.label ?? ''}`.toLowerCase()
+            return tokens.every((token) => haystack.includes(token))
+          })
+          : []
+        if (!teamMatch && experts.length === 0) continue
+        rows.push({ kind: 'team', team })
+        for (const expert of experts) rows.push({ kind: 'expert', team, expert })
+      }
+      return rows
+    }
+
+    /** Insert text for a row — the exact token the M1 pre-step claims at send time. */
+    function composerPickText(row) {
+      return row.kind === 'team' ? `@${row.team.name} ` : `@${row.team.name}/${row.expert.id} `
+    }
+
+    /** Stable row id — the Menu item id handleSelect resolves back to a row. */
+    function composerRowId(row) {
+      return row.kind === 'team' ? `team:${row.team.name}` : `expert:${row.team.name}/${row.expert.id}`
+    }
+
+    const RETRY_LOAD_ID = 'dsh-experts:retry-load'
+    const RETRY_INSERT_ID = 'dsh-experts:retry-insert'
+
+    /** One Menu data row for a pick row: leading glyph, single-line label. */
+    function composerItem(row) {
+      if (row.kind === 'team') {
+        return {
+          id: composerRowId(row),
+          icon: h(TeamGlyph, { size: 16 }),
+          // Team label only — the mention code is inserted on pick, no need
+          // to preview the raw team id in the row.
+          label: h('span', { style: ITEM_LINE },
+            h('span', { style: ITEM_NAME }, row.team.label ?? row.team.name),
+          ),
+        }
+      }
+      return {
+        id: composerRowId(row),
+        icon: h('span', { style: ITEM_AVATAR }, initialsOf(row.expert.id)),
+        label: h('span', { style: ITEM_LINE },
+          h('code', { style: ITEM_CODE }, row.expert.id),
+          row.expert.coordinator === true ? h('span', { style: ITEM_CHIP }, t('panel.coordinator')) : null,
+          row.expert.label !== undefined ? h('span', { style: ITEM_LABEL }, row.expert.label) : null,
+        ),
+      }
+    }
+
+    /**
+     * Chip trigger + dropdown for the composer tool row. The host injects
+     * the session standard props; only `inputActions` is consumed. The
+     * dropdown is the host primitives Menu (seam S12): it portals the list
+     * into document.body with CSS anchor positioning, walks rows with the
+     * arrow keys, focuses its controlled search field, and closes on
+     * outside click or Escape. This component owns open state, item data
+     * and what a pick does — the plain-text span-CAS insertion (VoiceInput
+     * precedent) whose token the agent/pre-step claims at send time, the
+     * same contract as the '@' dropdown.
+     */
+    function ExpertsComposerButton({ inputActions }) {
+      const [open, setOpen] = useState(false)
+      const [query, setQuery] = useState('')
+      const [menu, setMenu] = useState(null)
+      const [loadError, setLoadError] = useState(null)
+      const [reloadKey, setReloadKey] = useState(0)
+      const [pending, setPending] = useState('')
+
+      function close() {
+        setOpen(false)
+        setQuery('')
+        setPending('')
+      }
+
+      function insertMention(text) {
+        if (inputActions === null || inputActions === undefined) return false
+        if (typeof inputActions.insertText !== 'function') return false
+        if (typeof inputActions.captureInsertion !== 'function') return false
+        return inputActions.insertText(text, inputActions.captureInsertion())
+      }
+
+      function handlePick(row) {
+        const text = composerPickText(row)
+        if (insertMention(text)) {
+          close()
+          return
+        }
+        // Span CAS lost (draft changed mid-pick or submission locked the
+        // editor): keep the text and offer an explicit retry in the footer.
+        setPending(text)
+      }
+
+      function handleSelect(id) {
+        if (id === RETRY_LOAD_ID) {
+          setLoadError(null)
+          setReloadKey((key) => key + 1)
+          return
+        }
+        if (id === RETRY_INSERT_ID) {
+          if (insertMention(pending)) close()
+          return
+        }
+        const row = rows.find((candidate) => composerRowId(candidate) === id)
+        if (row !== undefined) handlePick(row)
+      }
+
+      // Menu data while open: module-level single-flight fetch + TTL cache,
+      // same source the '@' dropdown and the panel read.
+      useEffect(() => {
+        if (open !== true) return undefined
+        let cancelled = false
+        setLoadError(null)
+        freshMenu().then(
+          (loaded) => {
+            if (!cancelled) setMenu(loaded)
+          },
+          (error) => {
+            if (!cancelled) {
+              setMenu(null)
+              setLoadError(String(error?.message ?? 'request failed'))
+            }
+          },
+        )
+        return () => {
+          cancelled = true
+        }
+      }, [open, reloadKey])
+
+      const rows = menu === null ? [] : composerRows(menu, query)
+
+      let items
+      if (loadError !== null) {
+        items = [
+          { type: 'label', id: 'dsh-experts:load-error', text: tfmt('composer.errorDetail', { reason: loadError }) },
+          { id: RETRY_LOAD_ID, label: t('composer.retryLoad') },
+        ]
+      } else if (menu === null) {
+        items = [{ type: 'label', id: 'dsh-experts:loading', text: t('composer.loading') }]
+      } else if (rows.length === 0) {
+        items = [{ type: 'label', id: 'dsh-experts:empty', text: t('composer.empty') }]
+      } else {
+        items = rows.map(composerItem)
+      }
+
+      // Pinned retry row for a lost span CAS: visible while rows scroll.
+      const footer = pending === '' ? undefined : [
+        { type: 'label', id: 'dsh-experts:insert-conflict', text: t('composer.insertFailed') },
+        { id: RETRY_INSERT_ID, label: t('composer.retryInsert') },
+      ]
+
+      const anchor = h('button', {
+        type: 'button',
+        className: 'dsh-experts-chip',
+        style: COMPOSER_CHIP,
+        'aria-haspopup': 'menu',
+        'aria-expanded': open === true,
+        title: t('composer.title'),
+        onClick: () => setOpen((wasOpen) => !wasOpen),
+      },
+        h(IconAgentsOutlineMedium, { size: 16 }),
+        h('span', { style: COMPOSER_CHIP_LABEL }, t('composer.label')),
+        h(IconChevronDownOutlineRegular, { size: 16, className: 'dsh-experts-chevron' }),
+      )
+
+      return h(Menu, {
+        open: open === true,
+        anchor,
+        items,
+        footer,
+        onSelect: handleSelect,
+        onClose: close,
+        side: 'top',
+        portal: true,
+        align: 'start',
+        search: {
+          label: t('composer.searchPlaceholder'),
+          value: query,
+          onChange: (value) => {
+            setQuery(String(value ?? ''))
+          },
+        },
+      })
     }
 
     return {
@@ -859,6 +1150,18 @@ window.__ModuleLoader__.load({
           const off = ctx.slots.register(
             { name: 'sidebar.panellist', id: NS, order: 40, label: () => t('panel.title'), locale: NS },
             SidebarIcon,
+          )
+          return typeof off === 'function' ? off : () => {}
+        })
+        // Composer tool-row expert chip (conversation.input.left): the host
+        // primitives Menu renders the dropdown; the mention itself stays a
+        // plain-text span-CAS insert through the session standard props,
+        // claimed by the M1 pre-step at send time — same contract as the
+        // '@' dropdown source.
+        ctx.slots.inject('conversation.input.left', () => {
+          const off = ctx.slots.register(
+            { name: 'conversation.input.left', id: NS, order: 40, label: () => t('composer.label'), locale: NS },
+            ExpertsComposerButton,
           )
           return typeof off === 'function' ? off : () => {}
         })

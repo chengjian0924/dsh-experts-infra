@@ -310,10 +310,16 @@
 - `InputTriggerServiceContract`（dsh-client-ui-input-trigger `src/client/contract.ts:12-25`）：
   `registerSource(src) -> () => void`，同 trigger 内重名 source 抛错。
 - `InputTriggerSource`（同包 `src/types.ts:160-242`）：`trigger:'@'`、`name:'dsh-experts'`
-  （菜单分组名，与宿主既有 @ 引用菜单共存按分组追加）、`order:40`、
+  （菜单分组名，与宿主既有 @ 引用菜单共存按分组追加）、`order:-1`、
   `candidates(session, req{query,signal,...}) -> Promise<InputTriggerCandidate[]>`
   （candidate 字段 name/label?/description?，types.ts:49-73）、`onPick(pick) -> PickOutcome`、
   可选 `warm`/`lexicon`/`subscribeLexicon`。
+- order 语义（2026-12-17 实证追加，应用户要求置顶分组）：宿主 `src/client/service.ts:103`
+  按 `(a.order ?? 0) - (b.order ?? 0)` 升序排序，`src/types.ts:164-165` 注释明示
+  「Menu group display order (lower = higher in the list; default 0)」；宿主自带 '@'
+  source 实值：reference 无 order（=0，dsh-client-ui-reference `src/client/index.ts:94-97`）、
+  plugin `order:1`（dsh-client-ui-plugin-manager `src/client/plugin-reference.ts:47-49`）。
+  本插件取 `-1` 使 dsh-experts 分组排在两者之上、位于下拉最上方。
 - `PickOutcome`（dsh-client-ui-conversation `src/client/contract/input.ts:58-63`）：
   `{text: string}` 纯文本插入，经 scoped 事件 `'slash/input-insert-text'`
   （input.ts:85-89/165）替换 trigger token span——选中后落在输入框的是
@@ -325,6 +331,17 @@
   载荷只含菜单字段且带配置别名镜像的 lexicon，客户端保持「哑缓存 + 过滤」
   （10s TTL 单飞缓存、`warm()` 预取、`req.signal.aborted` 短路、查询按空格分词
   全 token 命中 `search`）。
+- 菜单行报 `{name: 中文人设卡标题, value: team id}`、不报 label/description
+  （2026-12-17 应用户要求「只显示中文名称，不要小字 id」）：宿主 MenuView.tsx:186-190
+  渲染 `label ?? name` 主行，且**仅在 label 存在且 ≠name 时**追加 12px 灰阶
+  `itemAlias` 小签——label 缺席时行内就只有 name 本身。因此中文名称直接放
+  `name`、label 恒不报；team id 放 `value`（InputTriggerCandidate
+  「Opaque source-owned pick payload」，InputTriggerCrumb 文档明示管道把 value
+  「hands it straight back on pick」，controller.ts:219/586-590 实证 candidate
+  原样透传），onPick 插 `@<value> `，插入词条仍是 pre-step 认领键。无 label 的
+  团队回退 `name=id`。查询过滤走服务端 `search` haystack（含 id 与中文），
+  打 `@njcb` 仍能命中中文名称行。`label`/`description` 留在服务端载荷供面板
+  与输入栏专家按钮消费，不因菜单瘦身而丢信息。
 - 失败语义（本插件唯一故意静默的失败面）：fetch/形状校验失败 → `candidates`
   返回 `[]`（当次按键菜单空、下次 `@` 重试；`warm` 同样吞错）。依据：宿主契约上
   `candidates` 抛错会炸掉宿主菜单组件，该 catch 是接点契约要求而非违反红线 2；
@@ -339,3 +356,98 @@
   到位后通知宿主重扫草案做词条装饰）。
 - 与 M5-1 热更新的联动经 10s TTL 自然生效（watcher 失效不通知 client 缓存，
   最多 10s 陈旧窗口；`plugin-manager/changed` 级失效事件未接，记为后续项）。
+
+## 14. M7-2a 接点核查（S11，会话输入栏专家按钮 2026-12-17 实证）
+
+**结论：session 槽位标准属性 + DocumentPortal + InputActions 插入惯用法成立。按钮把
+选中的团队/专家词条以纯文本放进输入框，M1 pre-step 仍是唯一认领方。**
+
+**Host 侧（mention-menu 路由，src/web.js）**
+
+- `serializeMentionMenu` 的 `teams[]` 新增 `experts:[{id, coordinator?, label?}]`：
+  coordinator 恒排首位（与 manifest 声明顺序无关），`label` 复用同源 CARD_TITLE
+  提取；`'@'` 下拉 source 不消费该字段，两个客户端消费同一载荷，不会漂移。
+
+**Client 侧（client.js ExpertsComposerButton）**
+
+- 槽位接点：`ctx.slots.inject('conversation.input.left', …)` +
+  `ctx.slots.register({name, id, order, label, locale}, Component)`——
+  dsh-cordis-client-runner `src/client/slot-catalog.ts:1898-1962`（kind list、
+  scope session、registerOptions `{id, order, label}`；槽 summary 明示 fixed
+  浮层必须 portal 到 document body）。
+- 标准注入属性（dsh-client-ui-conversation `src/client/contract/slots.ts:409-425`
+  SessionStandardProps）：本组件只消费 `inputActions` 与 `useDocumentPortal`
+  （`sessionId`/`useConversation`/`useInput` 未用）。宿主无会话输入栏时不挂载该槽，
+  按钮静默缺席——是缺席不是失败，侧栏面板与 `@` 菜单不受影响。
+- InputActions（dsh-client-ui-conversation `src/client/contract/input.ts:277-306`）：
+  `captureInsertion(): TokenSpan` + `insertText(text, span): boolean`。span CAS
+  失败（草稿变化/提交锁）返回 false 而非抛错——组件保留待插入文本并给出
+  「重试插入」提示（dsh-experimental-client-ui-voice-input `VoiceInput.tsx:151/162/196`
+  同款惯用法）。
+- 下拉浮层实现（2026-12-17 M7-2b 起）：手写 fixed 定位/portal/键盘接管全部移除，
+  改用宿主 UI 原语 `Menu`（见 §15 S12）——组件只持有 open 状态、行数据与
+  onSelect/onClose 行为，定位、层级、键盘走查、外点/Escape 关闭全部由原语负责。
+
+**已知上限（v1 按钮）**
+
+- 插入是纯文本 span-CAS 插入，不是 reference chip（InputActions 不暴露引用插入；
+  那是 SessionInput 会话服务路径，另立项）。
+- 光标落在词中间时 M1 词边界判定可能不认领该词条（与 VoiceInput 相同语义）。
+- 菜单数据沿用 10s TTL 缓存（与面板、'@' 菜单一致的热更新窗口）。
+- 浮层层级/裁切/键盘语义由宿主 Menu 原语负责（portal 进 document.body +
+  CSS anchor positioning）；若与宿主其他浮层打架，调整交给原语层，本组件不再
+  自管 z-index。
+
+**核查方法修正（asar）**：宿主 app 为单文件 asar 包，宿主进程外的普通
+grep/find 对包内路径静默落空（本仓库早前对 asar 内源码的个别「无结果」结论
+源于此）。宿主内路径经 Electron 透明 fs 读取——
+`ELECTRON_RUN_AS_NODE=1 '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness' -e '<fs 脚本>' <包内路径>`
+可在 Node 语义下打印源码行号；本节引用行号均以此法复核。
+
+## 15. M7-2b 接点核查（S12，宿主 UI 原语 Menu/图标 2026-12-17 实证）
+
+**结论：宿主 `@deepseek-ai/dsh-client-ui-primitives` 的 `./client` 出口可用作
+`dsh.client.external`；其 `Menu` 原语承接专家按钮下拉的全部浮层职责。组件不再
+手写定位/portal/键盘，浮层行为与宿主其余菜单一致。**
+
+**包与出口（装机版 `@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.2`，app.asar 内）**
+
+- `package.json` exports：`'./client' = {types: './lib/types/client/index.d.ts',
+  default: './lib/client.js'}`；`lib/client.js` 为编译产物（~1.65MB），已验证
+  导出 `Menu`、`IconAgentsOutlineMedium`、`IconChevronDownOutlineRegular`。
+- 客户端接线：本包 `package.json` 的
+  `dsh.client.external = ['@deepseek-ai/dsh-client-ui-primitives/client']`，
+  工厂 `require('@deepseek-ai/dsh-client-ui-primitives/client')` 取宿主单例
+  （与 `require('react')` 同机制，零重复安装）。
+
+**Menu 契约（`src/client/menu/Menu.tsx` JSDoc + 实现）**
+
+- 浮层职责（原语侧）：Tab 在列表内定居焦点行；Escape/Shift+Tab 关闭并把焦点
+  还给 anchor 首个 button（选中行同样）；`onClose` 触发 = 外点、激活其他
+  aria-haspopup 弹层、Escape、焦点移入 iframe 的 window blur。
+- `portal: true`：列表渲染进 document.body，CSS anchor positioning 跟随缩放
+  （可能超视觉视口）；用于祖先 overflow 会裁切内联列表的场合——本组件
+  传 `side:'top', portal:true, align:'start'`（输入栏上方展开）。
+- `items`：数据行 `{id, icon?, label}`（icon/label 为 React 节点）与
+  `{type:'label', id, text}` 静态标签行；`footer` 为钉在滚动区下方的 readonly
+  `MenuEntry[]`（hairline 分隔，滚动保持可见）——span-CAS 冲突的「重试插入」
+  钉在这里。
+- `search`：受控字段 `{label, value, onChange}`——owner 负责过滤 items，原语
+  负责 open 时聚焦、Enter 激活首个可用结果、清除钮。
+- `anchor`：触发元素（原语包一层 anchor wrapper 原位渲染）；本组件传
+  chip button，`aria-haspopup='menu'` + `aria-expanded` 反映 open。
+
+**图标（`src/client/icons/`）**
+
+- `productIcon(glyph, weight)` 返回 `({size = 默认, className}) => <svg …
+  data-icon={symbolId} aria-hidden><use href="#dsw-icon-<glyph>-<weight>"/></svg>`；
+  引用 ui-theme 维护的文档级 sprite，继承 currentColor（跟随主题明暗）。
+- `IconAgentsOutlineMedium`（按钮首图标）、`IconChevronDownOutlineRegular`
+  （按钮尾箭头）均已验证存在；IconProps = `{size?, className?}`。
+
+**测试策略**：tests/composerbutton.test.js 不重测原语内部的键盘/外点行为（那是
+原语的职责与它自己的测试面），只驱动本组件与 Menu 的桥——anchor chip、items
+数据（行序/coordinator 徽章/首字母头像）、footer 冲突重试、受控 search、
+onSelect/onClose 行为、side/portal/align 常量；原语以 marker 桩替换（真原语
+是编译产物，Node 侧不可渲染）。`package.json` external 声明与工厂 require 的
+一致性由测试双向锁定（漏声明 → require 名漂移即红）。

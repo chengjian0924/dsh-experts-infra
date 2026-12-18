@@ -226,7 +226,10 @@ function serializeTeams(resolved, candidates, complete) {
  * payload and an always-present engine lexicon term; `label` is the
  * coordinator persona card title (`# 专家：lead（演示负责人）` → `演示负责人`)
  * via the same CARD_TITLE extraction the pre-step lexicon uses; `search` is a
- * precomputed lowercase haystack. The lexicon mirrors buildLexicon output —
+ * precomputed lowercase haystack. `experts` is the pick roster for the
+ * composer expert button (coordinator pinned first, entries
+ * `{id, coordinator?, label?}`) and is ignored by the '@' dropdown source.
+ * The lexicon mirrors buildLexicon output —
  * including config aliases/extra terms — so draft decoration matches the
  * terms the host actually claims.
  */
@@ -250,7 +253,13 @@ function serializeMentionMenu(resolved, candidates, complete) {
   }
 
   const teams = pairs.map(({ candidate, definition }) => {
-    const coordinator = definition.experts.find((expert) => expert.id === candidate.metadata.coordinator)
+    const coordinatorId = candidate.metadata.coordinator
+    const coordinator = definition.experts.find((expert) => expert.id === coordinatorId)
+    // Composer-button roster: coordinator pinned first, manifest order after.
+    const roster = [
+      ...definition.experts.filter((expert) => expert.id === coordinatorId),
+      ...definition.experts.filter((expert) => expert.id !== coordinatorId),
+    ]
     const haystack = [
       definition.skillName,
       definition.team,
@@ -264,6 +273,11 @@ function serializeMentionMenu(resolved, candidates, complete) {
       ...(coordinator?.cardTitle === undefined ? {} : { label: coordinator.cardTitle }),
       description: candidate.description,
       search: haystack.join(' ').toLowerCase(),
+      experts: roster.map((expert) => ({
+        id: expert.id,
+        ...(expert.id === coordinatorId ? { coordinator: true } : {}),
+        ...(expert.cardTitle === undefined ? {} : { label: expert.cardTitle }),
+      })),
     }
   })
 

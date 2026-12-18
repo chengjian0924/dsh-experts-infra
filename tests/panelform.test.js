@@ -615,7 +615,17 @@ test('expert dialog: edit-expert opens bio above, this expert only below', async
   assert.equal(modals(tree).length, 1, 'exactly one dialog opens')
   const texts = collectTexts(modals(tree)[0]).join('\n')
   assert.ok(texts.includes('expert.bio'), 'profile section missing')
-  assert.ok(texts.includes('expert.settings'), 'settings section missing')
+  // 2026-12-18 redesign: the 该专家配置 heading and the technical hint line
+  // were deleted; the persona label stays, the section carries the card glyph.
+  assert.ok(!texts.includes('expert.settings'), 'settings heading removed')
+  assert.ok(!texts.includes('edit.expertCardHint'), 'technical hint line removed')
+  assert.ok(texts.includes('edit.expertCard'), 'persona label missing')
+  // The shim does not expand function components, so assert the avatar disc
+  // (span with the 50% round border) that wraps ExpertGlyph.
+  assert.ok(
+    findNodes(modals(tree)[0], (n) => n.type === 'span' && n.props.style?.borderRadius === '50%').length >= 1,
+    'colored avatar disc missing',
+  )
   assert.ok(texts.includes('数字银行管理部'), 'team chip missing')
   assert.ok(texts.includes('panel.specialist'), 'role chip missing')
   assert.ok(texts.includes('writes the demo'), 'persona excerpt missing')

@@ -109,7 +109,6 @@ window.__ModuleLoader__.load({
       'expert.edit': '编辑专家',
       'expert.editTitle': '编辑专家：{name}',
       'expert.bio': '简介',
-      'expert.settings': '该专家配置',
       'expert.roster': '团队成员（人设卡请切到「专家」页逐位编辑）',
       'modal.close': '关闭',
       'detail.disabledExperts': '已停用专家',
@@ -122,7 +121,6 @@ window.__ModuleLoader__.load({
       'edit.description': '团队描述（单行）',
       'edit.whenToUse': '适用场景 whenToUse（单行）',
       'edit.expertCard': '{name} 人设卡',
-      'edit.expertCardHint': '完整人设卡 markdown，≤32768 字节，不得含 4 连反引号开头的行。',
       'edit.save': '保存',
       'edit.saving': '保存中…',
       'edit.cancel': '取消',
@@ -212,7 +210,6 @@ window.__ModuleLoader__.load({
       'expert.edit': 'Edit expert',
       'expert.editTitle': 'Edit expert: {name}',
       'expert.bio': 'Profile',
-      'expert.settings': 'Settings for this expert',
       'expert.roster': 'Team members (persona cards are edited one by one on the Experts tab)',
       'modal.close': 'Close',
       'detail.disabledExperts': 'Disabled experts',
@@ -225,7 +222,6 @@ window.__ModuleLoader__.load({
       'edit.description': 'Team description (single line)',
       'edit.whenToUse': 'When to use (single line)',
       'edit.expertCard': '{name} persona card',
-      'edit.expertCardHint': 'Full persona-card markdown, ≤32768 bytes, no lines starting with 4+ backticks.',
       'edit.save': 'Save',
       'edit.saving': 'Saving…',
       'edit.cancel': 'Cancel',
@@ -1150,6 +1146,7 @@ window.__ModuleLoader__.load({
      *  rest of the roster. Save writes one {id, card} merged into the team's
      *  teamEdits entry via upsertExpertEdit. */
     function renderExpertEditModal(draft, error, opts) {
+      const glyph = EXPERT_ICONS[draft.expertId] ?? FALLBACK_ICON
       return h(Modal, {
         open: true,
         onClose: opts.onCancel,
@@ -1163,30 +1160,53 @@ window.__ModuleLoader__.load({
             opts.saving === true ? t('edit.saving') : t('edit.save')),
         ),
       },
+        // 简介区：彩色头像（与专家卡同款 glyph 底盘）+ 名字 + 状态 chips，
+        // 2026-12-18 用户「删掉该专家配置标题与提示行，重新排版美化，复用卡片图标」。
         h('h3', { style: SECTION_HEAD }, t('expert.bio')),
-        h('div', { style: CHIP_ROW },
-          h('span', { style: CHIP }, draft.teamName),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, marginTop: 10 } },
           h('span', {
-            style: draft.isLead
-              ? { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' }
-              : CHIP,
-          }, draft.isLead ? t('panel.coordinator') : t('panel.specialist')),
-          draft.modelHint === undefined ? null : h('span', { style: CHIP }, `${t('panel.modelHint')}: ${draft.modelHint}`),
-          draft.disabled === true ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
+            style: {
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              width: 46, height: 46, borderRadius: '50%', flexShrink: 0,
+              background: `${glyph.color}1F`,
+              ...(draft.isLead
+                ? { border: `1.5px solid ${glyph.color}` }
+                : { border: `1px solid ${glyph.color}55` }),
+            },
+            'aria-hidden': 'true',
+          }, h(ExpertGlyph, { expertId: draft.expertId, size: 24 })),
+          h('div', { style: { flex: 1, minWidth: 0 } },
+            h('div', { style: { fontWeight: 600, fontSize: 16, wordBreak: 'break-word' } }, draft.title),
+            h('div', { style: { display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' } },
+              h('span', { style: CHIP }, draft.teamName),
+              h('span', {
+                style: draft.isLead
+                  ? { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' }
+                  : CHIP,
+              }, draft.isLead ? t('panel.coordinator') : t('panel.specialist')),
+              draft.modelHint === undefined ? null : h('span', { style: CHIP }, `${t('panel.modelHint')}: ${draft.modelHint}`),
+              draft.disabled === true ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
+            ),
+          ),
         ),
         h('p', {
-          style: { ...MUTED, margin: '10px 0 0', fontSize: 13, lineHeight: 1.7, wordBreak: 'break-word', minHeight: 0 },
+          style: { ...MUTED, margin: '12px 0 0', fontSize: 13, lineHeight: 1.7, wordBreak: 'break-word', minHeight: 0 },
           title: draft.origCard,
         }, personaExcerpt(draft.card || draft.origCard, 600)),
-        h('h3', { style: SECTION_HEAD }, t('expert.settings')),
-        h('label', { style: FIELD_LABEL }, tfmt('edit.expertCard', { name: draft.title })),
+        h('div', { style: { height: 1, background: 'var(--dsw-alias-border-l1)', margin: '18px 0 0' } }),
+        h('label', { style: { ...FIELD_LABEL, display: 'flex', alignItems: 'center', gap: 7 } },
+          h('span', {
+            'aria-hidden': 'true',
+            style: { width: 8, height: 8, borderRadius: '50%', background: glyph.color, flexShrink: 0 },
+          }),
+          tfmt('edit.expertCard', { name: draft.title }),
+        ),
         h('textarea', {
-          className: 'dsh-experts-textarea', style: TEXTAREA, rows: 10,
+          className: 'dsh-experts-textarea', style: TEXTAREA, rows: 12,
           value: draft.card,
           onChange: (event) => opts.onCard(event.target.value),
           'aria-label': tfmt('expert.editTitle', { name: draft.title }),
         }),
-        h('p', { style: { ...MUTED, fontSize: 11.5, margin: '4px 0 0' } }, t('edit.expertCardHint')),
         error === null || error === undefined ? null : h('p', { style: FIELD_ERROR }, t(error)),
       )
     }

@@ -12,6 +12,10 @@
   修复旧整组覆盖会丢同队其他专家已存编辑的隐患。词典 zh/en 各 +5 键。
   测试 `tests/panelform.test.js`：专家弹窗 2 例（分区/单人范围/不变保存零写入/合并保留同侪），
   校验门（cardFence/cardBytes）迁至专家弹窗路径，全量 368 绿。
+  同日 follow-up（用户截图圈红）：专家弹窗删「该专家配置」标题与
+  `edit.expertCardHint` 技术提示行（词典 zh/en 各 −2 键），重排版为彩色头像 hero
+  （46px 圆盘复用 `ExpertGlyph` 同款配色底盘，lead 1.5px 实边）+ 名字/chips 同行、
+  简介段、分隔线、色点人设卡标签、textarea 10→12 行；校验错误显示保留原位。
 - M10 知识库采集（方案 B 落地，2026-12-18 用户拍板「选B方案…每周五统一上传，不含C」）：
   `src/config.js` 新增 5 键（`collectorEnabled` 默认 false 且要求 `wikiSink=mnemon` 否则 fail loud、
   `kbMemoryStore` 默认 `kb-digest`、`collectorStatePath` 默认 `<dshHome>/experts/collector/kb-state.json`

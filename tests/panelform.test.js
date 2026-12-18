@@ -779,15 +779,19 @@ test('detail modal: hero badge + footer is edit/close only (reset retired)', asy
   assert.equal(buttonByLabel(modal.props.footer, 'team.edit') !== undefined, true)
   assert.equal(buttonByLabel(modal.props.footer, 'modal.close') !== undefined, true)
   assert.equal(buttons(modal.props.footer).length, 2, 'no reset affordance left in the footer')
-  // Hero: the shared gradient team mark leads the body, carrying the full
-  // description (Modal description prop retired) with whenToUse under it.
-  assert.equal(modal.props.description, undefined, 'description moved into the hero panel')
-  const first = Array.isArray(modal.children) ? modal.children[0] : modal.children
-  assert.equal(findNodes(first, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 1,
-    'team badge renders at the top of the detail dialog')
-  const heroTexts = collectTexts(first).join('\n')
-  assert.ok(heroTexts.includes('Demo team for panel tests'), 'hero carries the description')
-  assert.ok(heroTexts.includes('Use for demos'), 'hero carries the whenToUse line')
+  // m03636: the badge row is the only addition — it leads the body; the
+  // description / chips / italic whenToUse / count lines keep their original
+  // order and styling (description renders as a body paragraph now, since
+  // nothing may sit above the Modal description prop).
+  assert.equal(modal.props.description, undefined, 'description moved into the body')
+  const [badgeRow, descP] = modal.children
+  assert.equal(findNodes(badgeRow, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 1,
+    'team badge row leads the detail dialog')
+  assert.equal(findNodes(modal.children[2], (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 0,
+    'chips row carries no second badge')
+  assert.ok(collectTexts(descP).join('') === 'Demo team for panel tests', 'description paragraph follows the badge')
+  const bodyTexts = collectTexts(modal).join('\n')
+  assert.ok(bodyTexts.includes('Use for demos'), 'whenToUse line stays under the chips')
 
   openTeamDetail(tree, 'legacy-team')
   tree = panel.tree

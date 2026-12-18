@@ -60,6 +60,12 @@
   适用场景行，Modal 裸 `description` prop 退场。
   `tests/panelform.test.js`：reset 流程用例删除，详情用例改为断言 footer 仅
   edit+close、hero 徽章与描述位置，全量 368 绿。
+  同日七次 follow-up（用户截图圈红，推翻上条的 hero 面板方案）：详情弹窗红框内
+  容一律不动——描述段、chips 行、斜体适用场景、专家计数行恢复原有顺序与样式
+  （描述从 Modal `description` prop 改为正文首段，以便其上方还能放东西），
+  唯一新增是正文最上方一枚 44px `TeamBadgeMark` 图标行；`INTRO_PANEL`
+  样式常量退回编辑弹窗专用。测试断言同步（徽章行居首、chips 行无第二枚徽章、
+  描述段紧随其后），全量 368 绿。
 - M10 知识库采集（方案 B 落地，2026-12-18 用户拍板「选B方案…每周五统一上传，不含C」）：
   `src/config.js` 新增 5 键（`collectorEnabled` 默认 false 且要求 `wikiSink=mnemon` 否则 fail loud、
   `kbMemoryStore` 默认 `kb-digest`、`collectorStatePath` 默认 `<dshHome>/experts/collector/kb-state.json`

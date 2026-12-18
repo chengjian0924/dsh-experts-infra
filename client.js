@@ -470,8 +470,7 @@ window.__ModuleLoader__.load({
       border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
       background: 'var(--dsw-alias-bg-layer-1)', padding: '10px 12px',
     }
-    // Intro panel: shared by the edit dialog and (2026-12-19 m03568) the team
-    // detail dialog hero — badge + text in one bordered card.
+    // Intro panel (edit dialog): badge + read-only description in one card.
     const INTRO_PANEL = {
       display: 'flex', gap: 12, alignItems: 'flex-start', boxSizing: 'border-box',
       border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 12,
@@ -1038,21 +1037,12 @@ window.__ModuleLoader__.load({
           h(Button, { variant: 'ghost', onClick: opts.onClose }, t('modal.close')),
         ),
       },
-        // Hero (2026-12-19 用户 m03568: 详情弹窗上方加专家团图标、美化): the
-        // same intro-panel language as the edit dialog — gradient team mark
-        // leading the full description, whenToUse as the italic line under it.
-        h('div', { style: { ...INTRO_PANEL, margin: '0 0 6px' } },
-          h(TeamBadgeMark, { size: 44 }),
-          h('div', { style: { flex: 1, minWidth: 0 } },
-            team.description === undefined || team.description === ''
-              ? h('p', { style: { ...MUTED, margin: 0, fontSize: 13, lineHeight: 1.65 } }, t('edit.introEmpty'))
-              : h('p', { style: { margin: 0, fontSize: 13.5, lineHeight: 1.7, wordBreak: 'break-word' } },
-                team.description),
-            team.whenToUse === undefined || team.whenToUse === '' ? null
-              : h('p', { style: { ...MUTED, margin: '8px 0 0', fontStyle: 'italic', fontSize: 12.5, lineHeight: 1.6 } },
-                team.whenToUse),
-          ),
-        ),
+        // m03636 定稿:红框内容一律不动,只在最上方加一枚专家团图标——描述、
+        // chips、斜体适用场景、专家计数行保持原结构原样式。
+        h('div', { style: { display: 'flex', margin: '0 0 12px' } }, h(TeamBadgeMark, { size: 44 })),
+        team.description === undefined || team.description === '' ? null
+          : h('p', { style: { margin: 0, fontSize: 13.5, lineHeight: 1.7, wordBreak: 'break-word' } },
+            team.description),
         h('div', { style: CHIP_ROW },
           h('span', { style: CHIP }, `${t('panel.workflow')}: ${team.workflow ?? '?'}`),
           team.skillName === undefined ? null : h('span', { style: CHIP }, `${t('detail.skill')}: ${team.skillName}`),
@@ -1065,6 +1055,8 @@ window.__ModuleLoader__.load({
           team.edited === true ? h('span', { style: EDITED_CHIP }, t('team.edited')) : null,
           team.disabled === true ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
         ),
+        team.whenToUse === undefined || team.whenToUse === '' ? null
+          : h('p', { style: { ...MUTED, margin: '10px 0 0', fontStyle: 'italic' } }, team.whenToUse),
         h('p', { style: { ...MUTED, margin: '10px 0 0', fontSize: 12.5 } },
           `${experts.length} ${t('panel.expertCount')}`
           + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')

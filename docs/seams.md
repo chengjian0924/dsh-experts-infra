@@ -62,7 +62,7 @@
 
 ## 6. 运行时冒烟清单（R1–R4 全部闭环，2026-12-15）
 
-- [x] **R1 已闭环（M1 端到端冒烟）**：外部 bundle 装载路径（`dsh plugin add link:<repo-checkout>` + bundles 列表，全局 dsh 0.3.0-rc.1 headless profile）实测 `apply(ctx)` 拿到完整 runtime context：`ctx.on('agent/pre-step')` 挂载生效——会话日志出现 `source.kind=agent-inject` 注入消息（system-reminder 指令 + 8.4KB 技能全文），模型 reasoning 原样引用注入文本并真实启动 `subagent/descriptor label=njcb-digital-banking lead`（mode=continuable）。词典两条触发路径各验证一次：人设卡括注头衔（@数字银行管理部负责人）与 mentionAliases 词条（@数字银行管理部专家）。证据：`tests/fixtures/e2e/m1-mention-bundle.json`。
+- [x] **R1 已闭环（M1 端到端冒烟）**：外部 bundle 装载路径（`dsh plugin add link:<repo-checkout>` + bundles 列表，全局 dsh 0.3.0-rc.1 headless profile）实测 `apply(ctx)` 拿到完整 runtime context：`ctx.on('agent/pre-step')` 挂载生效——会话日志出现 `source.kind=agent-inject` 注入消息（system-reminder 指令 + 8.4KB 技能全文），模型 reasoning 原样引用注入文本并真实启动 `subagent/descriptor label=njcb-digital-banking lead`（mode=continuable）。词典两条触发路径各验证一次：人设卡括注头衔（@数字银行管理部负责人，2026-12-18 已随 director 改名更新为「数字银行管理部总经理」，见 CHANGELOG）与 mentionAliases 词条（@数字银行管理部专家）。证据：`tests/fixtures/e2e/m1-mention-bundle.json`。
 - [x] R2：pre-step 注入进入 `user/message` 事件（§8-S1）+ 模型按注入实际行动（R1 端到端）。
 - [x] R3：`subagent/start` 可达 `ctx.on`、`session/event` 流含带 turn 的 `turn/end`（§8-S2）；turn 对齐逻辑在 M3 实现内自验。
 - [x] **R4 已闭环（M4 端到端冒烟，2026-12-16）**：m4smoke profile（dsh-base + dsh-tool-web + dsh-headless + 本地 symlink dsh-experts）真实会话：主会话派遣 lead（catalog label 命中协议）→ child 调 `web_search`/`web_fetch` 均被 `tools/pre-execute` deny，错误文本以模型可见形式返回并被如实转述；child 会话日志落 2 条 `plugin:dsh-experts/egress {outcome:denied}`；child 自报告 bash curl 出网成功（印证工具名门控不覆盖 shell 网络的已声明边界）。证据：`tests/fixtures/e2e/m4-egress-e2e.json`。

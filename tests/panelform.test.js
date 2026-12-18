@@ -100,6 +100,7 @@ function ButtonStub() {}
 function SwitchStub() {}
 function InputStub() {}
 function ModalStub() {}
+function IconAgentsOutlineMediumStub() {}
 
 const primitivesStub = {
   Menu: MenuStub,
@@ -107,7 +108,7 @@ const primitivesStub = {
   Switch: SwitchStub,
   Input: InputStub,
   Modal: ModalStub,
-  IconAgentsOutlineMedium: function IconAgentsOutlineMediumStub() {},
+  IconAgentsOutlineMedium: IconAgentsOutlineMediumStub,
   IconChevronDownOutlineRegular: function IconChevronDownOutlineRegularStub() {},
 }
 
@@ -431,6 +432,23 @@ test('writable rows: enable switches, edit buttons, status chips', async (t) => 
   const texts = collectTexts(tree).join('\n')
   assert.ok(texts.includes('team.edited'))
   assert.ok(texts.includes('team.disabled'))
+})
+
+test('team card layout: single badge glyph, edit button in bottom row', async (t) => {
+  const panel = await readyPanel(t)
+  const rows = findNodes(panel.tree, (n) => n.props.className === 'dsh-experts-teamrow')
+  assert.equal(rows.length, 2)
+  for (const row of rows) {
+    assert.equal(findNodes(row, (n) => n.type === IconAgentsOutlineMediumStub).length, 1,
+      'exactly one team badge per card (avatar stack retired)')
+    const [top, footer] = row.children
+    const editIn = (node) => buttons(node).some((b) => collectTexts(b).join('') === 'team.edit')
+    assert.ok(editIn(footer), 'edit team button lives in the bottom row')
+    assert.ok(!editIn(top), 'edit team button gone from the top row')
+    assert.ok(collectTexts(footer).join('').includes('panel.expertCount'), 'expert count sits in the bottom row')
+    assert.equal(switches(top).length, 1, 'enable switch stays in the top row')
+  }
+  assert.ok(collectTexts(rows[0]).includes('数字银行管理部'), 'card is named by its displayName')
 })
 
 // ---------- M9 tabs + expert cards ----------

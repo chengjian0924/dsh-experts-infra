@@ -1,16 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
-  <!-- Three persona cards: the taller middle card with an amber head is the
-       coordinator (lead); the muted side cards are specialists. -->
-  <rect x="2.7" y="9.4" width="9.4" height="21.6" rx="2.4" fill="#6D86B4"/>
-  <rect x="13.3" y="6.6" width="9.4" height="24.4" rx="2.4" fill="#2E5AA7"/>
-  <rect x="23.9" y="9.4" width="9.4" height="21.6" rx="2.4" fill="#6D86B4"/>
-  <circle cx="7.4" cy="15.3" r="2.05" fill="#E9EEF6"/>
-  <circle cx="18" cy="12.5" r="2.05" fill="#F2B864"/>
-  <circle cx="28.6" cy="15.3" r="2.05" fill="#E9EEF6"/>
-  <rect x="4.5" y="19.9" width="5.8" height="2.8" rx="1.4" fill="#E9EEF6"/>
-  <rect x="15.1" y="17.1" width="5.8" height="2.8" rx="1.4" fill="#E9EEF6"/>
-  <rect x="25.7" y="19.9" width="5.8" height="2.8" rx="1.4" fill="#E9EEF6"/>
-  <rect x="4.5" y="24.2" width="3.6" height="2.4" rx="1.2" fill="#E9EEF6" opacity="0.85"/>
-  <rect x="15.1" y="21.4" width="3.6" height="2.4" rx="1.2" fill="#E9EEF6" opacity="0.85"/>
-  <rect x="25.7" y="24.2" width="3.6" height="2.4" rx="1.2" fill="#E9EEF6" opacity="0.85"/>
+  <!-- Three colored busts: the amber lead stands taller in front, blue and
+       violet specialists flank. Same family as the panel TeamGlyph. -->
+  <circle cx="7.6" cy="15.5" r="3.4" fill="#3B82F6"/>
+  <path d="M2.4 31.6v-2.2a5.2 5.2 0 0 1 10.4 0v2.2z" fill="#3B82F6"/>
+  <circle cx="28.4" cy="15.5" r="3.4" fill="#8B5CF6"/>
+  <path d="M23.2 31.6v-2.2a5.2 5.2 0 0 1 10.4 0v2.2z" fill="#8B5CF6"/>
+  <circle cx="18" cy="11.2" r="4.2" fill="#F59E0B"/>
+  <path d="M10.6 31.6v-3.6a7.4 7.4 0 0 1 14.8 0v3.6z" fill="#F59E0B"/>
 </svg>

@@ -404,7 +404,7 @@ window.__ModuleLoader__.load({
       border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
       background: 'var(--dsw-alias-bg-layer-1)', padding: '12px 14px',
     }
-    const TEAM_ROW_META = { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8 }
+    const TEAM_ROW_META = { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }
     const TEXTAREA = {
       display: 'block', width: '100%', boxSizing: 'border-box', margin: '6px 0 0',
       border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8,
@@ -524,7 +524,12 @@ window.__ModuleLoader__.load({
       '.dsh-experts-teamrow{transition:border-color .12s ease,opacity .12s ease}',
       '.dsh-experts-teamrow:hover{border-color:var(--dsw-alias-border-l2)}',
       '.dsh-experts-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-      '.dsh-experts-modal-body{max-height:70vh;overflow:auto}',
+      // Host Modal ships a min(380px,100%) card (Modal.module.css .dialog); the
+      // className prop lands on that shell. Widen detail/edit dialogs so the
+      // 13-expert roster and persona cards breathe; max-height:100% keeps the
+      // card inside the root padding box per the host sizing contract.
+      '.dsh-experts-modal{width:min(920px,100%);max-height:100%}',
+      '.dsh-experts-modal-body{max-height:74vh;overflow:auto;min-height:0}',
     ].join('\n')
 
     // ---------- glyphs ----------
@@ -541,13 +546,20 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** Three stacked persona cards, the middle one brand-highlighted. */
+    /**
+     * Three colored busts — the amber lead stands taller in front, blue and
+     * violet specialists flank. Literal hex per the colored-icon decision
+     * (2026-12-18), same palette family as EXPERT_ICONS.
+     */
     function TeamGlyph({ size = 24 }) {
       const height = Math.round(size * 0.9)
       return h('svg', { viewBox: '0 0 36 32', width: size, height, 'aria-hidden': 'true', style: { flexShrink: 0, display: 'block' } },
-        h('rect', { x: 3, y: 11, width: 9, height: 18, rx: 2, fill: 'var(--dsw-alias-bg-layer-2)', stroke: 'var(--dsw-alias-border-l1)', strokeWidth: 1.5 }),
-        h('rect', { x: 24, y: 11, width: 9, height: 18, rx: 2, fill: 'var(--dsw-alias-bg-layer-2)', stroke: 'var(--dsw-alias-border-l1)', strokeWidth: 1.5 }),
-        h('rect', { x: 13.5, y: 5, width: 9, height: 24, rx: 2, fill: 'var(--dsw-alias-brand-primary)', opacity: 0.92 }),
+        h('circle', { cx: 7.6, cy: 13.5, r: 3.4, fill: '#3b82f6' }),
+        h('path', { d: 'M2.4 29.6v-2.2a5.2 5.2 0 0 1 10.4 0v2.2z', fill: '#3b82f6' }),
+        h('circle', { cx: 28.4, cy: 13.5, r: 3.4, fill: '#8b5cf6' }),
+        h('path', { d: 'M23.2 29.6v-2.2a5.2 5.2 0 0 1 10.4 0v2.2z', fill: '#8b5cf6' }),
+        h('circle', { cx: 18, cy: 9.2, r: 4.2, fill: '#f59e0b' }),
+        h('path', { d: 'M10.6 29.6v-3.6a7.4 7.4 0 0 1 14.8 0v3.6z', fill: '#f59e0b' }),
       )
     }
 
@@ -599,27 +611,23 @@ window.__ModuleLoader__.load({
     }
 
     // ---------- small pieces ----------
-    function AvatarStack({ experts }) {
+    // One badge per team instead of an expert avatar stack: the stack ate ~150px
+    // of the title row and squeezed the name to a vertical sliver (user report
+    // 2026-12-18). Literal hex gradient — alias tokens carry no team palette
+    // (same precedent as EXPERT_ICONS); IconAgentsOutlineMedium is the host
+    // multi-person glyph (seam S12).
+    function renderTeamBadge(experts) {
       const list = Array.isArray(experts) ? experts : []
-      if (list.length === 0) return null
-      const shown = list.slice(0, 5)
-      const rest = list.length - shown.length
-      const base = {
-        width: 24, height: 24, borderRadius: 999, display: 'flex', alignItems: 'center',
-        justifyContent: 'center', fontSize: 10.5, fontWeight: 600, flexShrink: 0,
-        boxSizing: 'border-box', border: '2px solid var(--dsw-alias-bg-layer-1)',
-      }
       const title = list.map((expert) => cardTitle(expert?.card) || expert?.id).filter(Boolean).join(' · ')
-      return h('div', { style: { display: 'flex', alignItems: 'center' }, title },
-        shown.map((expert, index) => h('span', {
-          key: expert?.id ?? index,
-          style: {
-            ...base, ...(index === 0 ? {} : { marginLeft: -6 }),
-            background: `${(EXPERT_ICONS[expert?.id] ?? FALLBACK_ICON).color}33`,
-          },
-        }, h(ExpertGlyph, { expertId: expert?.id, size: 14 }))),
-        rest > 0 ? h('span', { style: { ...base, marginLeft: -6, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)' } }, `+${rest}`) : null,
-      )
+      return h('span', {
+        style: {
+          width: 34, height: 34, borderRadius: 10, flexShrink: 0, boxSizing: 'border-box',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff',
+          background: 'linear-gradient(135deg, #6a7cf5, #22b8cf)',
+        },
+        title: title === '' ? undefined : title,
+        'aria-hidden': 'true',
+      }, h(IconAgentsOutlineMedium, { size: 18 }))
     }
 
     const PRIORITY_COLORS = {
@@ -983,6 +991,7 @@ window.__ModuleLoader__.load({
         title: teamLabel(team),
         closeLabel: t('modal.close'),
         description: typeof team.description === 'string' && team.description !== '' ? team.description : undefined,
+        className: 'dsh-experts-modal',
         contentClassName: 'dsh-experts-modal-body',
         footer: h('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
           team.edited === true && opts.writable
@@ -1050,6 +1059,7 @@ window.__ModuleLoader__.load({
         onClose: opts.onCancel,
         title: tfmt('edit.title', { team: draft.teamId }),
         closeLabel: t('modal.close'),
+        className: 'dsh-experts-modal',
         contentClassName: 'dsh-experts-modal-body',
         footer: h('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
           h(Button, { variant: 'ghost', onClick: opts.onCancel }, t('edit.cancel')),
@@ -1173,60 +1183,60 @@ window.__ModuleLoader__.load({
       const disabled = team.disabled === true
       return h('div', {
         className: 'dsh-experts-teamrow',
-        style: { ...TEAM_ROW, ...(disabled ? { opacity: 0.55 } : {}) },
+        style: { ...TEAM_ROW, flexDirection: 'column', alignItems: 'stretch', gap: 10, ...(disabled ? { opacity: 0.55 } : {}) },
       },
-        h('button', {
-          type: 'button', onClick: opts.onOpen,
-          'aria-label': `${t('card.open')}: ${teamLabel(team)}`,
-          style: {
-            flex: 1, minWidth: 0, display: 'block', textAlign: 'left', cursor: 'pointer',
-            border: 'none', background: 'none', padding: 0, color: 'inherit',
-            fontFamily: 'inherit', fontSize: 'inherit', lineHeight: 'inherit',
+        h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 12 } },
+          h('button', {
+            type: 'button', onClick: opts.onOpen,
+            'aria-label': `${t('card.open')}: ${teamLabel(team)}`,
+            style: {
+              flex: 1, minWidth: 0, display: 'block', textAlign: 'left', cursor: 'pointer',
+              border: 'none', background: 'none', padding: 0, color: 'inherit',
+              fontFamily: 'inherit', fontSize: 'inherit', lineHeight: 'inherit',
+            },
           },
-        },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
-            h(AvatarStack, { experts }),
-            h('span', {
-              style: {
-                flex: 1, minWidth: 0, fontSize: 15, fontWeight: 600,
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              },
-            }, teamLabel(team)),
-            team.edited === true ? h('span', { style: EDITED_CHIP }, t('team.edited')) : null,
-            disabled ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
-            h('span', { style: { ...CHIP, flexShrink: 0 } }, team.workflow ?? '?'),
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+              renderTeamBadge(experts),
+              h('span', {
+                style: {
+                  flex: '0 1 auto', minWidth: 0, fontSize: 15, fontWeight: 600,
+                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                },
+              }, teamLabel(team)),
+              team.edited === true ? h('span', { style: { ...EDITED_CHIP, flexShrink: 0 } }, t('team.edited')) : null,
+              disabled ? h('span', { style: { ...DISABLED_CHIP, flexShrink: 0 } }, t('team.disabled')) : null,
+              h('span', { style: { ...CHIP, flexShrink: 0 } }, team.workflow ?? '?'),
+            ),
+            team.description === undefined || team.description === '' ? null : h('p', {
+              className: 'dsh-experts-clamp2', style: { ...MUTED, margin: '8px 0 0' },
+              title: team.description,
+            }, team.description),
+            team.whenToUse === undefined || team.whenToUse === '' ? null : h('p', {
+              className: 'dsh-experts-clamp1', style: { ...MUTED, margin: '6px 0 0', fontStyle: 'italic' },
+              title: team.whenToUse,
+            }, team.whenToUse),
           ),
-          team.description === undefined || team.description === '' ? null : h('p', {
-            className: 'dsh-experts-clamp2', style: { ...MUTED, margin: '8px 0 0' },
-            title: team.description,
-          }, team.description),
-          team.whenToUse === undefined || team.whenToUse === '' ? null : h('p', {
-            className: 'dsh-experts-clamp1', style: { ...MUTED, margin: '6px 0 0', fontStyle: 'italic' },
-            title: team.whenToUse,
-          }, team.whenToUse),
-          h('div', { style: TEAM_ROW_META },
-            h('span', { style: { ...MUTED, fontSize: 12 } },
-              `${experts.length} ${t('panel.expertCount')}`
-              + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')),
-            matchedExpertNames.length === 0 ? null
-              : matchedExpertNames.map((name) => h('span', {
-                key: name,
-                style: { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' },
-              }, `${t('card.hit')}: ${name}`)),
-          ),
-        ),
-        opts.writable ? h('div', {
-          style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 10, flexShrink: 0 },
-        },
-          h(Switch, {
+          opts.writable ? h('span', { style: { flexShrink: 0, display: 'inline-flex' } }, h(Switch, {
             checked: !disabled,
             onChange: (next) => opts.onToggle(next),
             label: t('team.enabled'),
             title: t('team.disableHint'),
             disabled: opts.busy === true,
-          }),
-          h(Button, { variant: 'ghost', size: 'sm', onClick: opts.onEdit }, t('team.edit')),
-        ) : null,
+          })) : null,
+        ),
+        h('div', { style: TEAM_ROW_META },
+          h('span', { style: { ...MUTED, fontSize: 12 } },
+            `${experts.length} ${t('panel.expertCount')}`
+            + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')),
+          matchedExpertNames.length === 0 ? null
+            : matchedExpertNames.map((name) => h('span', {
+              key: name,
+              style: { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' },
+            }, `${t('card.hit')}: ${name}`)),
+          opts.writable ? h('span', { style: { marginLeft: 'auto', display: 'inline-flex' } }, h(Button, {
+            variant: 'ghost', size: 'sm', onClick: opts.onEdit,
+          }, t('team.edit'))) : null,
+        ),
       )
     }
 

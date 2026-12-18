@@ -68,6 +68,10 @@ window.__ModuleLoader__.load({
       'panel.errorTitle': '团队加载失败',
       'panel.retry': '重试',
       'panel.refresh': '刷新',
+      'filter.label': '状态筛选',
+      'filter.all': '全部专家',
+      'filter.enabled': '已启用',
+      'filter.disabled': '已停用',
       'panel.teamCount': '个团队',
       'panel.expertCount': '位专家',
       'panel.noTeams': '暂未发现任何团队',
@@ -162,6 +166,10 @@ window.__ModuleLoader__.load({
       'panel.errorTitle': 'Failed to load teams',
       'panel.retry': 'Retry',
       'panel.refresh': 'Refresh',
+      'filter.label': 'Status filter',
+      'filter.all': 'All experts',
+      'filter.enabled': 'Enabled',
+      'filter.disabled': 'Disabled',
       'panel.teamCount': 'team(s)',
       'panel.expertCount': 'expert(s)',
       'panel.noTeams': 'No teams discovered',
@@ -688,9 +696,49 @@ window.__ModuleLoader__.load({
     }
 
     /** M9 filter card: the search box plus the refresh action. */
-    function FilterRow({ query, onQuery, onReload, inputRef, busy }) {
+    /** Status filter dropdown right of the search box (host Menu primitive,
+     *  seam S12). Open state lives in ExpertsPanel so the hook order of this
+     *  direct-call component tree stays constant across render phases. */
+    function StatusFilter({ value, open, onToggleOpen, onChange }) {
+      const label = value === 'enabled' ? t('filter.enabled')
+        : value === 'disabled' ? t('filter.disabled')
+        : t('filter.all')
+      const anchor = h('button', {
+        type: 'button', className: 'dsh-experts-btn',
+        style: { ...BUTTON, display: 'inline-flex', alignItems: 'center', gap: 6 },
+        'aria-haspopup': 'menu', 'aria-expanded': open === true,
+        'aria-label': t('filter.label'), title: t('filter.label'),
+        onClick: () => onToggleOpen(),
+      },
+        h('span', null, label),
+        h(IconChevronDownOutlineRegular, { size: 14, className: 'dsh-experts-chevron' }),
+      )
+      return h(Menu, {
+        open: open === true,
+        anchor,
+        onClose: () => onToggleOpen(),
+        onSelect: (id) => {
+          if (id === 'all' || id === 'enabled' || id === 'disabled') onChange(id)
+          onToggleOpen()
+        },
+        items: [
+          { id: 'all', label: t('filter.all') },
+          { id: 'enabled', label: t('filter.enabled') },
+          { id: 'disabled', label: t('filter.disabled') },
+        ],
+        side: 'bottom',
+        align: 'start',
+        portal: true,
+      })
+    }
+
+    function FilterRow({ query, onQuery, onReload, inputRef, busy, statusFilter, statusOpen, onToggleStatusOpen, onStatusFilter }) {
       return h('div', { style: FILTER_ROW },
         SearchBox({ query, onQuery, inputRef }),
+        StatusFilter({
+          value: statusFilter, open: statusOpen,
+          onToggleOpen: onToggleStatusOpen, onChange: onStatusFilter,
+        }),
         h('div', { style: { flex: 1 } }),
         h('button', {
           type: 'button', className: 'dsh-experts-btn', style: BUTTON,
@@ -842,9 +890,15 @@ window.__ModuleLoader__.load({
 
     function renderDisabledRow(entry, opts) {
       const glyph = EXPERT_ICONS[entry.id] ?? FALLBACK_ICON
-      const label = typeof entry.role === 'string' && entry.role !== '' ? entry.role : String(entry.id)
+      // Display layer is Chinese-first (2026-12-18 user ruling): the payload
+      // carries the persona card for disabled entries too; the raw id is the
+      // last-resort fallback for card-less legacy payloads only.
+      const title = cardTitle(entry.card)
+      const label = title !== '' ? title
+        : (typeof entry.role === 'string' && entry.role !== '' ? entry.role : String(entry.id))
+      const excerpt = personaExcerpt(entry.card)
       return h('div', { className: 'dsh-experts-row', style: { ...EXPERT_ROW, opacity: 0.6 } },
-        h('div', { style: { display: 'flex', gap: 10, alignItems: 'center' } },
+        h('div', { style: { display: 'flex', gap: 10, alignItems: 'flex-start' } },
           h('span', {
             style: { ...AVATAR_BASE, background: `${glyph.color}1F`, border: `1px dashed ${glyph.color}55` },
             'aria-hidden': 'true',
@@ -854,6 +908,7 @@ window.__ModuleLoader__.load({
               h('strong', { style: { fontSize: 13.5 } }, label),
               h('span', { style: DISABLED_CHIP }, t('team.disabled')),
             ),
+            excerpt === '' ? null : h('p', { style: { ...MUTED, margin: '6px 0 0' } }, excerpt),
           ),
           opts.writable ? h(Switch, {
             checked: false,
@@ -1061,7 +1116,9 @@ window.__ModuleLoader__.load({
       const teamDisabled = team.disabled === true
       const off = row.disabled === true || teamDisabled
       const name = cardTitle(expert.card) || expert.id
-      const body = row.disabled === true ? String(expert.role ?? '') : personaExcerpt(expert.card)
+      // Disabled cards carry their persona card too (overlay.js), so the body
+      // is the excerpt for every row; card-less legacy payloads render no body.
+      const body = personaExcerpt(expert.card)
       const glyph = EXPERT_ICONS[expert.id] ?? FALLBACK_ICON
       return h('div', {
         key: `${team.team}/${expert.id}`,
@@ -1213,6 +1270,8 @@ window.__ModuleLoader__.load({
       const [reloadKey, setReloadKey] = useState(0)
       const [query, setQuery] = useState('')
       const [tab, setTab] = useState('experts')
+      const [statusFilter, setStatusFilter] = useState('all')
+      const [statusOpen, setStatusOpen] = useState(false)
       const [formTick, setFormTick] = useState(0)
       const [selectedTeamId, setSelectedTeamId] = useState(null)
       const [editDraft, setEditDraft] = useState(null)
@@ -1417,7 +1476,8 @@ window.__ModuleLoader__.load({
         .map((entry) => ({ entry, ...matchEntry(entry, tokens) }))
         .filter((result) => result.matched)
       // M9: flat expert rows across every team — live roster first, then the
-      // individually disabled entries (payload keeps them card-less).
+      // individually disabled entries (the payload carries their persona card
+      // since 2026-12-18 so every surface renders Chinese titles).
       const expertRows = []
       for (const team of data.teams) {
         for (const expert of Array.isArray(team.experts) ? team.experts : []) {
@@ -1433,9 +1493,18 @@ window.__ModuleLoader__.load({
         teamTotal: data.teams.length,
         teamEnabled: data.teams.filter((team) => team.disabled !== true).length,
       }
+      // Status filter (2026-12-18): an expert counts as off when individually
+      // disabled or when its whole team is disabled — same semantics as the
+      // dimmed card rendering (renderExpertCard `off`).
+      const isOff = (row) => row.disabled === true || row.team.disabled === true
+      const statusRows = statusFilter === 'enabled'
+        ? expertRows.filter((row) => !isOff(row))
+        : statusFilter === 'disabled'
+          ? expertRows.filter(isOff)
+          : expertRows
       const filteredExperts = tokens.length === 0
-        ? expertRows
-        : expertRows.filter((row) => {
+        ? statusRows
+        : statusRows.filter((row) => {
           const hay = [
             String(row.expert.role ?? ''),
             typeof row.expert.card === 'string' ? row.expert.card : '',
@@ -1455,7 +1524,12 @@ window.__ModuleLoader__.load({
         h('div', { style: SHELL },
           HeaderCard(),
           TabsCard({ tab, onTab: setTab, counts }),
-          FilterRow({ query, onQuery, onReload: reload, inputRef, busy }),
+          FilterRow({
+            query, onQuery, onReload: reload, inputRef, busy,
+            statusFilter, statusOpen,
+            onToggleStatusOpen: () => setStatusOpen((was) => !was),
+            onStatusFilter: setStatusFilter,
+          }),
           data.complete === false ? h('p', { style: WARN_TEXT }, t('panel.incomplete')) : null,
           notice !== null ? h('div', { role: 'alert', style: NOTICE_BAR }, notice) : null,
           busy ? h('p', { style: { ...MUTED, fontSize: 12, margin: '0 0 8px' } }, t('panel.busy')) : null,

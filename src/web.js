@@ -14,7 +14,8 @@
  *   GET  /api/dsh-experts/teams
  *     200 {"provider", "teams":[{skillName, team, displayName?, description,
  *          whenToUse?, workflow, coordinator, source, rank, experts:[{id, role,
- *          modelHint?, card}], escalations:[{from,to,when,priority}],
+ *          modelHint?, card}], disabledExperts?:[{id, role, modelHint?, card}],
+ *          escalations:[{from,to,when,priority}],
  *          reportLanguage, knowledge:{mcp:{server}}?, teamProse?}]} —
  *          `complete:false` is appended when an abort raced the scan
  *          (SkillCandidate observation semantics). M7-1b detail fields

@@ -20,8 +20,9 @@ import { pluginError } from './errors.js'
 /**
  * @typedef {Object} TeamOverlayResult
  * @property {object} manifest effective manifest for composition
- * @property {ReadonlyArray<{id: string, role: string, modelHint?: string}>} disabledRoster
- *           removed experts, preserved for the panel's disabled section
+ * @property {ReadonlyArray<{id: string, role: string, card: string, modelHint?: string}>} disabledRoster
+ *           removed experts, preserved for the panel's disabled section (the
+ *           persona card travels along so the display layer stays Chinese-first)
  * @property {boolean} edited whether a teamEdits overlay applied to this team
  */
 
@@ -80,6 +81,10 @@ export function applyTeamOverlay(manifest, state, overlay) {
       id: expert.id,
       role: expert.role,
       ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
+      // 2026-12-18 user ruling: disabled experts must keep showing their
+      // persona title/excerpt everywhere (panel grid + detail modal), never
+      // degrade to the raw id. The overlay-edited card text (if any) wins.
+      card: cards.get(expert.id) ?? '',
     }))
   const survivorsIds = new Set(survivors.map((expert) => expert.id))
   const escalations = manifest.escalations.filter((esc) => survivorsIds.has(esc.from) && survivorsIds.has(esc.to))

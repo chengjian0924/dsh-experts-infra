@@ -498,6 +498,58 @@ test('M9 experts tab: toggling coder off appends the qualified disabledExperts k
   assert.deepEqual(fake.sets[0].next, ['legacy-team/lead', 'demo-team/coder'])
 })
 
+test('M9 experts tab: disabled expert renders its persona title (card travels in payload)', async (t) => {
+  const payload = basePayload()
+  const legacy = payload.teams.find((x) => x.team === 'legacy-team')
+  legacy.disabledExperts = [{ id: 'lead', role: 'coordinator', card: '# 专家：lead（停用经理）\n\nretired persona text' }]
+  const panel = await readyPanel(t, { payload, tab: 'experts' })
+  const texts = collectTexts(panel.tree).join('\n')
+  assert.ok(texts.includes('停用经理'), 'grid card shows the Chinese persona title, not the raw id')
+  assert.ok(texts.includes('retired persona text'), 'grid card shows the persona excerpt')
+  // Detail-modal disabled section uses the same card.
+  const tabs = findNodes(panel.tree, (n) => n.type === 'button' && typeof n.props['data-tab'] === 'string')
+  tabs.find((n) => n.props['data-tab'] === 'teams').props.onClick()
+  const legacyButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: legacy-team')
+  legacyButton[0].props.onClick()
+  const modalTexts = collectTexts(modals(panel.tree)[0]).join('\n')
+  assert.ok(modalTexts.includes('停用经理'), 'detail modal disabled row keeps the Chinese title')
+})
+
+test('M9: card-less disabled entries (legacy payload) keep the role fallback in the modal', async (t) => {
+  const panel = await readyPanel(t)
+  const legacyButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: legacy-team')
+  legacyButton[0].props.onClick()
+  const modalTexts = collectTexts(modals(panel.tree)[0]).join('\n')
+  assert.ok(modalTexts.includes('coordinator'), 'role text stays as fallback when no card is present')
+})
+
+test('M9 status filter: dropdown switches between all / enabled / disabled', async (t) => {
+  const payload = basePayload()
+  const legacy = payload.teams.find((x) => x.team === 'legacy-team')
+  legacy.disabledExperts = [{ id: 'lead', role: 'coordinator', card: '# 专家：lead（停用经理）\n\nretired persona text' }]
+  const panel = await readyPanel(t, { payload, tab: 'experts' })
+  const findStatusMenu = () => findNodes(panel.tree, (n) => n.type === MenuStub)
+    .find((n) => Array.isArray(n.props.items) && n.props.items.some((i) => i.id === 'disabled'))
+  const menu = findStatusMenu()
+  assert.ok(menu, 'status filter Menu missing')
+  assert.deepEqual(menu.props.items.map((i) => i.id), ['all', 'enabled', 'disabled'])
+  assert.ok(collectTexts(menu.props.anchor).join('').includes('filter.all'), 'anchor shows current selection')
+  const pick = async (id) => {
+    findStatusMenu().props.onSelect(id)
+    await tick()
+    return collectTexts(panel.tree).join('\n')
+  }
+  let texts = await pick('enabled')
+  assert.ok(texts.includes('writes the demo'), 'enabled expert stays visible')
+  assert.ok(!texts.includes('停用经理'), 'disabled expert filtered out of the enabled view')
+  texts = await pick('disabled')
+  assert.ok(texts.includes('停用经理'), 'disabled expert visible in the disabled view')
+  assert.ok(!texts.includes('writes the demo'), 'enabled experts hidden in the disabled view')
+  texts = await pick('all')
+  assert.ok(texts.includes('writes the demo') && texts.includes('停用经理'), 'all view restores both')
+  assert.ok(collectTexts(findStatusMenu().props.anchor).join('').includes('filter.all'), 'anchor label follows selection')
+})
+
 test('M9 experts tab: view-team button opens the owning team detail modal', async (t) => {
   const panel = await readyPanel(t, { tab: 'experts' })
   const views = buttons(panel.tree).filter((n) => collectTexts(n).join('') === 'panel.viewTeam')

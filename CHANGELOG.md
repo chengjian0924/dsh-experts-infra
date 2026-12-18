@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- 停用专家展示层中文化 + 面板状态筛选下拉（2026-12-18 用户拍板「展示层只用中文专家名」的补全）。
+  停用后卡片退化成 id 的根因：overlay 把停用专家从 effective.experts 移除时 disabledRoster 条目只带
+  {id, role}，persona 卡片丢失。现 disabledRoster 条目随带 `card`（overlay 编辑后文本优先），
+  payload 契约 `disabledExperts?:[{id, role, modelHint?, card}]` 同步；面板专家卡片与详情停用区改渲染
+  随带卡片的标题/摘要（详情停用区保留 cardTitle→role→id 回退），旧无卡 payload 行为不变。
+  搜索框右侧新增状态筛选下拉（宿主 Menu 原语，
+  portal 浮层）：全部专家/已启用/已停用；「停用」判定与卡片变暗语义一致（行停用或所属团队停用）。
+  测试：overlay disabledRoster 携卡断言、面板停用卡中文名/角色回退/筛选三态用例。全量 353 绿。
 - `@` 输入下拉（inputTriggers 源）改为「专家团 / 专家」两段分组，与 composer 双 Tab 呼应。
   此前只列整团派遣行，现改为：专家团段一行整团（`name` 取 displayName→coordinator persona→kebab
   id，`value` 仍为团队 kebab id，选中插入 `@<团队id> ` 走团队级 pre-step 认领）；专家段按团队列出

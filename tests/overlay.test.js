@@ -89,6 +89,10 @@ describe('applyTeamOverlay (validated manifest + state → effective manifest)',
     assert.equal(result.manifest.experts[0].id, 'lead')
     assert.deepEqual(result.manifest.escalations, [])
     assert.deepEqual(result.disabledRoster.map((e) => e.id), ['coder'])
+    // 2026-12-18 user ruling: disabled entries carry their persona card so
+    // display surfaces keep showing the Chinese title, never the raw id.
+    assert.ok(result.disabledRoster[0].card.includes('测试专家卡片'),
+      'disabled roster entry must carry the persona card text')
   })
 
   it('keeps escalation rows between surviving experts', () => {
@@ -164,7 +168,15 @@ describe('discovery and loading under live state', () => {
     const team = candidates.find((c) => c.name === 'experts-' + BUNDLED_NAME)
     assert.notEqual(team, undefined)
     assert.equal(team.metadata.disabled, undefined)
-    assert.deepEqual(team.metadata.disabledExperts, [{ id: 'data-model', role: 'specialist' }])
+    assert.deepEqual(
+      team.metadata.disabledExperts.map((e) => ({ id: e.id, role: e.role })),
+      [{ id: 'data-model', role: 'specialist' }],
+    )
+    // The card travels along (payload contract, web.js): the panel renders
+    // Chinese persona titles for disabled experts instead of falling back to id.
+    assert.equal(typeof team.metadata.disabledExperts[0].card, 'string')
+    assert.ok(team.metadata.disabledExperts[0].card.length > 0,
+      'disabled expert metadata must carry the persona card')
   })
 
   it('a disabled expert disappears from the loaded skill body', async () => {

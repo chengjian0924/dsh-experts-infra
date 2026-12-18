@@ -106,6 +106,7 @@ window.__ModuleLoader__.load({
       'team.edited': '已编辑',
       'team.disableHint': '停用后，@ 提及与专家菜单不再出现。',
       'team.edit': '编辑团队',
+      'team.view': '查看团队',
       'expert.edit': '编辑专家',
       'expert.editTitle': '编辑专家：{name}',
       'expert.bio': '简介',
@@ -134,7 +135,6 @@ window.__ModuleLoader__.load({
       'confirm.resetBody': '将丢弃该团队的描述、适用场景与全部人设卡叠加修改。',
       'confirm.resetOk': '重置',
       'confirm.cancel': '取消',
-      'card.open': '查看团队详情',
       'card.hit': '命中',
       'detail.back': '返回列表',
       'detail.roster': '花名册',
@@ -209,6 +209,7 @@ window.__ModuleLoader__.load({
       'team.edited': 'Edited',
       'team.disableHint': 'Disabled teams disappear from @ mentions and the expert menu.',
       'team.edit': 'Edit team',
+      'team.view': 'View team',
       'expert.edit': 'Edit expert',
       'expert.editTitle': 'Edit expert: {name}',
       'expert.bio': 'Profile',
@@ -237,7 +238,6 @@ window.__ModuleLoader__.load({
       'confirm.resetBody': 'Local overlay edits to this team\'s description, when-to-use and persona cards will be discarded.',
       'confirm.resetOk': 'Reset',
       'confirm.cancel': 'Cancel',
-      'card.open': 'View team details',
       'card.hit': 'Matched',
       'detail.back': 'Back to list',
       'detail.roster': 'Roster',
@@ -577,7 +577,6 @@ window.__ModuleLoader__.load({
       '.dsh-experts-chip .dsh-experts-chevron{display:inline-flex;transition:transform .15s ease;color:var(--dsw-alias-label-caption)}',
       '.dsh-experts-chip[aria-expanded="true"] .dsh-experts-chevron{transform:rotate(180deg)}',
       '.dsh-experts-teamrow{transition:border-color .12s ease,opacity .12s ease}',
-      '.dsh-experts-teamrow:hover{border-color:var(--dsw-alias-border-l2)}',
       '.dsh-experts-editcell{-webkit-appearance:none;appearance:none;font:inherit;color:inherit;text-align:left;cursor:pointer}',
       '.dsh-experts-editcell:hover{border-color:var(--dsw-alias-border-l2)}',
       '.dsh-experts-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
@@ -1341,8 +1340,10 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** Overview row: whole-row open button plus a right-side enable switch
-     *  and edit button (configForms writes). Disabled teams render dimmed. */
+    /** Overview row (2026-12-18 用户 m03448: 卡片主体不再可点): a static card
+     *  with a right-side enable switch (configForms writes) and a bottom-row
+     *  查看团队 button that opens the detail modal — editing lives inside the
+     *  modal footer only. Disabled teams render dimmed. */
     function renderTeamRow(team, matchedExpertNames, opts) {
       const experts = Array.isArray(team.experts) ? team.experts : []
       const escalations = Array.isArray(team.escalations) ? team.escalations : []
@@ -1352,15 +1353,7 @@ window.__ModuleLoader__.load({
         style: { ...TEAM_ROW, flexDirection: 'column', alignItems: 'stretch', gap: 12, minHeight: TEAM_ROW_MIN_HEIGHT, ...(disabled ? { opacity: 0.55 } : {}) },
       },
         h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 12 } },
-          h('button', {
-            type: 'button', onClick: opts.onOpen,
-            'aria-label': `${t('card.open')}: ${teamLabel(team)}`,
-            style: {
-              flex: 1, minWidth: 0, display: 'block', textAlign: 'left', cursor: 'pointer',
-              border: 'none', background: 'none', padding: 0, color: 'inherit',
-              fontFamily: 'inherit', fontSize: 'inherit', lineHeight: 'inherit',
-            },
-          },
+          h('div', { style: { flex: 1, minWidth: 0 } },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
               renderTeamBadge(experts),
               h('span', {
@@ -1400,9 +1393,11 @@ window.__ModuleLoader__.load({
               key: name,
               style: { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' },
             }, `${t('card.hit')}: ${name}`)),
-          opts.writable ? h('span', { style: { marginLeft: 'auto', display: 'inline-flex' } }, h(Button, {
-            variant: 'ghost', size: 'sm', onClick: opts.onEdit,
-          }, t('team.edit'))) : null,
+          // 查看团队 is available read-only too — it only opens the detail
+          // modal; the edit entry lives there (writable-gated) per m03448.
+          h('span', { style: { marginLeft: 'auto', display: 'inline-flex' } }, h(Button, {
+            variant: 'ghost', size: 'sm', onClick: opts.onOpen,
+          }, t('team.view'))),
         ),
       )
     }
@@ -1791,7 +1786,6 @@ window.__ModuleLoader__.load({
                     writable, busy,
                     onOpen: () => setSelectedTeamId(entry.team.team),
                     onToggle: (next) => { void toggleTeam(entry.team, next) },
-                    onEdit: () => openEdit(entry.team),
                   }))),
         ),
         showDetail && selectedTeam !== null

@@ -153,6 +153,18 @@ function buttonByLabel(node, label) {
   return buttons(node).find((button) => collectTexts(button).join('') === label)
 }
 
+/** Open a team's detail modal via the row's 查看团队 footer button. Since
+ *  2026-12-18 (user m03448) the card body itself is inert — this is the only
+ *  way in, and editing lives inside the modal footer from here. */
+function openTeamDetail(root, name) {
+  const row = findNodes(root, (n) => n.props.className === 'dsh-experts-teamrow'
+    && collectTexts(n).includes(name))[0]
+  assert.ok(row !== undefined, `team row for ${name} missing`)
+  const btn = buttonByLabel(row, 'team.view')
+  assert.ok(btn !== undefined, `team.view button for ${name} missing`)
+  btn.props.onClick()
+}
+
 // ---------- module loading + fake host context ----------
 
 /** Fake settings form (seam S13). Records writes; `result` steers set(). */
@@ -361,7 +373,9 @@ test('readonly degradation: no configForms service at all', async (t) => {
   const tree = panel.tree
   // No write affordances without the form...
   assert.equal(switches(tree).length, 0)
-  assert.equal(buttons(tree).length, 0)
+  // ...except the view-team buttons (m03448): opening a detail modal is a
+  // read, so it stays; the edit entry inside the modal is writable-gated.
+  assert.deepEqual(buttons(tree).map((b) => collectTexts(b).join('')), ['team.view', 'team.view'])
   // ...and one explicit readonly notice line.
   assert.ok(collectTexts(tree).includes('panel.readonly'))
   // Rows still render with the disabled chip for the legacy team.
@@ -376,7 +390,7 @@ test('readonly degradation: settings form reports unavailable', async (t) => {
   const panel = await readyPanel(t, { form: unavailable })
   const tree = panel.tree
   assert.equal(switches(tree).length, 0)
-  assert.equal(buttons(tree).length, 0)
+  assert.deepEqual(buttons(tree).map((b) => collectTexts(b).join('')), ['team.view', 'team.view'])
   assert.ok(collectTexts(tree).includes('panel.readonly'))
 })
 
@@ -416,7 +430,7 @@ test('readonly degradation: no probe detail when liveConfig reports available', 
   assert.equal(texts.find((s) => s.startsWith('schemastery:')), undefined)
 })
 
-test('writable rows: enable switches, edit buttons, status chips', async (t) => {
+test('writable rows: enable switches, view buttons, status chips', async (t) => {
   const panel = await readyPanel(t)
   const tree = panel.tree
   const rowSwitches = switches(tree)
@@ -427,14 +441,16 @@ test('writable rows: enable switches, edit buttons, status chips', async (t) => 
   assert.ok(legacy, 'legacy-team switch missing')
   assert.equal(demo.props.label, 'team.enabled')
   assert.equal(demo.props.title, 'team.disableHint')
-  const editButtons = buttons(tree).filter((n) => collectTexts(n).join('') === 'team.edit')
-  assert.equal(editButtons.length, 2)
+  const viewButtons = buttons(tree).filter((n) => collectTexts(n).join('') === 'team.view')
+  assert.equal(viewButtons.length, 2)
+  assert.equal(buttons(tree).filter((n) => collectTexts(n).join('') === 'team.edit').length, 0,
+    'edit entry left the cards; it lives in the detail modal footer only')
   const texts = collectTexts(tree).join('\n')
   assert.ok(texts.includes('team.edited'))
   assert.ok(texts.includes('team.disabled'))
 })
 
-test('team card layout: single badge glyph, edit button in bottom row', async (t) => {
+test('team card layout: single badge glyph, view button in bottom row, inert body', async (t) => {
   const panel = await readyPanel(t)
   const rows = findNodes(panel.tree, (n) => n.props.className === 'dsh-experts-teamrow')
   assert.equal(rows.length, 2)
@@ -444,9 +460,12 @@ test('team card layout: single badge glyph, edit button in bottom row', async (t
     assert.equal(findNodes(row, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 1,
       'exactly one team badge per card (avatar stack retired)')
     const [top, footer] = row.children
-    const editIn = (node) => buttons(node).some((b) => collectTexts(b).join('') === 'team.edit')
-    assert.ok(editIn(footer), 'edit team button lives in the bottom row')
-    assert.ok(!editIn(top), 'edit team button gone from the top row')
+    // m03448: the card body is inert — no open button anywhere in the row.
+    assert.equal(findNodes(row, (n) => n.type === 'button' && String(n.props['aria-label'] || '').includes('card.open')).length, 0,
+      'whole-row open button retired')
+    const viewIn = (node) => buttons(node).some((b) => collectTexts(b).join('') === 'team.view')
+    assert.ok(viewIn(footer), 'view team button lives in the bottom row')
+    assert.ok(!viewIn(top), 'view team button not in the top row')
     assert.ok(collectTexts(footer).join('').includes('panel.expertCount'), 'expert count sits in the bottom row')
     assert.equal(switches(top).length, 1, 'enable switch stays in the top row')
   }
@@ -567,16 +586,14 @@ test('M9 experts tab: disabled expert renders its persona title (card travels in
   // Detail-modal disabled section uses the same card.
   const tabs = findNodes(panel.tree, (n) => n.type === 'button' && typeof n.props['data-tab'] === 'string')
   tabs.find((n) => n.props['data-tab'] === 'teams').props.onClick()
-  const legacyButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: legacy-team')
-  legacyButton[0].props.onClick()
+  openTeamDetail(panel.tree, 'legacy-team')
   const modalTexts = collectTexts(modals(panel.tree)[0]).join('\n')
   assert.ok(modalTexts.includes('停用经理'), 'detail modal disabled row keeps the Chinese title')
 })
 
 test('M9: card-less disabled entries (legacy payload) keep the role fallback in the modal', async (t) => {
   const panel = await readyPanel(t)
-  const legacyButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: legacy-team')
-  legacyButton[0].props.onClick()
+  openTeamDetail(panel.tree, 'legacy-team')
   const modalTexts = collectTexts(modals(panel.tree)[0]).join('\n')
   assert.ok(modalTexts.includes('coordinator'), 'role text stays as fallback when no card is present')
 })
@@ -724,9 +741,7 @@ test('detail modal: roster switches, coordinator lock, disabled-expert re-enable
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form })
   // Open the demo team row.
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
-  assert.ok(rowButton.length >= 1, 'demo team row button missing')
-  rowButton[0].props.onClick()
+  openTeamDetail(panel.tree, '数字银行管理部')
   let tree = panel.tree
   assert.equal(modals(tree).length, 1)
   // Roster rows: lead locked, coder free. Roster switches carry the
@@ -745,8 +760,7 @@ test('detail modal: roster switches, coordinator lock, disabled-expert re-enable
 
   // Re-enable path: open the legacy team and flip its disabled expert back.
   fake.sets.length = 0
-  const legacyButton = findNodes(tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: legacy-team')
-  legacyButton[0].props.onClick()
+  openTeamDetail(tree, 'legacy-team')
   tree = panel.tree
   const reenable = switches(tree).find((n) => n.props.label === 'detail.reenable')
   assert.ok(reenable, 're-enable switch missing')
@@ -757,16 +771,14 @@ test('detail modal: roster switches, coordinator lock, disabled-expert re-enable
 
 test('detail modal: reset-edits is offered only for edited teams', async (t) => {
   const panel = await readyPanel(t)
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
-  rowButton[0].props.onClick()
+  openTeamDetail(panel.tree, '数字银行管理部')
   let tree = panel.tree
   const modal = modals(tree)[0]
   assert.ok(buttonByLabel(modal.props.footer, 'detail.resetEdits') === undefined)
   assert.ok(buttonByLabel(modal.props.footer, 'team.edit') !== undefined)
   assert.ok(buttonByLabel(modal.props.footer, 'modal.close') !== undefined)
 
-  const legacyButton = findNodes(tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: legacy-team')
-  legacyButton[0].props.onClick()
+  openTeamDetail(tree, 'legacy-team')
   tree = panel.tree
   assert.ok(buttonByLabel(modals(tree)[0].props.footer, 'detail.resetEdits') !== undefined)
 })
@@ -774,8 +786,7 @@ test('detail modal: reset-edits is offered only for edited teams', async (t) => 
 test('edit dialog: only changed fields are written via upsert', async (t) => {
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
-  rowButton[0].props.onClick()
+  openTeamDetail(panel.tree, '数字银行管理部')
   let tree = panel.tree
   buttonByLabel(modals(tree)[0].props.footer, 'team.edit').props.onClick()
   tree = panel.tree
@@ -824,8 +835,7 @@ test('edit dialog: only changed fields are written via upsert', async (t) => {
 test('edit dialog: unchanged save closes without any write', async (t) => {
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
-  rowButton[0].props.onClick()
+  openTeamDetail(panel.tree, '数字银行管理部')
   buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
   buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.save').props.onClick()
   await tick()
@@ -836,8 +846,7 @@ test('edit dialog: unchanged save closes without any write', async (t) => {
 test('edit dialog: a roster cell opens that expert persona card on top', async (t) => {
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
-  rowButton[0].props.onClick()
+  openTeamDetail(panel.tree, '数字银行管理部')
   buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
   // Roster cells are buttons keyed by expert id (2026-12-18 second round).
   const cell = findNodes(panel.tree, (n) => n.type === 'button' && n.props['data-open-expert'] === 'coder')
@@ -872,11 +881,9 @@ test('edit dialog: a roster cell opens that expert persona card on top', async (
 test('edit dialog: client-side validation blocks bad fields before any write', async (t) => {
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
-  assert.ok(rowButton.length >= 1)
-  /** Row click → detail modal → footer edit click; returns the edit tree. */
+  /** Detail modal via the row's view button, then footer edit; returns the edit tree. */
   const openEdit = () => {
-    rowButton[0].props.onClick()
+    openTeamDetail(panel.tree, '数字银行管理部')
     buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
     return panel.tree
   }
@@ -929,8 +936,7 @@ test('edit dialog: client-side validation blocks bad fields before any write', a
 test('form.set rejection surfaces a loud notice and keeps the dialog open', async (t) => {
   const fake = fakeForm({ value: BASE_VALUE, result: false })
   const panel = await readyPanel(t, { form: fake.form })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
-  rowButton[0].props.onClick()
+  openTeamDetail(panel.tree, '数字银行管理部')
   buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
   const whenToUse = inputs(panel.tree).find((n) => n.props.value === 'Use for demos')
   whenToUse.props.onChange({ target: { value: '新时机' } })
@@ -947,8 +953,7 @@ test('form.set throwing surfaces the failure reason', async (t) => {
   // maps the writeFailed template so tfmt's {reason} interpolation shows.
   const translate = (key) => (key === 'panel.writeFailed' ? 'panel.writeFailed {reason}' : key)
   const panel = await readyPanel(t, { form: fake.form, translate })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
-  rowButton[0].props.onClick()
+  openTeamDetail(panel.tree, '数字银行管理部')
   buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
   const whenToUse = inputs(panel.tree).find((n) => n.props.value === 'Use for demos')
   whenToUse.props.onChange({ target: { value: '新时机' } })
@@ -962,8 +967,7 @@ test('form.set throwing surfaces the failure reason', async (t) => {
 test('reset-edits confirms, then removes the team entry from teamEdits', async (t) => {
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form })
-  const legacyButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: legacy-team')
-  legacyButton[0].props.onClick()
+  openTeamDetail(panel.tree, 'legacy-team')
   let tree = panel.tree
   buttonByLabel(modals(tree)[0].props.footer, 'detail.resetEdits').props.onClick()
   tree = panel.tree
@@ -993,8 +997,7 @@ test('an expert id outside the qualified-key grammar is refused without a write'
   payload.teams[0].experts.push({ id: 'evil id', role: 'engineer', card: '# 坏人\ninjection' })
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form, payload })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
-  rowButton[0].props.onClick()
+  openTeamDetail(panel.tree, '数字银行管理部')
   const tree = panel.tree
   // The malformed expert renders a switch (payload is engine-shaped), but
   // the client gate refuses its key before any write leaves the panel.

@@ -44,6 +44,13 @@
   标题与只读描述列，简介不再裸标题排印；`tests/panelform.test.js` 增徽章组件与
   段落顺序断言。此处补记说明——并提醒：两个会话不要共用同一工作区改同一批文件，
   未提交改动会被卷进对方的提交。
+  同日五次 follow-up（用户：卡片底部改为「查看团队」）：团队卡**主体不再可点**
+  （整行 open 按钮与 hover 边框退场，`card.open` 词典键删除）；底栏按钮由
+  「编辑团队」改为「查看团队」（`team.view`，zh/en 新增，不受 writable 门控——
+  看详情是读操作，只读态同样可用），点击打开团队详情弹窗；编辑入口只保留在详情
+  弹窗 footer（原有 writable 门控的「编辑团队」按钮）。
+  `tests/panelform.test.js` 新增 `openTeamDetail` 辅助并迁移 14 处点卡流程，
+  只读降级用例断言 view 按钮保留，布局用例断言行内无 open 按钮，全量 369 绿。
 - M10 知识库采集（方案 B 落地，2026-12-18 用户拍板「选B方案…每周五统一上传，不含C」）：
   `src/config.js` 新增 5 键（`collectorEnabled` 默认 false 且要求 `wikiSink=mnemon` 否则 fail loud、
   `kbMemoryStore` 默认 `kb-digest`、`collectorStatePath` 默认 `<dshHome>/experts/collector/kb-state.json`

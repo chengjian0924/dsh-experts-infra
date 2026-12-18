@@ -51,6 +51,7 @@
 
 import { pluginError } from './errors.js'
 import { buildLexicon, extractTeamDefinition, toLexiconAliases } from './mention.js'
+import { hasLiveConfig, schemasteryProbe } from './schema.js'
 import { discoverTeams } from './teams.js'
 
 const TEAMS_ROUTE_PATH = '/api/dsh-experts/teams'
@@ -308,6 +309,13 @@ function serializeTeams(resolved, candidates, complete) {
   return {
     provider: resolved.providerName,
     teams,
+    // Host diagnostics (M8): why live settings forms are or are not
+    // available — the schemastery probe from src/schema.js, so a host where
+    // `Config` resolved to undefined says so precisely on the payload.
+    liveConfig: {
+      available: hasLiveConfig(),
+      probe: schemasteryProbe(),
+    },
     ...(complete === false ? { complete: false } : {}),
   }
 }

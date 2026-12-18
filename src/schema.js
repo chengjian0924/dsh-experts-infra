@@ -19,6 +19,14 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 /**
+ * Probe report for the host-side diagnostics surface (web.js exposes it on
+ * the teams payload). Records every candidate the loader considered and
+ * why it was accepted or skipped, so a host where `Config` resolved to
+ * `undefined` can say so precisely instead of degrading silently.
+ */
+const probe = { dshHome: null, candidates: [], loaded: null }
+
+/**
  * Candidate locations for the host's schemastery build, most specific first:
  * 1. ordinary package resolution from this plugin (installed profiles);
  * 2. `<dshHome>/profiles/node_modules/...` (GUI default profile);
@@ -52,20 +60,35 @@ function schemasteryCandidates() {
 
 /** @returns {Function | undefined} the schemastery factory when loadable */
 function loadHostSchemastery() {
+  probe.dshHome = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
   for (const candidate of schemasteryCandidates()) {
-    if (!existsSync(candidate)) continue
+    if (!existsSync(candidate)) {
+      probe.candidates.push({ path: candidate, outcome: 'missing' })
+      continue
+    }
+    const entry = { path: candidate, outcome: 'load-failed' }
+    probe.candidates.push(entry)
     try {
       const mod = createRequire(import.meta.url)(candidate)
       const factory = typeof mod === 'function' ? mod : typeof mod?.default === 'function' ? mod.default : undefined
-      if (factory === undefined) continue
+      if (factory === undefined) {
+        entry.outcome = 'not-a-factory'
+        continue
+      }
       // The volatile marker (node.meta.volatile, read by the host settings
       // forms) must exist; older builds (e.g. 3.18.2 in some profile layers)
       // cannot power the live keys, so the search continues past them.
-      const probe = factory.object({})
-      if (probe === undefined || probe === null || typeof probe.volatile !== 'function') continue
+      const volatileCheck = factory.object({})
+      if (volatileCheck === undefined || volatileCheck === null || typeof volatileCheck.volatile !== 'function') {
+        entry.outcome = 'no-volatile-support'
+        continue
+      }
+      entry.outcome = 'loaded'
+      probe.loaded = candidate
       return factory
     } catch {
       // unreadable or incompatible build — try the next candidate
+      // (outcome stays load-failed for the diagnostics surface)
     }
   }
   return undefined
@@ -97,4 +120,14 @@ export const Config = z === undefined ? undefined : z.object({
 /** Whether live settings forms are available in this host. */
 export function hasLiveConfig() {
   return Config !== undefined
+}
+
+/**
+ * @returns {object} a detached copy of the schemastery probe report:
+ *   `dshHome` the home the search used, `candidates` one `{path, outcome}`
+ *   row per candidate (outcome ∈ missing | load-failed | not-a-factory |
+ *   no-volatile-support | loaded), and `loaded` the winning path or null.
+ */
+export function schemasteryProbe() {
+  return JSON.parse(JSON.stringify(probe))
 }

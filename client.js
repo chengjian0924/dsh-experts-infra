@@ -72,10 +72,17 @@ window.__ModuleLoader__.load({
       'panel.noTeamsHint': '未发现任何内置团队：本面板只读取插件包内 teams/ 目录，请检查插件安装是否完整（或联系维护方）。',
       'panel.noMatch': '没有匹配的团队',
       'panel.noMatchHint': '换个关键词，或清空搜索查看全部团队。',
+      'panel.noMatchExperts': '没有匹配的专家',
+      'panel.noMatchExpertsHint': '换个关键词，或清空搜索查看全部专家。',
       'panel.incomplete': '扫描被中断，下方列表可能不完整。',
       'panel.searchPlaceholder': '搜索团队、专家、职责…',
       'panel.searchClear': '清除搜索',
       'panel.searchHint': '按 / 聚焦搜索',
+      'panel.headerHint': '在对话中输入 @ 召唤专家团队，或由任务按需自动推荐；本页可启停团队与专家、编辑人设卡。',
+      'panel.tabExperts': '专家',
+      'panel.tabTeams': '专家团',
+      'panel.tabEnabled': '已启用',
+      'panel.viewTeam': '查看所属团队',
       'panel.workflow': '工作流',
       'panel.source': '来源',
       'panel.coordinator': '主持',
@@ -157,10 +164,17 @@ window.__ModuleLoader__.load({
       'panel.noTeamsHint': 'No bundled teams found: this panel only reads the plugin package teams/ directory. Check the plugin installation (or contact the maintainer).',
       'panel.noMatch': 'No matching teams',
       'panel.noMatchHint': 'Try different keywords, or clear the search to see all teams.',
+      'panel.noMatchExperts': 'No matching experts',
+      'panel.noMatchExpertsHint': 'Try different keywords, or clear the search to see all experts.',
       'panel.incomplete': 'The scan was interrupted; the list below may be incomplete.',
       'panel.searchPlaceholder': 'Search teams, experts, roles…',
       'panel.searchClear': 'Clear search',
       'panel.searchHint': 'Press / to focus search',
+      'panel.headerHint': 'Type @ in a conversation to summon an expert team, or let tasks recommend one; enable, disable and edit teams and experts here.',
+      'panel.tabExperts': 'Experts',
+      'panel.tabTeams': 'Teams',
+      'panel.tabEnabled': 'enabled',
+      'panel.viewTeam': 'View team',
       'panel.workflow': 'workflow',
       'panel.source': 'source',
       'panel.coordinator': 'lead',
@@ -315,6 +329,44 @@ window.__ModuleLoader__.load({
     const WARN_TEXT = { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 13, margin: '0 0 12px' }
     // M8 team-row / dialog atoms (dsh-agency-agents replica, host tokens only)
     const TEAM_LIST = { display: 'flex', flexDirection: 'column', gap: 10 }
+    // M9 (2026-12-18, user mock image): header card + experts/teams tab cards.
+    const HEADER_CARD = {
+      margin: '16px 0 12px', padding: '18px 20px 16px', borderRadius: 12, boxSizing: 'border-box',
+      border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)',
+    }
+    const HEADER_SUB = { ...MUTED, margin: '8px 0 0', fontSize: 12.5, maxWidth: 560 }
+    const TABS_CARD = { display: 'flex', gap: 10, marginBottom: 12 }
+    const TAB_BTN = {
+      flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+      padding: '9px 14px', borderRadius: 10, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13.5,
+      border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)',
+      color: 'var(--dsw-alias-label-primary)',
+    }
+    const TAB_BTN_ON = {
+      border: '1px solid var(--dsw-alias-brand-primary)', background: 'var(--dsw-alias-bg-layer-2)',
+      color: 'var(--dsw-alias-brand-primary)',
+    }
+    const TAB_COUNT = { fontSize: 15, fontWeight: 700 }
+    const TAB_ENABLED = { ...MUTED, fontSize: 12 }
+    const FILTER_ROW = {
+      display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
+      background: 'var(--dsw-alias-bg-layer-1)', padding: '8px 10px', marginBottom: 14,
+    }
+    const EXPERT_CARD = {
+      display: 'flex', flexDirection: 'column', gap: 10, boxSizing: 'border-box',
+      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
+      background: 'var(--dsw-alias-bg-layer-1)', padding: '14px',
+    }
+    const EXPERT_HEAD = { display: 'flex', alignItems: 'flex-start', gap: 10 }
+    const EXPERT_AVATAR = {
+      width: 38, height: 38, borderRadius: 999, flexShrink: 0,
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+    }
+    const CARD_FOOT = {
+      display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+      marginTop: 'auto', paddingTop: 10, borderTop: '1px solid var(--dsw-alias-border-l1)',
+    }
     const TEAM_ROW = {
       display: 'flex', alignItems: 'flex-start', gap: 12,
       border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
@@ -370,6 +422,9 @@ window.__ModuleLoader__.load({
       '.dsh-experts-skel{animation:dsh-experts-pulse 1.15s ease-in-out infinite}',
       '.dsh-experts-clamp1{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}',
       '.dsh-experts-clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+      '.dsh-experts-clamp3{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}',
+      '.dsh-experts-tab:hover{border-color:var(--dsw-alias-border-l2)}',
+      '.dsh-experts-tab:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
       '.dsh-experts-card{transition:transform .12s ease,border-color .12s ease,box-shadow .12s ease}',
       '.dsh-experts-card:hover{border-color:var(--dsw-alias-border-l2);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,.08)}',
       '.dsh-experts-card:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
@@ -527,13 +582,43 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Toolbar({ stats, query, onQuery, onReload, inputRef }) {
-      return h('div', { style: TOOLBAR },
+    /** M9 header card: title + usage hint, no external badges or feedback links. */
+    function HeaderCard() {
+      return h('div', { style: HEADER_CARD },
         h('h1', { style: TITLE }, t('panel.title')),
-        stats === null ? null : h('span', { style: { ...MUTED, fontSize: 12.5 } }, stats),
-        h('div', { style: { flex: 1 } }),
+        h('p', { style: HEADER_SUB }, t('panel.headerHint')),
+      )
+    }
+
+    /** M9 tab cards: experts / teams, each with total + enabled counts. */
+    function TabsCard({ tab, onTab, counts }) {
+      const tabButton = (key, label, total, enabled) => h('button', {
+        type: 'button',
+        className: 'dsh-experts-tab',
+        'data-tab': key,
+        style: tab === key ? { ...TAB_BTN, ...TAB_BTN_ON } : TAB_BTN,
+        'aria-pressed': tab === key,
+        onClick: () => onTab(key),
+      },
+        h('span', { style: { fontWeight: 600 } }, label),
+        h('span', { style: TAB_COUNT }, String(total)),
+        h('span', { style: TAB_ENABLED }, `${t('panel.tabEnabled')} ${enabled}`),
+      )
+      return h('div', { style: TABS_CARD, role: 'group', 'aria-label': t('panel.title') },
+        tabButton('experts', t('panel.tabExperts'), counts.expertTotal, counts.expertEnabled),
+        tabButton('teams', t('panel.tabTeams'), counts.teamTotal, counts.teamEnabled),
+      )
+    }
+
+    /** M9 filter card: the search box plus the refresh action. */
+    function FilterRow({ query, onQuery, onReload, inputRef, busy }) {
+      return h('div', { style: FILTER_ROW },
         h(SearchBox, { query, onQuery, inputRef }),
-        h('button', { type: 'button', className: 'dsh-experts-btn', style: BUTTON, onClick: onReload }, t('panel.refresh')),
+        h('div', { style: { flex: 1 } }),
+        h('button', {
+          type: 'button', className: 'dsh-experts-btn', style: BUTTON,
+          onClick: onReload, disabled: busy === true,
+        }, t('panel.refresh')),
       )
     }
 

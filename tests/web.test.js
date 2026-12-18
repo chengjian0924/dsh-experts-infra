@@ -98,6 +98,18 @@ test('GET answers the roster JSON with cards and coordinator', async (t) => {
   const payload = await bodyOf(response)
   assert.equal(payload.provider, 'dsh-experts')
   assert.equal('complete' in payload, false, 'complete is appended only when false')
+  // M8 diagnostics: the live-config surface always answers with a boolean
+  // `available` and the schemastery probe report (schema.js records one row
+  // per candidate; in the test env schemastery is resolvable from this
+  // package's test node_modules only when installed — probe rows may be all
+  // `missing`, which is still a valid, precise answer).
+  assert.equal(typeof payload.liveConfig.available, 'boolean')
+  assert.equal(typeof payload.liveConfig.probe.dshHome, 'string')
+  assert.ok(Array.isArray(payload.liveConfig.probe.candidates))
+  for (const row of payload.liveConfig.probe.candidates) {
+    assert.equal(typeof row.path, 'string')
+    assert.ok(['missing', 'load-failed', 'not-a-factory', 'no-volatile-support', 'loaded'].includes(row.outcome), `outcome ${row.outcome} must stay in the published vocabulary`)
+  }
   assert.equal(payload.teams.length, 1)
   const team = payload.teams[0]
   assert.equal(team.skillName, 'experts-demo-team')

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `@` 输入下拉默认**折叠**为仅专家团行：空查询不再铺开整团花名册（13 人团队曾把列表撑满），
+  专家行只在「下钻」时出现——敲团队身份名（id/label/displayName，**不含**花名册标题，避免敲任一成员
+  就展开全团）即展开该团花名册，敲某专家 persona 标题则只浮出该位并保留其团队行作包含表头。
+  宿主 input-trigger 菜单为扁平列表（契约仅 name/label/description/section，无展开/tab 能力），
+  故「进入专家团」以输入下钻实现；带 tab 的字面进入在 composer 按钮（专家/专家团 双 Tab）。
+  无团队专家（当前 `{teams[].experts[]}` 载荷中不存在）若将来出现，将在专家分组无条件单列。
+  测试：tests/client-mention.test.js 折叠/下钻两例取代旧全量铺开除断言。全量 353 + guard 13 绿。
 - 停用专家展示层中文化 + 面板状态筛选下拉（2026-12-18 用户拍板「展示层只用中文专家名」的补全）。
   停用后卡片退化成 id 的根因：overlay 把停用专家从 effective.experts 移除时 disabledRoster 条目只带
   {id, role}，persona 卡片丢失。现 disabledRoster 条目随带 `card`（overlay 编辑后文本优先），

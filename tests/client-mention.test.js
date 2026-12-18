@@ -169,7 +169,7 @@ test('client module declares the inputTriggers inject and registers an @ source'
   assert.equal(registered.length, 0)
 })
 
-test('candidates return a whole-team row above the expert roster, both sectioned', async (t) => {
+test('an empty query collapses the menu to team rows only', async (t) => {
   const mod = await freshClientModule()
   const { registered } = applyClient(mod)
   const calls = stubFetch(t, () => jsonResponse(menuPayload()))
@@ -178,33 +178,33 @@ test('candidates return a whole-team row above the expert roster, both sectioned
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url, MENTION_MENU_URL)
   // t() is identity in the fake context, so sections are the raw locale keys.
-  // Team row: Chinese displayName in `name`, kebab id in `value` (the team-level
-  // pre-step claim key). Expert rows: persona title in both `name` and `value`
-  // (the cardTitle the lexicon claims at expert level — never the id), the
-  // team name repeated in `description` as the containment label.
+  // A 13-expert team must not flood the default list: with no query only the
+  // whole-team dispatch row shows (Chinese displayName in `name`, kebab id in
+  // `value`); the roster stays hidden until the user drills in by typing.
   assert.deepEqual(candidates, [
     { name: '演示团队', value: 'demo-team', section: 'panel.tabTeams' },
-    { name: '演示负责人', value: '演示负责人', section: 'panel.tabExperts', description: '演示团队' },
-    { name: '演示工程师', value: '演示工程师', section: 'panel.tabExperts', description: '演示团队' },
   ])
 })
 
-test('candidates filter on whitespace tokens against the team haystack and titles', async (t) => {
+test('typing a team identity drills into its roster; typing a title surfaces just that expert', async (t) => {
   const mod = await freshClientModule()
   const { registered } = applyClient(mod)
   stubFetch(t, () => jsonResponse(menuPayload()))
   const source = registered[0]
 
-  // '演示' hits the team (displayName/cardTitles live in its haystack), so the
-  // whole team row plus both experts survive: 1 team + 2 expert rows.
+  // '演示' is in the team identity (displayName) → identityHit → whole roster
+  // revealed under the team row: 1 team + 2 expert rows.
   assert.equal((await source.candidates(null, { query: '演示' })).length, 3)
-  // 'demo' is only in the team id/skillName, which no expert title contains —
-  // the team row shows via teamHit, both experts still ride the same teamHit.
+  // 'demo' is in the team id, which is part of the identity → same drill-in.
   assert.equal((await source.candidates(null, { query: 'demo' })).length, 3)
-  // '工程师' is a single card title: the team still matches its haystack, so
-  // the whole roster is surfaced under that team (containment, not exactness).
+  // '工程师' matches one card title but NOT the team identity, so only that
+  // expert surfaces beside its team row (containment header): 1 + 1 rows.
   const narrow = await source.candidates(null, { query: '工程师' })
-  assert.equal(narrow.length, 3, 'team row + its roster shown when the team matches')
+  assert.equal(narrow.length, 2, 'team row + the single title-matching expert')
+  assert.deepEqual(narrow, [
+    { name: '演示团队', value: 'demo-team', section: 'panel.tabTeams' },
+    { name: '演示工程师', value: '演示工程师', section: 'panel.tabExperts', description: '演示团队' },
+  ])
   assert.deepEqual(await source.candidates(null, { query: 'nomatch' }), [])
 })
 
@@ -230,8 +230,9 @@ test('a failed fetch yields an empty menu for that keystroke and recovers on the
   assert.deepEqual(await source.candidates(null, {}), [])
   assert.equal(calls.length, 1)
   // Same keystroke window: the in-flight failure settled, so a retry refetches.
+  // An empty query collapses to the single team row.
   fail = false
-  assert.equal((await source.candidates(null, {})).length, 3)
+  assert.equal((await source.candidates(null, {})).length, 1)
   assert.equal(calls.length, 2)
 })
 

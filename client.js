@@ -1701,27 +1701,40 @@ window.__ModuleLoader__.load({
         // composer button's two tabs in one sectioned column.
         const teamSection = t('panel.tabTeams')
         const expertSection = t('panel.tabExperts')
+        const drilling = tokens.length > 0
         const out = []
         // Whole-team dispatch rows first: selecting one inserts the kebab team
         // id (the pre-step's team-level claim key), shown under its Chinese name.
+        // The team row surfaces on the broad haystack (id + displayName + card
+        // titles + domains), so typing a member's name still keeps its team in
+        // view as the containment header.
         for (const entry of menu.teams) {
-          const teamHit = tokens.length === 0 || tokens.every((token) => entry.search.includes(token))
+          const teamHit = !drilling || tokens.every((token) => entry.search.includes(token))
           if (!teamHit) continue
           out.push({ name: entry.displayName ?? entry.label ?? entry.name, value: entry.name, section: teamSection })
         }
-        // Then the persona-title expert roster, grouped by the same team. An
-        // expert row inserts the cardTitle (the lexicon's expert-level term),
-        // never the id; rows with no card title are skipped, and the team
-        // Chinese name rides in `description` only when it exists (so no kebab
-        // id leaks into the expert column).
+        // With no query the menu stays COLLAPSED to team rows: a 13-expert team
+        // would otherwise flood the list (the complaint this addresses). Expert
+        // rows appear only while drilling — this is the flat host menu's stand-in
+        // for "enter the team": type a team's identity to reveal its whole roster
+        // (identityHit), or type a person's title to surface just them (titleHit).
+        // Identity is matched on the team's own names, NOT the haystack, because
+        // the haystack also holds every card title — matching it would reveal the
+        // full roster the instant you typed any single member.
+        //
+        // Teamless experts would belong here as an unconditional standalone pass,
+        // but the route payload is shaped {teams[].experts[]} — every expert has a
+        // team, so that set is empty by construction. If a teamless-expert source
+        // is ever added, emit it in expertSection regardless of `drilling`.
+        if (!drilling) return out
         for (const entry of menu.teams) {
-          const teamHit = tokens.length === 0 || tokens.every((token) => entry.search.includes(token))
-          const teamName = entry.displayName ?? entry.label ?? entry.name
+          const identity = `${entry.name} ${entry.label ?? ''} ${entry.displayName ?? ''}`.toLowerCase()
+          const identityHit = tokens.every((token) => identity.includes(token))
           for (const expert of entry.experts) {
             const title = expert.label
             if (title === undefined) continue
-            const titleHit = tokens.length === 0 || tokens.every((token) => title.toLowerCase().includes(token))
-            if (!teamHit && !titleHit) continue
+            const titleHit = tokens.every((token) => title.toLowerCase().includes(token))
+            if (!identityHit && !titleHit) continue
             out.push({
               name: title,
               value: title,

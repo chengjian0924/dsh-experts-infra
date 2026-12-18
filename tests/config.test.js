@@ -142,7 +142,8 @@ describe('resolveConfig: M10 collector keys', () => {
     assert.equal(resolved.kbMemoryStore, 'kb-digest')
     assert.equal(resolved.collectorMinProbeHours, 6)
     assert.equal(resolved.collectorRecollectWeeks, 4)
-    assert.match(resolved.collectorStatePath, /experts\/collector\/kb-state\.json$/)
+    // 默认值经 path.join 生成：Windows 上是反斜杠，分隔符必须双向匹配（CI 矩阵教训）。
+    assert.match(resolved.collectorStatePath, /experts[\\/]collector[\\/]kb-state\.json$/)
   })
 
   it('strict boolean and positive ints', () => {

@@ -2,13 +2,20 @@
 
 ## Unreleased
 
-- 输入栏专家下拉分组（P4）：chip 菜单不再把专家团行与专家行扁平混排，改为
-  「专家团 / 专家」两个带 label 行的区段（宿主 Menu 只读 label 行，空区段连
-  标签一起省略）；搜索命中专家时父团队行仍随带（派遣上下文）。locale 新增
-  `composer.groupTeams` / `composer.groupExperts`（zh：专家团/专家）。
-  @ 触发菜单（mentionSource）本就只列团队，不受影响。
-  测试：tests/composerbutton.test.js 更新 5 处 items 形状断言 + 新增专家命中
-  用例。全量 350 测试绿。
+- 专家召唤下拉框（composer 专家按钮 + `@` 触发源）重构（取代 P4 两段平铺）：
+  ① 固定高度可滚动——ExpertsComposerButton 给宿主 Menu 传 `maxVisibleRows: 10`，
+  命中原语内置的 `.scrollable` 视口上限（`max-height: calc(var(--dsh-menu-visible-rows)*row)`
+  + `overflow-y:auto`）；此前未传该 prop，上限解析为近全屏兜底值，13 位专家的团队
+  会把菜单撑满整屏（2026-12-18 用户反馈）。② 按团队分组体现包含关系——`composerRows`
+  拆成 `composerSections`（每团队一节）+ `composerRows(sections)`（选择查表），渲染为
+  「团队 displayName 节标题 → 整团派遣行 → 该团队专家行」，取代原「专家团/专家」两段平铺。
+  ③ 整团派遣行去重——团队行不再显示主持人 persona 名（与主持人专家行重复），改为
+  `整团派遣` + `N 位专家` 计数 chip；`@` 触发源候选行优先显示 displayName。
+  mention-menu 负载（src/web.js serializeMentionMenu）团队对象透传 `displayName`
+  （来自 candidate.metadata.displayName，缺省省略）并入 search 命中串。locale 新增
+  `composer.wholeTeam`/`composer.expertCount`，删除 `composer.groupTeams`/`composer.groupExperts`。
+  测试：tests/composerbutton.test.js 节布局/计数/滚动上限断言、tests/mentionmenu.test.js
+  displayName 透传+可搜+缺省省略 2 例。全量 351 + guard 13 绿。
 - 面板新增可选 `displayName`（团队中文显示名）：manifest 顶层新增可选结构化字段
   `displayName`（非空单行、无竖线、≤100 字符，沿用 assertSafeInlineText 注入防护，
   缺省即不出现），经 teams.js candidateMetadata / loadTeam metadata、web.js

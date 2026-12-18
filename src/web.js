@@ -21,11 +21,12 @@
  *          (escalations/reportLanguage/knowledge/teamProse) mirror the
  *          manifest exactly; teamProse is bounded by MAX_TEAM_PROSE_BYTES.
  *   GET  /api/dsh-experts/mention-menu
- *     200 {"provider", "teams":[{name, label?, description, search}],
+ *     200 {"provider", "teams":[{name, label?, displayName?, description, search}],
  *          "lexicon":[term, …]} — the composer '@' dropdown payload (P3).
  *          `name` is the team id (the pick payload; the engine lexicon always
  *          carries it, so `@<team> ` matches under the default exact mode),
  *          `label` the coordinator persona title when the card declares one,
+ *          `displayName` the team's Chinese label when declared (section header),
  *          `search` a lowercased haystack for the client-side query filter.
  *          Derivation reuses mention.js pure functions so menu, panel and
  *          agent/pre-step can never disagree on what `@<term>` claims.
@@ -372,6 +373,11 @@ function serializeMentionMenu(resolved, candidates, complete) {
       definition.team,
       candidate.description,
       ...(candidate.whenToUse === undefined ? [] : [candidate.whenToUse]),
+      // The Chinese team label is searchable too, so typing 数字银行 surfaces
+      // the team even though the inserted token stays the kebab id.
+      ...(typeof candidate.metadata.displayName === 'string' && candidate.metadata.displayName !== ''
+        ? [candidate.metadata.displayName]
+        : []),
       // Persona titles only: expert ids are display-hidden (2026-12-18) and
       // must not stay searchable either.
       ...definition.experts.flatMap((expert) => (expert.cardTitle === undefined ? [] : [expert.cardTitle])),
@@ -379,6 +385,12 @@ function serializeMentionMenu(resolved, candidates, complete) {
     return {
       name: definition.team,
       ...(coordinator?.cardTitle === undefined ? {} : { label: coordinator.cardTitle }),
+      // Team display name (displayName) — the composer groups experts under
+      // this label so the team→expert containment reads as a section, not a
+      // flat list. Falls back to `name` client-side when absent.
+      ...(typeof candidate.metadata.displayName === 'string' && candidate.metadata.displayName !== ''
+        ? { displayName: candidate.metadata.displayName }
+        : {}),
       description: candidate.description,
       search: haystack.join(' ').toLowerCase(),
       experts: roster.map((expert) => ({

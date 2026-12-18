@@ -141,8 +141,8 @@ window.__ModuleLoader__.load({
       'detail.priority': '优先级',
       'detail.invoke': '在会话中 @提及团队名，或输入技能名 {skill} 即可派遣本团队。',
       'composer.label': '专家',
-      'composer.groupTeams': '专家团',
-      'composer.groupExperts': '专家',
+      'composer.wholeTeam': '整团派遣',
+      'composer.expertCount': '{count} 位专家',
       'composer.title': '选择专家团队，插入 @ 提及',
       'composer.searchPlaceholder': '搜索团队或专家…',
       'composer.loading': '正在加载菜单…',
@@ -235,8 +235,8 @@ window.__ModuleLoader__.load({
       'detail.priority': 'Priority',
       'detail.invoke': 'Mention the team name in the conversation, or type the skill name {skill} to dispatch it.',
       'composer.label': 'Experts',
-      'composer.groupTeams': 'Expert teams',
-      'composer.groupExperts': 'Experts',
+      'composer.wholeTeam': 'Dispatch whole team',
+      'composer.expertCount': '{count} experts',
       'composer.title': 'Pick an expert team and insert an @ mention',
       'composer.searchPlaceholder': 'Search teams or experts…',
       'composer.loading': 'Loading menu…',
@@ -1516,6 +1516,7 @@ window.__ModuleLoader__.load({
             teams.push({
               name: entry.name,
               label: typeof entry.label === 'string' && entry.label !== '' ? entry.label : undefined,
+              displayName: typeof entry.displayName === 'string' && entry.displayName !== '' ? entry.displayName : undefined,
               description: typeof entry.description === 'string' ? entry.description : undefined,
               search: String(entry.search ?? '').toLowerCase(),
               experts,
@@ -1564,15 +1565,14 @@ window.__ModuleLoader__.load({
           ? menu.teams
           : menu.teams.filter((entry) => tokens.every((token) => entry.search.includes(token)))
         return visible.map((entry) => {
-          // Row shows ONLY the Chinese coordinator title: host MenuView
-          // renders `label ?? name` as the primary line and appends a small
-          // alias twin only when label is set and differs from name — so the
-          // label stays absent and the title rides in `name`. The team id
-          // rides in `value`, the opaque pick payload the pipeline "hands
-          // straight back on pick" (input-trigger types.ts), keeping the
-          // inserted mention the pre-step claim key. `label`/`description`
-          // stay in the server payload for the panel and the composer button.
-          return { name: entry.label ?? entry.name, value: entry.name }
+          // Row shows the team label: the Chinese displayName first, else the
+          // coordinator persona title, else the kebab id. Host MenuView renders
+          // `label ?? name` as the primary line and appends an alias twin only
+          // when label is set and differs from name — so the title rides in
+          // `name` and `label` stays absent. The team id rides in `value`, the
+          // opaque pick payload the pipeline hands back, keeping the inserted
+          // mention the pre-step claim key.
+          return { name: entry.displayName ?? entry.label ?? entry.name, value: entry.name }
         })
       },
       warm() {
@@ -1597,18 +1597,19 @@ window.__ModuleLoader__.load({
     // ---------- composer expert button (M7-2a, conversation.input.left seam S11) ----------
 
     /**
-     * Flattened pick rows: each matching team row followed by its expert rows.
-     * A roster with no specialists (coordinator only, like the bundled njcb
-     * team) collapses to just the team row — the lone expert row would
-     * duplicate the team pick with no dispatch distinction (the coordinator
-     * is the lead itself and never a dispatched specialist). The coordinator
+     * Pick sections grouped by team, so the menu expresses the team→expert
+     * containment instead of one flat "teams then experts" dump. Each section
+     * = one team: a header (Chinese displayName), a whole-team dispatch row,
+     * then that team's expert rows. A roster with no specialists (coordinator
+     * only) collapses to just the team row — the lone expert row would
+     * duplicate the team pick with no dispatch distinction. The coordinator
      * expert row still shows for rosters that have specialists, where naming
      * the lead vs the whole team is a real distinction.
      */
-    function composerRows(menu, query) {
+    function composerSections(menu, query) {
       const text = String(query ?? '').trim().toLowerCase()
       const tokens = text === '' ? [] : text.split(/\s+/).filter((token) => token !== '')
-      const rows = []
+      const sections = []
       for (const team of menu.teams) {
         const roster = team.experts ?? []
         const hasSpecialists = roster.some((expert) => expert.coordinator !== true)
@@ -1623,8 +1624,17 @@ window.__ModuleLoader__.load({
           })
           : []
         if (!teamMatch && experts.length === 0) continue
-        rows.push({ kind: 'team', team })
-        for (const expert of experts) rows.push({ kind: 'expert', team, expert })
+        sections.push({ team, experts })
+      }
+      return sections
+    }
+
+    /** Flat row list derived from sections — the handleSelect lookup table. */
+    function composerRows(sections) {
+      const rows = []
+      for (const section of sections) {
+        rows.push({ kind: 'team', team: section.team })
+        for (const expert of section.experts) rows.push({ kind: 'expert', team: section.team, expert })
       }
       return rows
     }
@@ -1651,13 +1661,16 @@ window.__ModuleLoader__.load({
     /** One Menu data row for a pick row: leading glyph, single-line label. */
     function composerItem(row) {
       if (row.kind === 'team') {
+        // The team name is already the section header above this row, so the
+        // row itself states the ACTION (dispatch the whole team) plus how many
+        // experts that pulls in — never the team name again, and never the
+        // coordinator's persona title (which is its own expert row below).
         return {
           id: composerRowId(row),
           icon: h(TeamGlyph, { size: 16 }),
-          // Team label only — the mention code is inserted on pick, no need
-          // to preview the raw team id in the row.
           label: h('span', { style: ITEM_LINE },
-            h('span', { style: ITEM_NAME }, row.team.label ?? row.team.name),
+            h('span', { style: ITEM_NAME }, t('composer.wholeTeam')),
+            h('span', { style: ITEM_CHIP }, tfmt('composer.expertCount', { count: (row.team.experts ?? []).length })),
           ),
         }
       }
@@ -1754,7 +1767,8 @@ window.__ModuleLoader__.load({
         }
       }, [open, reloadKey])
 
-      const rows = menu === null ? [] : composerRows(menu, query)
+      const sections = menu === null ? [] : composerSections(menu, query)
+      const rows = composerRows(sections)
 
       let items
       if (loadError !== null) {
@@ -1764,22 +1778,23 @@ window.__ModuleLoader__.load({
         ]
       } else if (menu === null) {
         items = [{ type: 'label', id: 'dsh-experts:loading', text: t('composer.loading') }]
-      } else if (rows.length === 0) {
+      } else if (sections.length === 0) {
         items = [{ type: 'label', id: 'dsh-experts:empty', text: t('composer.empty') }]
       } else {
-        // P4 (2026-12-18): team picks and expert picks are distinct actions
-        // (whole-team dispatch vs naming one expert), so the flat interleave
-        // gets two labelled sections. An empty section drops its label row.
+        // P5 (2026-12-18): one section per team — a header naming the team, a
+        // whole-team dispatch row, then that team's experts nested under it.
+        // This shows the team→expert containment (the 13 experts belong to the
+        // named team) instead of a flat "teams then experts" dump, and the
+        // dispatch row reads as an action, not a second copy of the lead.
         items = []
-        const teamRows = rows.filter((row) => row.kind === 'team')
-        const expertRows = rows.filter((row) => row.kind === 'expert')
-        if (teamRows.length > 0) {
-          items.push({ type: 'label', id: 'dsh-experts:group-teams', text: t('composer.groupTeams') })
-          for (const row of teamRows) items.push(composerItem(row))
-        }
-        if (expertRows.length > 0) {
-          items.push({ type: 'label', id: 'dsh-experts:group-experts', text: t('composer.groupExperts') })
-          for (const row of expertRows) items.push(composerItem(row))
+        for (const section of sections) {
+          items.push({
+            type: 'label',
+            id: `dsh-experts:section:${section.team.name}`,
+            text: section.team.displayName ?? section.team.name,
+          })
+          items.push(composerItem({ kind: 'team', team: section.team }))
+          for (const expert of section.experts) items.push(composerItem({ kind: 'expert', team: section.team, expert }))
         }
       }
 
@@ -1813,6 +1828,11 @@ window.__ModuleLoader__.load({
         side: 'top',
         portal: true,
         align: 'start',
+        // Fixed-height, scrollable list: the host Menu's .scrollable viewport
+        // caps at maxVisibleRows row-heights with overflow-y:auto (seam S12).
+        // Without this the cap resolves to the near-full-viewport fallback and
+        // a 13-expert team eats the whole screen (2026-12-18 user report).
+        maxVisibleRows: 10,
         search: {
           label: t('composer.searchPlaceholder'),
           value: query,

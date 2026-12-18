@@ -49,6 +49,7 @@ function menuCandidate() {
     rank: 600,
     metadata: {
       team: 'demo-team',
+      displayName: '演示团队',
       workflow: 'review',
       coordinator: 'lead',
       expertRoster: [
@@ -95,10 +96,12 @@ test('GET answers one menu entry per team with coordinator label and lexicon', a
   const team = payload.teams[0]
   assert.equal(team.name, 'demo-team')
   assert.equal(team.label, '演示负责人')
+  assert.equal(team.displayName, '演示团队', 'team displayName threads through for the section header')
   assert.equal(team.description, '测试用最小团队')
   assert.equal(typeof team.search, 'string')
   assert.ok(team.search.includes('experts-demo-team'), team.search)
   assert.ok(team.search.includes('demo-team'), team.search)
+  assert.ok(team.search.includes('演示团队'), 'displayName is searchable')
   assert.ok(team.search.includes('测试用最小团队'), team.search)
   assert.ok(team.search.includes('务虚汇报与方案评审'), team.search)
   assert.ok(team.search.includes('演示工程师'), team.search)
@@ -142,6 +145,20 @@ test('GET omits label when the coordinator card declares no persona title', asyn
   assert.equal('label' in team, false, 'label is optional and omitted without a card title')
   assert.ok(team.search.includes('demo-team') && !team.search.includes('undefined'), team.search)
   assert.deepEqual(team.experts, [{ id: 'lead', coordinator: true }])
+})
+
+test('GET omits displayName when the manifest declares none', async (t) => {
+  const root = await tempDir()
+  t.after(() => cleanup(root))
+  const { hostCtx, routes } = fakeWebServer()
+  const bare = { ...menuCandidate(), metadata: { ...menuCandidate().metadata } }
+  delete bare.metadata.displayName
+  registerMentionMenuRoute(hostCtx, { resolved: testConfig(), discover: async () => [bare] })
+
+  const payload = await bodyOf(await routes[0].resource(request({ method: 'GET' })))
+  const team = payload.teams[0]
+  assert.equal('displayName' in team, false, 'displayName is optional and omitted when absent')
+  assert.ok(!team.search.includes('undefined'), team.search)
 })
 
 test('GET pins the coordinator first in the experts roster regardless of manifest order', async (t) => {

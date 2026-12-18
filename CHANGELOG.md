@@ -66,6 +66,11 @@
   唯一新增是正文最上方一枚 44px `TeamBadgeMark` 图标行；`INTRO_PANEL`
   样式常量退回编辑弹窗专用。测试断言同步（徽章行居首、chips 行无第二枚徽章、
   描述段紧随其后），全量 368 绿。
+  同日八次 follow-up（用户截图 m03659）：详情弹窗头部改为一行式——44px 团队徽章
+  与团队名同行（宿主 Modal `title` 收 JSX 节点），「N 位专家 · 主持: …」小字行
+  挪进标题正下方，两行文字块高度钉为 44px 与图标对齐；正文删独立图标行与计数段，
+  描述/chips/斜体适用场景顺序样式不变。测试断言徽章与计数行位于 title 节点、
+  正文无徽章无重复计数，全量 368 绿。
 - M10 知识库采集（方案 B 落地，2026-12-18 用户拍板「选B方案…每周五统一上传，不含C」）：
   `src/config.js` 新增 5 键（`collectorEnabled` 默认 false 且要求 `wikiSink=mnemon` 否则 fail loud、
   `kbMemoryStore` 默认 `kb-digest`、`collectorStatePath` 默认 `<dshHome>/experts/collector/kb-state.json`

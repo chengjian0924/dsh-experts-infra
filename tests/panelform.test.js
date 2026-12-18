@@ -779,19 +779,25 @@ test('detail modal: hero badge + footer is edit/close only (reset retired)', asy
   assert.equal(buttonByLabel(modal.props.footer, 'team.edit') !== undefined, true)
   assert.equal(buttonByLabel(modal.props.footer, 'modal.close') !== undefined, true)
   assert.equal(buttons(modal.props.footer).length, 2, 'no reset affordance left in the footer')
-  // m03636: the badge row is the only addition — it leads the body; the
-  // description / chips / italic whenToUse / count lines keep their original
-  // order and styling (description renders as a body paragraph now, since
-  // nothing may sit above the Modal description prop).
-  assert.equal(modal.props.description, undefined, 'description moved into the body')
-  const [badgeRow, descP] = modal.children
-  assert.equal(findNodes(badgeRow, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 1,
-    'team badge row leads the detail dialog')
-  assert.equal(findNodes(modal.children[2], (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 0,
-    'chips row carries no second badge')
-  assert.ok(collectTexts(descP).join('') === 'Demo team for panel tests', 'description paragraph follows the badge')
-  const bodyTexts = collectTexts(modal).join('\n')
+  // m03659: the badge shares the header title line with the team name, and
+  // the expert-count line sits under the name inside that same title node;
+  // the body keeps description / chips / italic whenToUse in their original
+  // order with no badge and no count paragraph left in it.
+  assert.equal(modal.props.description, undefined, 'description stays a body paragraph')
+  const titleTexts = collectTexts(modal.props.title).join('\n')
+  assert.equal(findNodes(modal.props.title, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 1,
+    'team badge sits on the title line')
+  assert.ok(titleTexts.includes('panel.expertCount'), 'count line moved under the title')
+  assert.ok(titleTexts.includes('数字银行管理部'), 'title line carries the team name')
+  assert.equal(findNodes(modal.children, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 0,
+    'no badge left in the body')
+  const [descP, chipRow] = modal.children
+  assert.ok(collectTexts(descP).join('') === 'Demo team for panel tests', 'description paragraph leads the body')
+  assert.equal(findNodes(chipRow, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 0,
+    'chips row carries no badge')
+  const bodyTexts = collectTexts(modal.children).join('\n')
   assert.ok(bodyTexts.includes('Use for demos'), 'whenToUse line stays under the chips')
+  assert.equal(bodyTexts.includes('panel.expertCount'), false, 'count line no longer duplicated in the body')
 
   openTeamDetail(tree, 'legacy-team')
   tree = panel.tree

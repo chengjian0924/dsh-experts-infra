@@ -1023,10 +1023,25 @@ window.__ModuleLoader__.load({
         ...(row?.from === undefined ? {} : { from: titleOf(row.from) }),
         ...(row?.to === undefined ? {} : { to: titleOf(row.to) }),
       }))
+      // m03659: the count line lives under the title now (icon + title + count
+      // form one 44px-tall header block); the body keeps its original order.
+      const countLine = `${experts.length} ${t('panel.expertCount')}`
+        + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')
+        + ` · ${t('panel.coordinator')}: ${titleOf(team.coordinator)}`
       return h(Modal, {
         open: true,
         onClose: opts.onClose,
-        title: teamLabel(team),
+        // Host Modal renders `title` as a node in the header row, so the team
+        // mark can sit inline with the name; the column is pinned to the
+        // badge's 44px height (2026-12-19, GUI verification pending).
+        title: h('div', { style: { display: 'flex', alignItems: 'center', gap: 12 } },
+          h(TeamBadgeMark, { size: 44 }),
+          h('div', { style: { display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4, height: 44, minWidth: 0 } },
+            h('span', { style: { fontSize: 16, fontWeight: 600, lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+              teamLabel(team)),
+            h('span', { style: { ...MUTED, fontSize: 12.5, lineHeight: 1.25 } }, countLine),
+          ),
+        ),
         closeLabel: t('modal.close'),
         className: 'dsh-experts-modal',
         contentClassName: 'dsh-experts-modal-body',
@@ -1037,9 +1052,6 @@ window.__ModuleLoader__.load({
           h(Button, { variant: 'ghost', onClick: opts.onClose }, t('modal.close')),
         ),
       },
-        // m03636 定稿:红框内容一律不动,只在最上方加一枚专家团图标——描述、
-        // chips、斜体适用场景、专家计数行保持原结构原样式。
-        h('div', { style: { display: 'flex', margin: '0 0 12px' } }, h(TeamBadgeMark, { size: 44 })),
         team.description === undefined || team.description === '' ? null
           : h('p', { style: { margin: 0, fontSize: 13.5, lineHeight: 1.7, wordBreak: 'break-word' } },
             team.description),
@@ -1057,10 +1069,6 @@ window.__ModuleLoader__.load({
         ),
         team.whenToUse === undefined || team.whenToUse === '' ? null
           : h('p', { style: { ...MUTED, margin: '10px 0 0', fontStyle: 'italic' } }, team.whenToUse),
-        h('p', { style: { ...MUTED, margin: '10px 0 0', fontSize: 12.5 } },
-          `${experts.length} ${t('panel.expertCount')}`
-          + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')
-          + ` · ${t('panel.coordinator')}: ${titleOf(team.coordinator)}`),
         h('h3', { style: SECTION_HEAD }, t('detail.roster')),
         experts.length === 0
           ? h('p', { style: { ...MUTED, margin: 0 } }, t('detail.rosterEmpty'))

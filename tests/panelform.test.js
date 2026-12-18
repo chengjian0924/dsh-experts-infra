@@ -777,15 +777,20 @@ test('edit dialog: only changed fields are written via upsert', async (t) => {
   let tree = panel.tree
   buttonByLabel(modals(tree)[0].props.footer, 'team.edit').props.onClick()
   tree = panel.tree
-  // Team-level dialog: two Inputs, zero textareas (cards left this dialog);
-  // the roster renders as a bullet list instead.
-  assert.equal(inputs(tree).length, 2)
+  // Team-level dialog (2026-12-18 redesign): one Input (whenToUse), zero
+  // textareas — cards left this dialog; the roster renders on top as a
+  // two-column icon grid reusing the expert-card glyphs.
+  assert.equal(inputs(tree).length, 1)
   assert.equal(textareas(tree).length, 0)
   const editTexts = collectTexts(tree).join('\n')
   assert.ok(editTexts.includes('expert.roster'), 'roster section missing')
   assert.ok(editTexts.includes('lead') && editTexts.includes('coder'), 'roster rows missing')
-  const description = inputs(tree).find((n) => n.props.value === 'Demo team for panel tests')
-  description.props.onChange({ target: { value: '新描述' } })
+  assert.ok(
+    findNodes(modals(tree)[0], (n) => n.type === 'span' && n.props.style?.borderRadius === 999).length >= 2,
+    'roster avatar discs missing',
+  )
+  const whenToUse = inputs(tree).find((n) => n.props.value === 'Use for demos')
+  whenToUse.props.onChange({ target: { value: '新时机' } })
   tree = panel.tree
   buttonByLabel(modals(tree)[0].props.footer, 'edit.save').props.onClick()
   await tick()
@@ -794,7 +799,7 @@ test('edit dialog: only changed fields are written via upsert', async (t) => {
   // Whole-array upsert: the pre-existing legacy-team entry is preserved.
   assert.deepEqual(fake.sets[0].next, [
     { team: 'legacy-team', description: '改过的描述' },
-    { team: 'demo-team', description: '新描述' },
+    { team: 'demo-team', whenToUse: '新时机' },
   ])
   // A successful save closes the dialog.
   assert.equal(inputs(tree).length, 0)
@@ -831,8 +836,8 @@ test('edit dialog: client-side validation blocks bad fields before any write', a
   ]
   for (const { value, expect } of badCases) {
     const editTree = openEdit()
-    const description = inputs(editTree).find((n) => n.props.value === 'Demo team for panel tests')
-    description.props.onChange({ target: { value } })
+    const whenToUse = inputs(editTree).find((n) => n.props.value === 'Use for demos')
+    whenToUse.props.onChange({ target: { value } })
     const saveTree = panel.tree
     buttonByLabel(modals(saveTree)[0].props.footer, 'edit.save').props.onClick()
     await tick()
@@ -875,13 +880,13 @@ test('form.set rejection surfaces a loud notice and keeps the dialog open', asyn
   const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
   rowButton[0].props.onClick()
   buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
-  const description = inputs(panel.tree).find((n) => n.props.value === 'Demo team for panel tests')
-  description.props.onChange({ target: { value: '新描述' } })
+  const whenToUse = inputs(panel.tree).find((n) => n.props.value === 'Use for demos')
+  whenToUse.props.onChange({ target: { value: '新时机' } })
   buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.save').props.onClick()
   await tick()
   const tree = panel.tree
   assert.ok(collectTexts(tree).includes('panel.writeRejected'))
-  assert.equal(inputs(tree).length, 2, 'dialog stays open after a rejected write')
+  assert.equal(inputs(tree).length, 1, 'dialog stays open after a rejected write')
 })
 
 test('form.set throwing surfaces the failure reason', async (t) => {
@@ -893,8 +898,8 @@ test('form.set throwing surfaces the failure reason', async (t) => {
   const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
   rowButton[0].props.onClick()
   buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
-  const description = inputs(panel.tree).find((n) => n.props.value === 'Demo team for panel tests')
-  description.props.onChange({ target: { value: '新描述' } })
+  const whenToUse = inputs(panel.tree).find((n) => n.props.value === 'Use for demos')
+  whenToUse.props.onChange({ target: { value: '新时机' } })
   buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.save').props.onClick()
   await tick()
   const texts = collectTexts(panel.tree).join('\n')

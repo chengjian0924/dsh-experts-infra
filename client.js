@@ -109,7 +109,7 @@ window.__ModuleLoader__.load({
       'expert.edit': '编辑专家',
       'expert.editTitle': '编辑专家：{name}',
       'expert.bio': '简介',
-      'expert.roster': '团队成员（人设卡请切到「专家」页逐位编辑）',
+      'expert.roster': '团队成员',
       'modal.close': '关闭',
       'detail.disabledExperts': '已停用专家',
       'detail.disabledExpertsEmpty': '没有已停用的专家。',
@@ -118,8 +118,8 @@ window.__ModuleLoader__.load({
       'detail.coordinatorLock': '团队负责人不可停用。',
       'detail.resetEdits': '重置本团队编辑',
       'edit.title': '编辑团队：{team}',
-      'edit.description': '团队描述（单行）',
-      'edit.whenToUse': '适用场景 whenToUse（单行）',
+      'edit.rosterHint': '人设卡请切到「专家」页逐位编辑',
+      'edit.whenToUse': '适用场景（单行）',
       'edit.expertCard': '{name} 人设卡',
       'edit.save': '保存',
       'edit.saving': '保存中…',
@@ -210,7 +210,7 @@ window.__ModuleLoader__.load({
       'expert.edit': 'Edit expert',
       'expert.editTitle': 'Edit expert: {name}',
       'expert.bio': 'Profile',
-      'expert.roster': 'Team members (persona cards are edited one by one on the Experts tab)',
+      'expert.roster': 'Team members',
       'modal.close': 'Close',
       'detail.disabledExperts': 'Disabled experts',
       'detail.disabledExpertsEmpty': 'No disabled experts.',
@@ -219,7 +219,7 @@ window.__ModuleLoader__.load({
       'detail.coordinatorLock': 'The team coordinator cannot be disabled.',
       'detail.resetEdits': 'Reset edits for this team',
       'edit.title': 'Edit team: {team}',
-      'edit.description': 'Team description (single line)',
+      'edit.rosterHint': 'Persona cards are edited one by one on the Experts tab',
       'edit.whenToUse': 'When to use (single line)',
       'edit.expertCard': '{name} persona card',
       'edit.save': 'Save',
@@ -465,6 +465,16 @@ window.__ModuleLoader__.load({
     const DISABLED_CHIP = { ...CHIP, fontStyle: 'italic' }
     const EDITED_CHIP = {
       ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)',
+    }
+    // 编辑团队弹窗名单（2026-12-18 用户改版）：两列图标卡，头像底盘与专家卡
+    // 同款（AVATAR_BASE + 彩色 tint 沿用 EXPERT_ICONS 的字面 hex 决定）。
+    const EDIT_ROSTER_GRID = {
+      display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, margin: '12px 0 0',
+    }
+    const EDIT_ROSTER_CELL = {
+      display: 'flex', gap: 10, alignItems: 'flex-start', boxSizing: 'border-box',
+      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
+      background: 'var(--dsw-alias-bg-layer-1)', padding: '10px 12px',
     }
 
     // ---------- composer expert chip (M7-2b, conversation.input.left seam S11) ----------
@@ -841,15 +851,12 @@ window.__ModuleLoader__.load({
     }
 
     /** Team-level draft: only fields whose value diverges from the payload are
-     *  validated and sent — untouched fields never block a save. Persona cards
-     *  left this dialog on 2026-12-18 (user: 编辑团队 just lists the roster);
-     *  they are validated per-expert in the expert dialog instead. */
+     *  validated and sent — untouched fields never block a save. The team
+     *  description left this dialog on 2026-12-18 (user redesign: the dialog
+     *  carries whenToUse only); persona cards are validated per-expert in the
+     *  expert dialog instead. */
     function validateDraft(draft) {
       const errors = {}
-      if (draft.description !== draft.origDescription) {
-        const err = validateLineField(draft.description)
-        if (err !== null) errors.description = err
-      }
       if (draft.whenToUse !== draft.origWhenToUse) {
         const err = validateLineField(draft.whenToUse)
         if (err !== null) errors.whenToUse = err
@@ -1094,15 +1101,16 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** Edit dialog: team-level description / whenToUse only. The roster shows
-     *  as a one-line-per-expert bullet list (2026-12-18 user request); persona
-     *  cards moved to the per-expert dialog below. */
+    /** Edit dialog (2026-12-18 user redesign): title carries the Chinese team
+     *  name, no description field, the roster on top as a two-column icon grid
+     *  reusing each expert card's glyph, whenToUse below the roster. Persona
+     *  cards stay in the per-expert dialog. */
     function renderEditModal(draft, errors, opts) {
       const nameOf = (expert) => cardTitle(expert.card) || expert.id
       return h(Modal, {
         open: true,
         onClose: opts.onCancel,
-        title: tfmt('edit.title', { team: draft.teamId }),
+        title: tfmt('edit.title', { team: draft.teamName }),
         closeLabel: t('modal.close'),
         className: 'dsh-experts-modal',
         contentClassName: 'dsh-experts-modal-body',
@@ -1112,13 +1120,38 @@ window.__ModuleLoader__.load({
             opts.saving === true ? t('edit.saving') : t('edit.save')),
         ),
       },
-        h('label', { style: FIELD_LABEL }, t('edit.description')),
-        h(Input, {
-          type: 'text', value: draft.description,
-          onChange: (event) => opts.onField('description', event.target.value),
-          'aria-label': t('edit.description'),
-        }),
-        errors?.description === undefined ? null : h('p', { style: FIELD_ERROR }, t(errors.description)),
+        h('h3', { style: { ...SECTION_HEAD, margin: '2px 0 0' } }, t('expert.roster')),
+        h('p', { style: { ...MUTED, margin: '6px 0 0', fontSize: 12 } }, t('edit.rosterHint')),
+        draft.experts.length === 0
+          ? h('p', { style: { ...MUTED, margin: '10px 0 0' } }, '—')
+          : h('div', { style: EDIT_ROSTER_GRID },
+            draft.experts.map((expert) => {
+              const glyph = EXPERT_ICONS[expert.id] ?? FALLBACK_ICON
+              const isLead = expert.role === 'coordinator'
+              const gist = oneSentence(personaExcerpt(expert.card) || String(expert.role ?? ''))
+              return h('div', { key: expert.id, style: EDIT_ROSTER_CELL },
+                h('span', {
+                  style: {
+                    ...AVATAR_BASE, width: 34, height: 34,
+                    background: `${glyph.color}1F`,
+                    ...(isLead ? { border: `1.5px solid ${glyph.color}` } : { border: `1px solid ${glyph.color}55` }),
+                  },
+                  'aria-hidden': 'true',
+                }, h(ExpertGlyph, { expertId: expert.id, size: 17 })),
+                h('div', { style: { flex: 1, minWidth: 0 } },
+                  h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+                    h('strong', { style: { fontSize: 13, wordBreak: 'break-word' } }, nameOf(expert)),
+                    isLead ? h('span', {
+                      style: { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' },
+                    }, t('panel.coordinator')) : null,
+                  ),
+                  gist === '' ? null : h('p', {
+                    style: { ...MUTED, margin: '4px 0 0', fontSize: 12, lineHeight: 1.55 },
+                  }, gist),
+                ),
+              )
+            }),
+          ),
         h('label', { style: FIELD_LABEL }, t('edit.whenToUse')),
         h(Input, {
           type: 'text', value: draft.whenToUse,
@@ -1126,18 +1159,6 @@ window.__ModuleLoader__.load({
           'aria-label': t('edit.whenToUse'),
         }),
         errors?.whenToUse === undefined ? null : h('p', { style: FIELD_ERROR }, t(errors.whenToUse)),
-        h('label', { style: FIELD_LABEL }, t('expert.roster')),
-        draft.experts.length === 0
-          ? h('p', { style: { ...MUTED, margin: 0 } }, '—')
-          : h('ul', { style: { margin: '4px 0 0', paddingLeft: 18, display: 'grid', gap: 4 } },
-              draft.experts.map((expert) => h('li', {
-                key: expert.id,
-                style: { fontSize: 13, lineHeight: 1.6, wordBreak: 'break-word', color: 'var(--dsw-alias-text-l2)' },
-              },
-                h('strong', { style: { color: 'var(--dsw-alias-text-l1)' } }, nameOf(expert)),
-                '：' + oneSentence(personaExcerpt(expert.card) || String(expert.role ?? '')),
-              )),
-            ),
       )
     }
 
@@ -1525,12 +1546,13 @@ window.__ModuleLoader__.load({
         setEditErrors(null)
         setEditDraft({
           teamId: team.team,
-          // Read-only roster for the bullet list; editing moved to the
+          // Chinese-first title (2026-12-18 ruling): the dialog never shows
+          // the kebab id — teamLabel carries the displayName when declared.
+          teamName: teamLabel(team),
+          // Read-only roster for the icon grid; editing moved to the
           // per-expert dialog (2026-12-18).
           experts: Array.isArray(team.experts) ? team.experts : [],
-          description: typeof team.description === 'string' ? team.description : '',
           whenToUse: typeof team.whenToUse === 'string' ? team.whenToUse : '',
-          origDescription: typeof team.description === 'string' ? team.description : '',
           origWhenToUse: typeof team.whenToUse === 'string' ? team.whenToUse : '',
         })
       }
@@ -1596,7 +1618,6 @@ window.__ModuleLoader__.load({
           return
         }
         const patch = {}
-        if (draft.description !== draft.origDescription) patch.description = draft.description
         if (draft.whenToUse !== draft.origWhenToUse) patch.whenToUse = draft.whenToUse
         if (Object.keys(patch).length === 0) {
           // Nothing changed: close without a write.

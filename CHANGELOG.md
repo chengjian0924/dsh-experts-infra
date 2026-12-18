@@ -16,6 +16,14 @@
   `edit.expertCardHint` 技术提示行（词典 zh/en 各 −2 键），重排版为彩色头像 hero
   （46px 圆盘复用 `ExpertGlyph` 同款配色底盘，lead 1.5px 实边）+ 名字/chips 同行、
   简介段、分隔线、色点人设卡标签、textarea 10→12 行；校验错误显示保留原位。
+  同日二次 follow-up（用户截图圈红，「编辑团队」弹窗改版）：弹窗标题改用中文团队名
+  （`teamLabel`，英文 id 不再出现）；删除团队描述输入——弹窗只写 whenToUse，
+  存量 description 叠加仍生效并继续在详情弹窗展示；成员名单上移到弹窗顶部，
+  渲染为两列图标卡（`EDIT_ROSTER_GRID`/`EDIT_ROSTER_CELL`，复用专家卡同款
+  `ExpertGlyph` + `AVATAR_BASE` 彩色底盘，lead 加粗描边并挂「负责人」chip，
+  每人一句 `oneSentence` 简介）；适用场景输入移到名单下方，标签去掉英文字段名。
+  词典 zh/en 各 −1 +1 键（删 `edit.description`，增 `edit.rosterHint`）。
+  `tests/panelform.test.js` 编辑弹窗用例同步为单输入 + 图标底盘断言，全量 368 绿。
 - M10 知识库采集（方案 B 落地，2026-12-18 用户拍板「选B方案…每周五统一上传，不含C」）：
   `src/config.js` 新增 5 键（`collectorEnabled` 默认 false 且要求 `wikiSink=mnemon` 否则 fail loud、
   `kbMemoryStore` 默认 `kb-digest`、`collectorStatePath` 默认 `<dshHome>/experts/collector/kb-state.json`

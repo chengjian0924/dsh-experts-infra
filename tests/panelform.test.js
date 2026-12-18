@@ -467,6 +467,21 @@ test('cards show a one-sentence gist only; whenToUse prose stays off cards', asy
   texts = collectTexts(experts.tree).join('\n')
   assert.ok(texts.includes('人设首句。'), 'expert card carries the persona first sentence')
   assert.ok(!texts.includes('第二句不上卡片。'), 'persona excerpt cut to one sentence')
+  // 2026-12-18 follow-up: gist ≤50 chars and fully visible — no line-clamp
+  // class may survive on any card paragraph.
+  for (const p of findNodes(experts.tree, (n) => n.type === 'p')) {
+    const cls = p.props.className ?? ''
+    assert.ok(!String(cls).includes('clamp'), 'card paragraph is not line-clamped')
+  }
+  for (const p of findNodes(teams.tree, (n) => n.type === 'p')) {
+    assert.ok(!String(p.props.className ?? '').includes('clamp'), 'team row paragraph is not line-clamped')
+  }
+  // A first sentence longer than 50 chars is hard-trimmed to 50 + ellipsis.
+  payload.teams[0].experts[0].card = '# 首席\n\n' + '甲'.repeat(60) + '。尾句。\n'
+  const long = await readyPanel(t, { payload, tab: 'experts' })
+  const longTexts = collectTexts(long.tree).join('\n')
+  assert.ok(longTexts.includes('甲'.repeat(50) + '…'), 'over-long first sentence trims to 50 chars')
+  assert.ok(!longTexts.includes('甲'.repeat(51)), 'never more than 50 sentence chars on a card')
 })
 
 // ---------- M9 tabs + expert cards ----------

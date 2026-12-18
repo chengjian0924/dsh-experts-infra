@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 卡片一句话再收紧（2026-12-18 用户反馈「只用一句话描述该专家，字数不超过 50 字，卡片大小
+  要放得下完整一句话」）：`oneSentence` 上限 96→50 字；专家卡与团队行描述段去掉 line-clamp
+  （自然换行完整显示，不再被截成一行）；clamp1/2/3 死样式类随之清除。真实 13 张卡实测
+  31–48 字全部完整可见。回归断言 tests/panelform.test.js「cards show a one-sentence gist
+  only」（无 clamp 类 + 超长首句 50 字截断加省略号）。
 - director 专家头衔改名（2026-12-18 用户「数字银行管理部负责人统一改成数字银行管理部总经理」）：
   仅替换精确专家名串 `数字银行管理部负责人` → `数字银行管理部总经理`。人设卡标题是权威源，改
   `teams/njcb-digital-banking/experts/director.md:1` 后运行时全链自动生效（面板展示名、`@` 下拉候选

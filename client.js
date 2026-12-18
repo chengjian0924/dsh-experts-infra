@@ -307,12 +307,13 @@ window.__ModuleLoader__.load({
       return text.length > maxChars ? `${text.slice(0, maxChars).trimEnd()}…` : text
     }
 
-    /** Card summaries: one sentence only (2026-12-18 user request — cards
-     *  carry a single-line gist, no "when to use" prose; full text stays in
-     *  the detail modal and the title tooltip). Cuts at the first sentence
-     *  ender (CJK 。！？…, latin ./!/? only when not inside a number), else
-     *  falls back to a hard maxChars trim. */
-    function oneSentence(text, maxChars = 96) {
+    /** Card summaries: one sentence, ≤50 chars, rendered in full (2026-12-18
+     *  user request — cards carry a single short gist the card has room for;
+     *  no "when to use" prose, no line-clamp cutting the sentence off; full
+     *  text stays in the detail modal). Cuts at the first sentence ender
+     *  (CJK 。！？…, latin ./!/? only when not inside a number), else falls
+     *  back to a hard maxChars trim. */
+    function oneSentence(text, maxChars = 50) {
       if (typeof text !== 'string') return ''
       let flat = text.replace(/\s+/g, ' ').trim()
       if (flat.startsWith('（') && flat.endsWith('）')) flat = flat.slice(1, -1).trim()
@@ -526,9 +527,6 @@ window.__ModuleLoader__.load({
     const CSS = [
       '@keyframes dsh-experts-pulse{0%,100%{opacity:.45}50%{opacity:1}}',
       '.dsh-experts-skel{animation:dsh-experts-pulse 1.15s ease-in-out infinite}',
-      '.dsh-experts-clamp1{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}',
-      '.dsh-experts-clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
-      '.dsh-experts-clamp3{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}',
       '.dsh-experts-tab:hover{border-color:var(--dsw-alias-border-l2)}',
       '.dsh-experts-tab:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
       '.dsh-experts-prow:hover{background:var(--dsw-alias-interactive-bg-hover)}',
@@ -1193,7 +1191,7 @@ window.__ModuleLoader__.load({
             disabled: isLead || teamDisabled || opts.busy === true,
           }) : null,
         ),
-        body === '' ? null : h('p', { className: 'dsh-experts-clamp1', style: { ...MUTED, margin: 0, minHeight: 0 }, title: excerpt }, body),
+        body === '' ? null : h('p', { style: { ...MUTED, margin: 0, minHeight: 0, wordBreak: 'break-word' }, title: excerpt }, body),
         h('div', { style: CARD_FOOT },
           h('span', { style: CHIP }, teamLabel(team)),
           h('div', { style: { flex: 1 } }),
@@ -1235,7 +1233,7 @@ window.__ModuleLoader__.load({
               h('span', { style: { ...CHIP, flexShrink: 0 } }, team.workflow ?? '?'),
             ),
             team.description === undefined || team.description === '' ? null : h('p', {
-              className: 'dsh-experts-clamp1', style: { ...MUTED, margin: '8px 0 0' },
+              style: { ...MUTED, margin: '8px 0 0', wordBreak: 'break-word' },
               title: team.description,
             }, oneSentence(team.description)),
           ),

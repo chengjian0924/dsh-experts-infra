@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- 遮蔽排雷（2026-12-19 用户「为什么专家卡片中还是负责人」）：desktop profile
+  `~/.dsh/profiles/desktop/cordis.patch.yml` 的 `teamEdits` 里存有一条改名前保存的
+  director 旧人设卡 overlay，面板 payload 以 overlay 优先，遮蔽了仓库 `director.md`
+  的「总经理」改名。已删除该 experts 卡块（保留同条目的 whenToUse 编辑），改前备份
+  `cordis.patch.yml.bak-m12`；需重启 dsh 生效（settings 服务内存快照可能回写旧值）。
+  教训：**面板保存过人设卡的团队，仓库 md 改名不会传导到 overlay**——后续改名需同步
+  检查 settings 覆盖层。
+
 - M11 面板卡片与编辑弹窗改版（2026-12-18 用户三连要求）：专家团卡片加高
   （`TEAM_ROW_MIN_HEIGHT=138`，描述恢复全文两行 clamp + hover 兜底，底栏 `marginTop:auto`
   对齐等高行）；「编辑团队」弹窗删除逐专家人设卡 textarea 组，改为团队成员分点列表

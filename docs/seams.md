@@ -491,6 +491,16 @@ onSelect/onClose 行为、side/portal/align 常量；原语以 marker 桩替换�
   loadHostSchemastery() 对每个候选实测 `factory.object({}).volatile` 是否为
   函数，无 volatile 的候选跳过，保证只有支持活键的宿主才启用表单通道
   （不支持时 hasLiveConfig()=false，面板降级为只读，不伪装可写）。
+- **加载通道必须走 ESM import（2026-12-18 只读事故根因）**：旧实现用
+  `createRequire(...)(<层>/lib/index.cjs)`，而 CJS 构建内部
+  `require('@deepseek-ai/cosmokit')`（纯 ESM 包）依赖 Node require(esm) 桥；
+  宿主启动期 ESM 图并发加载 cosmokit 时该桥硬抛
+  `ERR_REQUIRE_ASYNC_MODULE`（"Cannot require() ES Module … because it is not
+  yet fully loaded … race condition"），每次重启 dsh 面板必现只读。修复：
+  probe 改 async（schema.js 顶层 await），候选 `<层>/lib/index.mjs` 先行
+  （exports `"."` 条件 import=./lib/index.mjs，default 导出即工厂，
+  ELECTRON_RUN_AS_NODE 实机验证）、`.cjs` 仅对无 mjs 构建的宿主兜底；
+  ESM import 与宿主共享模块图，加载器等待在途依赖完成，无桥竞态。
 
 **引擎侧活状态读取（红线 1 的「不猜 API」边界）**
 

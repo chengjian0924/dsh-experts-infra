@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- 修复：每次重启宿主专家面板必现只读（无法停用团队/专家）。根因是
+  schema.js 用 `require(schemastery/lib/index.cjs)` 探测宿主 schema 工厂，
+  CJS 构建内部 require 纯 ESM 的 `@deepseek-ai/cosmokit` 走 Node require(esm)
+  桥，宿主启动 ESM 图并发时硬抛 `ERR_REQUIRE_ASYNC_MODULE`（诊断透传 cf42ef3
+  取证）。probe 改为顶层 await 的 ESM import，候选 `lib/index.mjs` 先行、
+  `.cjs` 仅兜底；ESM 加载器等待在途依赖，无桥竞态（详见 docs/seams.md §16、
+  接点台账同步）。
 - 专家召唤下拉框（composer 专家按钮 + `@` 触发源）重构（取代 P4 两段平铺）：
   ① 固定高度可滚动——ExpertsComposerButton 给宿主 Menu 传 `maxVisibleRows: 10`，
   命中原语内置的 `.scrollable` 视口上限（`max-height: calc(var(--dsh-menu-visible-rows)*row)`

@@ -11,10 +11,21 @@
  * resolved, and exported as `undefined` otherwise: a host without schemastery
  * keeps loading the plugin with plain-object config (config.js unwraps nothing,
  * the panel degrades to read-only).
+ *
+ * The host build must be pulled in through the ESM loader (`await import`),
+ * never through `require(schemastery/lib/index.cjs)`: the CJS build requires
+ * `@deepseek-ai/cosmokit`, a pure-ESM package, and Node's require(esm) bridge
+ * hard-fails with ERR_REQUIRE_ASYNC_MODULE whenever that module is mid-load in
+ * the host's startup ESM graph (the 2026-12-18 read-only-panel incident: every
+ * restart raced the bridge and the panel came up read-only). An ESM import
+ * shares the host's module graph, so the loader simply waits for the in-flight
+ * dependencies instead of throwing. The probe therefore runs asynchronously at
+ * module evaluation (top-level await).
  */
 
 import { createRequire } from 'node:module'
 import { existsSync, readdirSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -32,16 +43,33 @@ const probe = { dshHome: null, candidates: [], loaded: null }
  * 2. `<dshHome>/profiles/node_modules/...` (GUI default profile);
  * 3. any `<dshHome>/profiles/<name>/node_modules/...` (multi-profile hosts,
  *    including linked development profiles).
+ * Within each location the ESM build (`lib/index.mjs`) is probed first and the
+ * CJS build only as a fallback for hosts that ship no `.mjs`.
  */
 function schemasteryCandidates() {
   const candidates = []
+  /** ESM sibling of a CJS entry path (identity when not a .cjs path). */
+  const esmTwin = (path) => path.replace(/\.cjs$/, '.mjs')
   try {
-    candidates.push(createRequire(import.meta.url).resolve('@deepseek-ai/schemastery'))
+    const resolved = createRequire(import.meta.url).resolve('@deepseek-ai/schemastery')
+    candidates.push(esmTwin(resolved), resolved)
   } catch {
     // not installed as a package neighbor; fall through to profile lookup
   }
   const dshHome = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
   const profilesRoot = join(dshHome, 'profiles')
+  const layer = (...parts) => join(profilesRoot, ...parts, '@deepseek-ai', 'schemastery', 'lib', 'index.mjs')
+  candidates.push(layer('node_modules'))
+  try {
+    for (const entry of readdirSync(profilesRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+      candidates.push(layer(entry.name, 'node_modules'))
+    }
+  } catch {
+    // no profiles directory (headless hosts) — the first candidates decide
+  }
+  // CJS fallbacks trail every ESM probe so hosts without an .mjs build still
+  // resolve (accepting the require-bridge race there is better than no Config).
   candidates.push(
     join(profilesRoot, 'node_modules', '@deepseek-ai', 'schemastery', 'lib', 'index.cjs'),
   )
@@ -53,13 +81,13 @@ function schemasteryCandidates() {
       )
     }
   } catch {
-    // no profiles directory (headless hosts) — the first candidates decide
+    // same reason as above
   }
   return candidates.filter((path, index) => candidates.indexOf(path) === index)
 }
 
 /** @returns {Function | undefined} the schemastery factory when loadable */
-function loadHostSchemastery() {
+async function loadHostSchemastery() {
   probe.dshHome = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
   for (const candidate of schemasteryCandidates()) {
     if (!existsSync(candidate)) {
@@ -69,8 +97,13 @@ function loadHostSchemastery() {
     const entry = { path: candidate, outcome: 'load-failed' }
     probe.candidates.push(entry)
     try {
-      const mod = createRequire(import.meta.url)(candidate)
-      const factory = typeof mod === 'function' ? mod : typeof mod?.default === 'function' ? mod.default : undefined
+      // ESM import for both builds: importing a .cjs path yields its
+      // module.exports on `default`, which the pick below already handles.
+      const mod = await import(pathToFileURL(candidate).href)
+      const factory = typeof mod === 'function' ? mod
+        : typeof mod?.default === 'function' ? mod.default
+        : typeof mod?.object === 'function' ? mod
+        : undefined
       if (factory === undefined) {
         entry.outcome = 'not-a-factory'
         continue
@@ -97,7 +130,10 @@ function loadHostSchemastery() {
   return undefined
 }
 
-const z = loadHostSchemastery()
+// Top-level await: the plugin's module evaluation finishes only once the host
+// build has been (or definitively was not) found — see the header note on why
+// this must go through the ESM loader.
+const z = await loadHostSchemastery()
 
 /**
  * Live team-state schema. Only the three new keys are declared: schemastery

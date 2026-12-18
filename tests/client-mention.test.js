@@ -19,7 +19,6 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { pathToFileURL } from 'node:url'
 
 const MODULE_PATH = new URL('../client.js', import.meta.url)
 const MENTION_MENU_URL = '/api/dsh-experts/mention-menu'
@@ -52,7 +51,11 @@ const primitivesShim = {
 /** Fresh module instance (cache state included) per call. */
 async function freshClientModule() {
   capturedEntry = null
-  const url = `${pathToFileURL(MODULE_PATH.pathname).href}?v=${Math.random().toString(36).slice(2)}`
+  // Use the file URL as-is: round-tripping through .pathname re-derives an
+  // absolute path and pathToFileURL() re-prefixes the drive on Windows
+  // (D:\D:\...), breaking module resolution there. The query alone makes
+  // each import a distinct module instance.
+  const url = `${MODULE_PATH.href}?v=${Math.random().toString(36).slice(2)}`
   await import(url)
   assert.ok(capturedEntry, 'ModuleLoader.load was not called')
   assert.equal(capturedEntry.id, 'dsh-experts')

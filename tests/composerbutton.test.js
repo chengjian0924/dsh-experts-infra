@@ -20,7 +20,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
 
 const MODULE_PATH = new URL('../client.js', import.meta.url)
 const PRIMITIVES_ID = '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -141,7 +140,9 @@ async function loadButton({ translate } = {}) {
   const { ReactShim, render } = createReact()
   capturedEntry = null
   const requireNames = []
-  const url = `${pathToFileURL(MODULE_PATH.pathname).href}?v=${Math.random().toString(36).slice(2)}`
+  // See client-mention.test.js: importing via the file URL directly avoids
+  // the Windows doubled-drive prefix that pathToFileURL(pathname) produced.
+  const url = `${MODULE_PATH.href}?v=${Math.random().toString(36).slice(2)}`
   await import(url)
   assert.ok(capturedEntry, 'ModuleLoader.load was not called')
   assert.equal(capturedEntry.id, 'dsh-experts')

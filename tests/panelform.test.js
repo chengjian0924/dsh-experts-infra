@@ -439,7 +439,9 @@ test('team card layout: single badge glyph, edit button in bottom row', async (t
   const rows = findNodes(panel.tree, (n) => n.props.className === 'dsh-experts-teamrow')
   assert.equal(rows.length, 2)
   for (const row of rows) {
-    assert.equal(findNodes(row, (n) => n.type === IconAgentsOutlineMediumStub).length, 1,
+    // The badge is the shared TeamBadgeMark component (composer rows reuse
+    // it); the shim does not expand function components, so match by name.
+    assert.equal(findNodes(row, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 1,
       'exactly one team badge per card (avatar stack retired)')
     const [top, footer] = row.children
     const editIn = (node) => buttons(node).some((b) => collectTexts(b).join('') === 'team.edit')
@@ -793,6 +795,12 @@ test('edit dialog: only changed fields are written via upsert', async (t) => {
   const atRoster = modalTexts.indexOf('expert.roster')
   assert.ok(modalTexts.includes('Demo team for panel tests'), 'team intro line missing')
   assert.ok(atIntro !== -1 && atIntro < atWhen && atWhen < atRoster, 'dialog section order changed')
+  // Intro carries the same gradient team mark as the sidebar cards (2026-12-18);
+  // the mark is the shared TeamBadgeMark component (shim keeps it opaque).
+  assert.ok(
+    findNodes(modals(tree)[0], (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length >= 1,
+    'team badge icon missing from intro panel',
+  )
   assert.ok(
     findNodes(modals(tree)[0], (n) => n.type === 'span' && n.props.style?.borderRadius === 999).length >= 2,
     'roster avatar discs missing',

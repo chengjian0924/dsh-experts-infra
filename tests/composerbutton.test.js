@@ -427,6 +427,11 @@ test('teams tab lists only whole-team dispatch rows', async (t) => {
 
   const rows = findNodes(body, isRow)
   assert.equal(rows.length, 1, 'one whole-team row')
+  // 2026-12-18 user request: the dropdown team row carries the same gradient
+  // TeamBadgeMark as the sidebar team cards (the old TeamGlyph svg is retired).
+  const badge = findNodes(rows[0], (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark')
+  assert.equal(badge.length, 1, 'team row leads with the shared gradient badge')
+  assert.equal(badge[0].props.size, 20, 'badge scaled to row height')
   const texts = rowTexts(rows[0])
   assert.ok(texts.includes('演示团队'), 'team row names the team by displayName')
   assert.ok(texts.some((part) => part.includes('2')), 'team row shows the expert count')

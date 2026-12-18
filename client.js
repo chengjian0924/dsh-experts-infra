@@ -480,6 +480,11 @@ window.__ModuleLoader__.load({
       border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
       background: 'var(--dsw-alias-bg-layer-1)', padding: '10px 12px',
     }
+    const EDIT_INTRO_PANEL = {
+      display: 'flex', gap: 12, alignItems: 'flex-start', boxSizing: 'border-box',
+      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 12,
+      background: 'var(--dsw-alias-bg-layer-1)', padding: '14px 16px',
+    }
 
     // ---------- composer expert chip (M7-2b, conversation.input.left seam S11) ----------
     // Trigger mirrors the host permission-select chip idiom (height 28,
@@ -599,23 +604,6 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Three colored busts — the amber lead stands taller in front, blue and
-     * violet specialists flank. Literal hex per the colored-icon decision
-     * (2026-12-18), same palette family as EXPERT_ICONS.
-     */
-    function TeamGlyph({ size = 24 }) {
-      const height = Math.round(size * 0.9)
-      return h('svg', { viewBox: '0 0 36 32', width: size, height, 'aria-hidden': 'true', style: { flexShrink: 0, display: 'block' } },
-        h('circle', { cx: 7.6, cy: 13.5, r: 3.4, fill: '#3b82f6' }),
-        h('path', { d: 'M2.4 29.6v-2.2a5.2 5.2 0 0 1 10.4 0v2.2z', fill: '#3b82f6' }),
-        h('circle', { cx: 28.4, cy: 13.5, r: 3.4, fill: '#8b5cf6' }),
-        h('path', { d: 'M23.2 29.6v-2.2a5.2 5.2 0 0 1 10.4 0v2.2z', fill: '#8b5cf6' }),
-        h('circle', { cx: 18, cy: 9.2, r: 4.2, fill: '#f59e0b' }),
-        h('path', { d: 'M10.6 29.6v-3.6a7.4 7.4 0 0 1 14.8 0v3.6z', fill: '#f59e0b' }),
-      )
-    }
-
-    /**
      * Colored lucide glyph for one expert, keyed by internal expert id.
      * Unknown ids (other teams) fall back to a neutral user glyph. Display
      * text stays the Chinese persona title; the id only picks the picture.
@@ -667,19 +655,26 @@ window.__ModuleLoader__.load({
     // of the title row and squeezed the name to a vertical sliver (user report
     // 2026-12-18). Literal hex gradient — alias tokens carry no team palette
     // (same precedent as EXPERT_ICONS); IconAgentsOutlineMedium is the host
-    // multi-person glyph (seam S12).
-    function renderTeamBadge(experts) {
-      const list = Array.isArray(experts) ? experts : []
-      const title = list.map((expert) => cardTitle(expert?.card) || expert?.id).filter(Boolean).join(' · ')
+    // multi-person glyph (seam S12). Shared by the sidebar team cards (46px)
+    // and the composer dropdown team rows (20px, 2026-12-18 user request: the
+    // dropdown icon must match the card icon — TeamGlyph is gone).
+    function TeamBadgeMark({ size = 46, title }) {
       return h('span', {
         style: {
-          width: 46, height: 46, borderRadius: 12, flexShrink: 0, boxSizing: 'border-box',
+          width: size, height: size, borderRadius: Math.round(size * 0.26), flexShrink: 0,
+          boxSizing: 'border-box',
           display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff',
           background: 'linear-gradient(135deg, #6a7cf5, #22b8cf)',
         },
-        title: title === '' ? undefined : title,
+        title: title === undefined || title === '' ? undefined : title,
         'aria-hidden': 'true',
-      }, h(IconAgentsOutlineMedium, { size: 24 }))
+      }, h(IconAgentsOutlineMedium, { size: Math.round(size * 0.52) }))
+    }
+
+    function renderTeamBadge(experts) {
+      const list = Array.isArray(experts) ? experts : []
+      const roster = list.map((expert) => cardTitle(expert?.card) || expert?.id).filter(Boolean).join(' · ')
+      return h(TeamBadgeMark, { size: 46, title: roster })
     }
 
     const PRIORITY_COLORS = {
@@ -1126,11 +1121,21 @@ window.__ModuleLoader__.load({
             opts.saving === true ? t('edit.saving') : t('edit.save')),
         ),
       },
-        h('h3', { style: { ...SECTION_HEAD, margin: '2px 0 0' } }, t('edit.intro')),
-        draft.description === ''
-          ? h('p', { style: { ...MUTED, margin: '6px 0 0', fontSize: 12 } }, t('edit.introEmpty'))
-          : h('p', { style: { margin: '6px 0 0', fontSize: 13, lineHeight: 1.6, wordBreak: 'break-word' } },
-            draft.description),
+        // Intro panel (2026-12-18): same gradient team mark as the sidebar
+        // cards (TeamBadgeMark, the one badge shared with the composer rows),
+        // heading + read-only description in a bordered panel mirroring the
+        // roster cells below.
+        h('div', { style: { ...EDIT_INTRO_PANEL, margin: '2px 0 0' } },
+          h(TeamBadgeMark, { size: 40 }),
+          h('div', { style: { flex: 1, minWidth: 0 } },
+            h('h3', { style: { ...SECTION_HEAD, margin: 0 } }, t('edit.intro')),
+            draft.description === ''
+              ? h('p', { style: { ...MUTED, margin: '6px 0 0', fontSize: 12, lineHeight: 1.6 } },
+                t('edit.introEmpty'))
+              : h('p', { style: { margin: '6px 0 0', fontSize: 13, lineHeight: 1.65, wordBreak: 'break-word' } },
+                draft.description),
+          ),
+        ),
         h('label', { style: FIELD_LABEL }, t('edit.whenToUse')),
         h(Input, {
           type: 'text', value: draft.whenToUse,
@@ -2144,7 +2149,7 @@ window.__ModuleLoader__.load({
         className: 'dsh-experts-prow', style: POPOVER_ROW,
         onClick: () => onPick(row),
       },
-        h(TeamGlyph, { size: 18 }),
+        h(TeamBadgeMark, { size: 20 }),
         h('span', { style: { ...ITEM_LINE, flex: '1 1 auto' } },
           h('span', { style: ITEM_NAME }, team.displayName ?? team.name),
         ),

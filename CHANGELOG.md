@@ -32,6 +32,12 @@
   词典 zh/en 增 `edit.intro`/`edit.introEmpty`、改写 `edit.rosterHint`。
   `tests/panelform.test.js` 新增弹窗联动用例（层叠/合并写回/取消保底）+ 顺序断言，
   全量 369 绿。
+  同日四次 follow-up（用户截图圈红侧栏卡片徽章）：会话框「专家」下拉的专家团行图标
+  与左侧栏团队卡统一——`composerTeamRow` 弃用三色 `TeamGlyph` svg，改渲染共享
+  `TeamBadgeMark`（蓝青渐变圆角底盘 + 宿主 `IconAgentsOutlineMedium`，行内 20px）；
+  `renderTeamBadge` 收敛为该组件的 46px 调用，`TeamGlyph` 删除。
+  `tests/panelform.test.js` 两处徽章断言改为按组件名匹配（shim 不展开函数组件），
+  `tests/composerbutton.test.js` 团队行新增徽章 + 尺寸断言，全量 369 绿。
 - M10 知识库采集（方案 B 落地，2026-12-18 用户拍板「选B方案…每周五统一上传，不含C」）：
   `src/config.js` 新增 5 键（`collectorEnabled` 默认 false 且要求 `wikiSink=mnemon` 否则 fail loud、
   `kbMemoryStore` 默认 `kb-digest`、`collectorStatePath` 默认 `<dshHome>/experts/collector/kb-state.json`

@@ -9,20 +9,22 @@
   取证）。probe 改为顶层 await 的 ESM import，候选 `lib/index.mjs` 先行、
   `.cjs` 仅兜底；ESM 加载器等待在途依赖，无桥竞态（详见 docs/seams.md §16、
   接点台账同步）。
-- 专家召唤下拉框（composer 专家按钮 + `@` 触发源）重构（取代 P4 两段平铺）：
-  ① 固定高度可滚动——ExpertsComposerButton 给宿主 Menu 传 `maxVisibleRows: 10`，
-  命中原语内置的 `.scrollable` 视口上限（`max-height: calc(var(--dsh-menu-visible-rows)*row)`
-  + `overflow-y:auto`）；此前未传该 prop，上限解析为近全屏兜底值，13 位专家的团队
-  会把菜单撑满整屏（2026-12-18 用户反馈）。② 按团队分组体现包含关系——`composerRows`
-  拆成 `composerSections`（每团队一节）+ `composerRows(sections)`（选择查表），渲染为
-  「团队 displayName 节标题 → 整团派遣行 → 该团队专家行」，取代原「专家团/专家」两段平铺。
-  ③ 整团派遣行去重——团队行不再显示主持人 persona 名（与主持人专家行重复），改为
-  `整团派遣` + `N 位专家` 计数 chip；`@` 触发源候选行优先显示 displayName。
-  mention-menu 负载（src/web.js serializeMentionMenu）团队对象透传 `displayName`
-  （来自 candidate.metadata.displayName，缺省省略）并入 search 命中串。locale 新增
-  `composer.wholeTeam`/`composer.expertCount`，删除 `composer.groupTeams`/`composer.groupExperts`。
-  测试：tests/composerbutton.test.js 节布局/计数/滚动上限断言、tests/mentionmenu.test.js
-  displayName 透传+可搜+缺省省略 2 例。全量 351 + guard 13 绿。
+- 专家召唤下拉框（composer 专家按钮）重构为「专家 / 专家团」双 Tab（取代此前两段
+  平铺 + `maxVisibleRows` 方案）：宿主 primitives Menu 只作外壳（portal、CSS-anchor
+  定位、外点 / Escape 关闭），其内置「搜索在上、items 在下」无法表达图要求的 Tab 条，
+  故整块浮层改由 Menu `children` 自定义渲染，顺序为 分段 Tab「专家｜专家团」→ 搜索框 →
+  固定高度可滚动列表（组件自带 `overflowY:auto`，不再传 `maxVisibleRows`，移除
+  `composerItem`/`composerRows`/`onSelect`/`footer`）。专家 Tab 按团队分组、只列专家
+  （含 coordinator，去掉了与专家行重复的整团派遣行），行内彩色 glyph + persona 标题、
+  coordinator 挂「主持人」chip；专家团 Tab 只列整团派遣行（团队 glyph + displayName +
+  `N 位专家` 计数 chip）。搜索按当前 Tab 过滤，仅匹配 persona 标题与团队 search 命中串，
+  专家 id 始终隐藏。选中经 `inputActions` span-CAS 插入纯文本（团队→`@name `；专家→
+  `@persona 标题 `），冲突保留浮层并置顶重试。修复同名函数回归：composer 的
+  `renderTeamRow`/`renderExpertRow` 与面板 `:1113` 的 `renderTeamRow` 在工厂作用域内冲突，
+  后声明覆盖前声明导致面板团队行误用 composer 实现——重命名为 `composerTeamRow`/
+  `composerExpertRow`。locale 删 `composer.wholeTeam`/`composer.empty`，加
+  `composer.emptyExperts`/`composer.emptyTeams`。测试：tests/composerbutton.test.js 全量
+  重写为驱动双 Tab（13 例）。全量 349 + guard 13 绿。
 - 面板新增可选 `displayName`（团队中文显示名）：manifest 顶层新增可选结构化字段
   `displayName`（非空单行、无竖线、≤100 字符，沿用 assertSafeInlineText 注入防护，
   缺省即不出现），经 teams.js candidateMetadata / loadTeam metadata、web.js

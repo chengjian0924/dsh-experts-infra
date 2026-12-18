@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- 专家名称全面中文化、id 隐藏（用户 2026-12-18 拍板）：插件所有用户可见
+  展示位只出现人设卡中文名，专家 id（`industry`、`model-factory` 等）退为
+  内部协议。具体：① 会话框专家菜单行——人设卡中文名即行名（原 id 代码
+  样式删除），头像取中文名前两字，行搜索只按中文名过滤；② 菜单选中插入
+  的提及码由 `@<团队>/<专家 id>` 改为 `@<中文名>`（中文名本就是 M1 词
+  典的 cardTitle 词条，expert 级命中不变，`@产业金融数据经理` 实测命中
+  industry）；③ `'@'` 建议下拉与 mention 菜单载荷——buildLexicon 不再收
+  专家 id 词条（id 不可再被 `@` 命中，限定式 `@team/id` 语法不受影响），
+  web.js 菜单 search 干草堆同步去掉 id；④ 面板——花名册行、团队卡头
+  像堆 tooltip、命中徽章、负责人行、升级路由矩阵 from/to 全部渲染中文
+  名（TeamDetail 内以花名册 id→中文名映射解析）。引擎协议不动：subagent
+  派遣 `expert:<id>`、人设卡标题行、manifest/限定式语法仍用 id。测试同
+  步改口（mention/composerbutton/mentionmenu 断言中文词条与 id 缺席），
+  全量 297 例 + guard 13 例全绿。
+
 - 内置团队 `njcb-digital-banking` 扩编为专家团（用户 2026-12-18 拍板）：director
   升为专家团负责人（coordinator 职责不变：统筹定位、评分派遣、数据门控汇总），
   新增 8 位子部门经理 specialist——`industry`（产业金融数据）、`settlement`（结算

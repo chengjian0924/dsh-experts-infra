@@ -109,12 +109,14 @@ test('GET answers one menu entry per team with coordinator label and lexicon', a
   ])
 
   // buildLexicon output, longest term first: every discoverable mention term
-  // is offered for draft decoration.
+  // is offered for draft decoration. Expert ids are display-hidden
+  // (2026-12-18) and must not appear as suggestion terms.
   const lexicon = payload.lexicon
   assert.ok(Array.isArray(lexicon))
-  for (const term of ['experts-demo-team', 'demo-team', 'lead', 'coder', '演示负责人', '演示工程师']) {
+  for (const term of ['experts-demo-team', 'demo-team', '演示负责人', '演示工程师']) {
     assert.ok(lexicon.includes(term), `lexicon missing ${term}`)
   }
+  assert.ok(!lexicon.includes('lead') && !lexicon.includes('coder'), 'expert ids stay out of the suggestion lexicon')
   assert.equal(lexicon.indexOf('experts-demo-team'), 0, 'lexicon is sorted longest first')
 })
 

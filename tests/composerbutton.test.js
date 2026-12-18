@@ -220,7 +220,7 @@ function menuPayload() {
         name: 'demo-team',
         label: '演示负责人',
         description: '测试用最小团队',
-        search: 'experts-demo-team demo-team 测试用最小团队 务虚 lead 演示负责人 coder 演示工程师',
+        search: 'experts-demo-team demo-team 测试用最小团队 务虚 演示负责人 演示工程师',
         experts: [
           { id: 'lead', coordinator: true, label: '演示负责人' },
           { id: 'coder', label: '演示工程师' },
@@ -346,11 +346,12 @@ test('open menu data: team row followed by its experts, coordinator badged', asy
   assert.ok(!teamTexts.some((part) => part.includes('@demo-team')), 'team row omits the raw mention code')
 
   const leadTexts = collectTexts(leadItem.label)
-  assert.ok(leadTexts.includes('lead'), 'expert id shown')
+  assert.ok(leadTexts.includes('演示负责人'), 'persona title shown as the row name')
+  assert.ok(!leadTexts.some((part) => part === 'lead'), 'expert id is hidden from the row')
   assert.ok(leadTexts.includes('panel.coordinator'), 'coordinator badge on the lead row')
   assert.ok(!collectTexts(coderItem.label).includes('panel.coordinator'), 'no badge on the specialist row')
   assert.ok(collectTexts(coderItem.label).includes('演示工程师'), 'persona title shown as label')
-  assert.equal(collectTexts(coderItem.icon).join(''), 'C', 'specialist avatar shows initials')})
+  assert.equal(collectTexts(coderItem.icon).join(''), '演示', 'specialist avatar shows the title glyph')})
 
 test('Menu bridge wiring: side top, portal, align start, controlled search', async (t) => {
   const { entry, render } = await loadButton()
@@ -368,7 +369,7 @@ test('Menu bridge wiring: side top, portal, align start, controlled search', asy
   assert.equal(menu.props.footer, undefined, 'no footer without a pending insert')
 })
 
-test('selecting an expert item inserts the qualified mention with the captured span', async (t) => {
+test('selecting an expert item inserts the persona-title mention with the captured span', async (t) => {
   const { entry, render } = await loadButton()
   const { actions, insertions } = fakeInputActions()
   const props = buttonProps({ actions })
@@ -377,7 +378,9 @@ test('selecting an expert item inserts the qualified mention with the captured s
   findNodes(tree, menuNode)[0].props.onSelect('expert:demo-team/coder')
 
   assert.equal(insertions.length, 1)
-  assert.equal(insertions[0].text, '@demo-team/coder ')
+  // 2026-12-18: the pick text is the persona title — a cardTitle lexicon term
+  // the M1 pre-step claims at expert level; no id is ever inserted.
+  assert.equal(insertions[0].text, '@演示工程师 ')
   assert.deepEqual(insertions[0].span, { start: 3, end: 3 })
 
   const closed = render(entry.component, props)
@@ -438,15 +441,25 @@ test('the controlled search field filters rows and reports no matches', async (t
   let tree = await openMenu(entry.component, render, props, t)
 
   let menu = findNodes(tree, menuNode)[0]
-  menu.props.search.onChange('coder')
+  // 2026-12-18: expert ids are display-hidden, so filtering runs on persona
+  // titles only — '工程师' keeps the coder row and drops the lead row.
+  menu.props.search.onChange('工程师')
   tree = render(entry.component, props)
   menu = findNodes(tree, menuNode)[0]
   assert.deepEqual(
     menu.props.items.map((item) => item.id),
     ['team:demo-team', 'expert:demo-team/coder'],
-    'team row stays (haystack includes the expert id), lead expert row filtered out',
+    'team row stays (haystack includes the persona title), lead expert row filtered out',
   )
-  assert.equal(menu.props.search.value, 'coder', 'search value mirrors the field')
+  assert.equal(menu.props.search.value, '工程师', 'search value mirrors the field')
+
+  // Filtering on a hidden id finds nothing: ids are not searchable either.
+  menu.props.search.onChange('coder')
+  tree = render(entry.component, props)
+  menu = findNodes(tree, menuNode)[0]
+  assert.equal(menu.props.items.length, 1)
+  assert.equal(menu.props.items[0].type, 'label')
+  assert.equal(menu.props.items[0].text, 'composer.empty')
 
   menu.props.search.onChange('nomatch')
   tree = render(entry.component, props)
@@ -537,10 +550,10 @@ test('a coordinator-only roster collapses to the team row', async (t) => {
   const items = findNodes(tree, menuNode)[0].props.items
   assert.deepEqual(items.map((item) => item.id), ['team:demo-team'], 'no lone coordinator expert row')
 
-  // Searching the coordinator id still surfaces the team (team.search
-  // carries the roster ids); it never grows a duplicate expert row.
+  // Searching the coordinator title still surfaces the team (team.search
+  // carries the roster titles); it never grows a duplicate expert row.
   let menu = findNodes(tree, menuNode)[0]
-  menu.props.search.onChange('lead')
+  menu.props.search.onChange('负责人')
   tree = render(entry.component, props)
   menu = findNodes(tree, menuNode)[0]
   assert.deepEqual(menu.props.items.map((item) => item.id), ['team:demo-team'])

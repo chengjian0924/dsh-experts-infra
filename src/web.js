@@ -265,7 +265,8 @@ function serializeMentionMenu(resolved, candidates, complete) {
       definition.team,
       candidate.description,
       ...(candidate.whenToUse === undefined ? [] : [candidate.whenToUse]),
-      ...definition.experts.map((expert) => expert.id),
+      // Persona titles only: expert ids are display-hidden (2026-12-18) and
+      // must not stay searchable either.
       ...definition.experts.flatMap((expert) => (expert.cardTitle === undefined ? [] : [expert.cardTitle])),
     ]
     return {

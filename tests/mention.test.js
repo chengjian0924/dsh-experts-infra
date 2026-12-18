@@ -35,18 +35,20 @@ function lexicon() {
 }
 
 describe('lexicon construction (from team DATA)', () => {
-  it('covers skill name, team name, expert id, card title, and config aliases', () => {
+  it('covers skill name, team name, card title, and config aliases; ids are never terms', () => {
     const texts = new Set(lexicon().map((entry) => entry.text))
-    for (const expected of ['experts-njcb-digital-banking', 'njcb-digital-banking', 'director', '数字银行管理部负责人', '数字银行管理部专家']) {
+    for (const expected of ['experts-njcb-digital-banking', 'njcb-digital-banking', '数字银行管理部负责人', '数字银行管理部专家']) {
       assert.ok(texts.has(expected), `missing lexicon entry ${expected}`)
     }
+    // 2026-12-18 decision: expert ids are display-hidden, so they must not
+    // become mentionable (or suggestion-visible) lexicon terms.
+    assert.ok(!texts.has('director'), 'expert id must not be a lexicon term')
   })
 
-  it('card without parenthesised title contributes only the id', () => {
-    const def = { name: 'experts-x', metadata: { team: 'x', expertRoster: [{ id: 'lead', card: '# 专家：lead（协调者）\n' }] } }
+  it('card without parenthesised title contributes no expert term', () => {
+    const def = { name: 'experts-x', metadata: { team: 'x', expertRoster: [{ id: 'lead', card: '# 专家：lead\n' }] } }
     const texts = buildLexicon([extractTeamDefinition(def)]).map((e) => e.text)
-    assert.ok(texts.includes('lead'))
-    assert.ok(!texts.includes('lead（协调者）'))
+    assert.ok(!texts.includes('lead'), 'untitled card: id stays out of the lexicon')
   })
 
   it('mentionExtraTerms resolve to the single discovered team; skipped when ambiguous', () => {
@@ -65,12 +67,12 @@ describe('detectMentions', () => {
   const lex = lexicon()
 
   it('hits roster terms inside a realistic prompt', () => {
-    const hits = detectMentions('@数字银行管理部专家 帮我看这份务虚材料，@director 也看下', lex, { matchMode: 'prefix' })
+    const hits = detectMentions('@数字银行管理部专家 帮我看这份务虚材料，@数字银行管理部负责人 也看下', lex, { matchMode: 'prefix' })
     assert.deepEqual(hits.map((h) => h.skillName).filter(Boolean), [
       'experts-njcb-digital-banking',
       'experts-njcb-digital-banking',
     ])
-    assert.ok(hits.some((h) => h.text === 'director' && h.expertId === 'director'))
+    assert.ok(hits.some((h) => h.text === '数字银行管理部负责人' && h.expertId === 'director'))
   })
 
   it('longest entry wins at the same position', () => {
@@ -91,25 +93,25 @@ describe('detectMentions', () => {
   })
 
   it('exact mode refuses word-character continuation; prefix mode allows it', () => {
-    const text = '@director-general 是谁'
+    const text = '@数字银行管理部负责人助手 是谁'
     assert.deepEqual(detectMentions(text, lex, { matchMode: 'exact' }), [])
     const hits = detectMentions(text, lex, { matchMode: 'prefix' })
     assert.equal(hits.length, 1)
-    assert.equal(hits[0].text, 'director')
+    assert.equal(hits[0].text, '数字银行管理部负责人')
   })
 
   it('requireMentionLineStart restricts to line-initial @', () => {
-    const lex2 = buildLexicon([{ skillName: 'experts-a', team: 'a', experts: [{ id: 'analyst' }] }])
-    assert.equal(detectMentions('请 @analyst 看下', lex2, { requireMentionLineStart: true }).length, 0)
-    assert.equal(detectMentions('@analyst 看下\n这行没有@analyst', lex2, { requireMentionLineStart: true }).length, 1)
+    const lex2 = buildLexicon([{ skillName: 'experts-a', team: 'a', experts: [{ id: 'analyst', cardTitle: '分析师' }] }])
+    assert.equal(detectMentions('请 @分析师 看下', lex2, { requireMentionLineStart: true }).length, 0)
+    assert.equal(detectMentions('@分析师 看下\n这行没有@分析师', lex2, { requireMentionLineStart: true }).length, 1)
   })
 
   it('same-name teams produce one ambiguous hit, never a guess', () => {
     const lex2 = buildLexicon([
-      { skillName: 'experts-a', team: 'a', experts: [{ id: 'director' }] },
-      { skillName: 'experts-b', team: 'b', experts: [{ id: 'director' }] },
+      { skillName: 'experts-a', team: 'a', experts: [{ id: 'director', cardTitle: '首席负责人' }] },
+      { skillName: 'experts-b', team: 'b', experts: [{ id: 'director', cardTitle: '首席负责人' }] },
     ])
-    const hits = detectMentions('@director 判断', lex2, { matchMode: 'prefix' })
+    const hits = detectMentions('@首席负责人 判断', lex2, { matchMode: 'prefix' })
     assert.equal(hits.length, 1)
     assert.equal(hits[0].ambiguous, true)
     assert.equal(hits[0].skillName, undefined)
@@ -196,7 +198,7 @@ describe('createMentionInjector (pre-step wiring)', () => {
   it('same turn repeats do not double-inject; a new turn re-fires', async () => {
     const { services: svcs } = services()
     const injector = createMentionInjector(svcs)
-    const mk = (turn, step) => ({ messages: [userMessage(`@director 追问${step}`, 'm' + turn + step)], turn, agent: { id: 'a4' } })
+    const mk = (turn, step) => ({ messages: [userMessage(`@数字银行管理部负责人 追问${step}`, 'm' + turn + step)], turn, agent: { id: 'a4' } })
     const first = mk(2, 1)
     await injector(first, () => nextEnter(first))
     const again = mk(2, 2) // same turn (step 2): already seen
@@ -210,7 +212,7 @@ describe('createMentionInjector (pre-step wiring)', () => {
   it('discovery failure passes the turn through untouched (failure isolation)', async () => {
     const { services: svcs } = services({ discoverFail: true })
     const injector = createMentionInjector(svcs)
-    const payload = { messages: [userMessage('@director 看材料', 'm1')], turn: 1, agent: { id: 'a5' } }
+    const payload = { messages: [userMessage('@数字银行管理部负责人 看材料', 'm1')], turn: 1, agent: { id: 'a5' } }
     const decision = await injector(payload, () => nextEnter(payload))
     assert.equal(decision.messages, payload.messages)
   })
@@ -218,7 +220,7 @@ describe('createMentionInjector (pre-step wiring)', () => {
   it('respects a downstream reject: injection is skipped when the turn will not enter', async () => {
     const { services: svcs } = services()
     const injector = createMentionInjector(svcs)
-    const payload = { messages: [userMessage('@director 看材料', 'm1')], turn: 1, agent: { id: 'a6' } }
+    const payload = { messages: [userMessage('@数字银行管理部负责人 看材料', 'm1')], turn: 1, agent: { id: 'a6' } }
     const decision = await injector(payload, async () => ({ kind: 'reject' }))
     assert.deepEqual(decision, { kind: 'reject' })
   })
@@ -228,14 +230,14 @@ describe('createMentionInjector (pre-step wiring)', () => {
     const pack = services({ ttlClock: () => clock })
     const injector = createMentionInjector(pack.services)
     const mk = (turn, text) => ({ messages: [userMessage(text, 'm' + turn)], turn, agent: { id: 'a7' } })
-    const p1 = mk(1, '@director 一')
+    const p1 = mk(1, '@数字银行管理部负责人 一')
     await injector(p1, () => nextEnter(p1))
     clock = 1500 // within 2s TTL
     const p2 = mk(2, '@数字银行管理部负责人 二')
     await injector(p2, () => nextEnter(p2))
     assert.equal(pack.calls(), 1)
     clock = 4000 // expired
-    const p3 = mk(3, '@director 三')
+    const p3 = mk(3, '@数字银行管理部负责人 三')
     await injector(p3, () => nextEnter(p3))
     assert.equal(pack.calls(), 2)
   })
@@ -267,8 +269,8 @@ function stubbedInjector(definitions, config) {
  * M5-3: cross-team ambiguity arbitration + qualified @team/expert.
  * ------------------------------------------------------------------ */
 
-const ALPHA = { skillName: 'experts-alpha', team: 'alpha', rank: 100, expertIds: ['director'], experts: [{ id: 'director' }] }
-const BRAVO = { skillName: 'experts-bravo', team: 'bravo', rank: 400, expertIds: ['director', 'risk'], experts: [{ id: 'director' }, { id: 'risk' }] }
+const ALPHA = { skillName: 'experts-alpha', team: 'alpha', rank: 100, expertIds: ['director'], experts: [{ id: 'director', cardTitle: '首席' }] }
+const BRAVO = { skillName: 'experts-bravo', team: 'bravo', rank: 400, expertIds: ['director', 'risk'], experts: [{ id: 'director', cardTitle: '首席' }, { id: 'risk' }] }
 
 describe('M5-3 arbitrate (deterministic cross-team resolution)', () => {
   it('ask (default) keeps a multi-team word ambiguous', () => {
@@ -301,11 +303,11 @@ describe('M5-3 arbitrate (deterministic cross-team resolution)', () => {
   })
 
   it('buildLexicon applies the strategy to the entry buckets', () => {
-    const shared = (rank, skill) => ({ skillName: skill, team: skill.replace('experts-', ''), rank, expertIds: ['director'], experts: [{ id: 'director' }] })
+    const shared = (rank, skill) => ({ skillName: skill, team: skill.replace('experts-', ''), rank, expertIds: ['director'], experts: [{ id: 'director', cardTitle: '首席' }] })
     const defs = [shared(400, 'experts-bravo'), shared(100, 'experts-alpha')]
-    const ask = buildLexicon(defs, {}, 'ask').find((e) => e.text === 'director')
+    const ask = buildLexicon(defs, {}, 'ask').find((e) => e.text === '首席')
     assert.equal(ask.matches.length, 2)
-    const nearest = buildLexicon(defs, {}, 'nearest').find((e) => e.text === 'director')
+    const nearest = buildLexicon(defs, {}, 'nearest').find((e) => e.text === '首席')
     assert.equal(nearest.matches.length, 1)
     assert.equal(nearest.matches[0].skillName, 'experts-alpha')
   })
@@ -370,7 +372,7 @@ describe('M5-3 matchQualified (@team/expert syntax)', () => {
 
   it('a qualified mention beats the ambiguous alias lexicon', () => {
     const lex = buildLexicon([ALPHA, BRAVO])
-    const ambiguous = detectMentions('@director 看看', lex, { matchMode: 'exact', teamByName: byTeam, knownTeams: ['alpha', 'bravo'] })
+    const ambiguous = detectMentions('@首席 看看', lex, { matchMode: 'exact', teamByName: byTeam, knownTeams: ['alpha', 'bravo'] })
     assert.equal(ambiguous[0].ambiguous, true)
     const qualified = detectMentions('@alpha/director 看看', lex, { matchMode: 'exact', teamByName: byTeam, knownTeams: ['alpha', 'bravo'] })
     assert.equal(qualified[0].ambiguous, false)
@@ -423,12 +425,12 @@ describe('M5-3 renderMentionInstruction (qualified + unknown)', () => {
 describe('M5-3 injector end-to-end (rank + qualified)', () => {
   it('resolves a same-word cross-team hit deterministically under nearest', async () => {
     const defs = [
-      { name: 'experts-bravo', rank: 400, metadata: { team: 'bravo', expertRoster: [{ id: 'director', card: '# 专家：director（B 负责人）\n' }] }, content: 'B body' },
-      { name: 'experts-alpha', rank: 100, metadata: { team: 'alpha', expertRoster: [{ id: 'director', card: '# 专家：director（A 负责人）\n' }] }, content: 'A body' },
+      { name: 'experts-bravo', rank: 400, metadata: { team: 'bravo', expertRoster: [{ id: 'director', card: '# 专家：director（首席负责人）\n' }] }, content: 'B body' },
+      { name: 'experts-alpha', rank: 100, metadata: { team: 'alpha', expertRoster: [{ id: 'director', card: '# 专家：director（首席负责人）\n' }] }, content: 'A body' },
     ]
     const pack = stubbedInjector(defs, { mentionArbitration: 'nearest' })
     const injector = createMentionInjector(pack.services)
-    const payload = { messages: [userMessage('@director 评审材料')], turn: 1, agent: { id: 'a1' } }
+    const payload = { messages: [userMessage('@首席负责人 评审材料')], turn: 1, agent: { id: 'a1' } }
     const out = await injector(payload, () => nextEnter(payload))
     const injected = out.messages[out.messages.length - 1]
     const flat = injected.content.map((b) => b.text).join('\n')
@@ -440,12 +442,12 @@ describe('M5-3 injector end-to-end (rank + qualified)', () => {
 
   it('still asks under the default ask strategy', async () => {
     const defs = [
-      { name: 'experts-bravo', rank: 400, metadata: { team: 'bravo', expertRoster: [{ id: 'director', card: '# 专家：director（B）\n' }] }, content: 'B body' },
-      { name: 'experts-alpha', rank: 100, metadata: { team: 'alpha', expertRoster: [{ id: 'director', card: '# 专家：director（A）\n' }] }, content: 'A body' },
+      { name: 'experts-bravo', rank: 400, metadata: { team: 'bravo', expertRoster: [{ id: 'director', card: '# 专家：director（首席负责人）\n' }] }, content: 'B body' },
+      { name: 'experts-alpha', rank: 100, metadata: { team: 'alpha', expertRoster: [{ id: 'director', card: '# 专家：director（首席负责人）\n' }] }, content: 'A body' },
     ]
     const pack = stubbedInjector(defs, {})
     const injector = createMentionInjector(pack.services)
-    const payload = { messages: [userMessage('@director 评审材料')], turn: 1, agent: { id: 'a1' } }
+    const payload = { messages: [userMessage('@首席负责人 评审材料')], turn: 1, agent: { id: 'a1' } }
     const out = await injector(payload, () => nextEnter(payload))
     const flat = out.messages[out.messages.length - 1].content.map((b) => b.text).join('\n')
     assert.match(flat, /同时命中多个专家团/)
@@ -457,8 +459,8 @@ describe('M5-3 injector end-to-end (rank + qualified)', () => {
 
   it('a qualified mention loads exactly that team even when the word is shared', async () => {
     const defs = [
-      { name: 'experts-bravo', rank: 400, metadata: { team: 'bravo', expertRoster: [{ id: 'director', card: '# 专家：director（B）\n' }] }, content: 'B body' },
-      { name: 'experts-alpha', rank: 100, metadata: { team: 'alpha', expertRoster: [{ id: 'director', card: '# 专家：director（A）\n' }] }, content: 'A body' },
+      { name: 'experts-bravo', rank: 400, metadata: { team: 'bravo', expertRoster: [{ id: 'director', card: '# 专家：director（首席负责人）\n' }] }, content: 'B body' },
+      { name: 'experts-alpha', rank: 100, metadata: { team: 'alpha', expertRoster: [{ id: 'director', card: '# 专家：director（首席负责人）\n' }] }, content: 'A body' },
     ]
     const pack = stubbedInjector(defs, {})
     const injector = createMentionInjector(pack.services)
@@ -486,6 +488,6 @@ describe('M5-3 injector end-to-end (rank + qualified)', () => {
 const ALPHA_FULL = {
   name: 'experts-alpha',
   rank: 100,
-  metadata: { team: 'alpha', expertRoster: [{ id: 'director', role: 'coordinator', card: '# 专家：director（A 负责人）\n' }] },
+  metadata: { team: 'alpha', expertRoster: [{ id: 'director', role: 'coordinator', card: '# 专家：director（首席负责人）\n' }] },
   content: 'alpha body',
 }

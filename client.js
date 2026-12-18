@@ -182,12 +182,6 @@ window.__ModuleLoader__.load({
       return text.length > maxChars ? `${text.slice(0, maxChars).trimEnd()}…` : text
     }
 
-    /** Up to two uppercase initials from a kebab-case expert id. */
-    function initialsOf(id) {
-      if (typeof id !== 'string' || id === '') return '?'
-      return id.split('-').map((part) => part[0] ?? '').join('').slice(0, 2).toUpperCase() || '?'
-    }
-
     // ---------- shared styles (host tokens only) ----------
     const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
     const PANEL = {
@@ -268,14 +262,9 @@ window.__ModuleLoader__.load({
     const COMPOSER_CHIP_LABEL = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }
     const ITEM_LINE = { display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }
     const ITEM_NAME = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
-    const ITEM_CODE = { fontFamily: MONO_FONT, fontSize: 11.5, color: 'var(--dsw-alias-label-secondary)' }
     const ITEM_CHIP = {
       ...CHIP, flexShrink: 0, color: 'var(--dsw-alias-brand-primary)',
       borderColor: 'var(--dsw-alias-brand-primary)',
-    }
-    const ITEM_LABEL = {
-      color: 'var(--dsw-alias-label-secondary)', minWidth: 0,
-      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
     }
     const ITEM_AVATAR = {
       width: 16, height: 16, borderRadius: 999, flexShrink: 0, display: 'inline-flex',
@@ -352,7 +341,7 @@ window.__ModuleLoader__.load({
         justifyContent: 'center', fontSize: 10.5, fontWeight: 600, flexShrink: 0,
         boxSizing: 'border-box', border: '2px solid var(--dsw-alias-bg-layer-1)',
       }
-      const title = list.map((expert) => expert?.id).filter(Boolean).join(' · ')
+      const title = list.map((expert) => cardTitle(expert?.card) || expert?.id).filter(Boolean).join(' · ')
       return h('div', { style: { display: 'flex', alignItems: 'center' }, title },
         shown.map((expert, index) => h('span', {
           key: expert?.id ?? index,
@@ -362,7 +351,7 @@ window.__ModuleLoader__.load({
               ? { background: 'var(--dsw-alias-brand-primary)', color: 'var(--dsw-alias-bg-base)' }
               : { background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)' }),
           },
-        }, initialsOf(expert?.id))),
+        }, cardTitle(expert?.card).slice(0, 2) || '?')),
         rest > 0 ? h('span', { style: { ...base, marginLeft: -6, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)' } }, `+${rest}`) : null,
       )
     }
@@ -463,16 +452,15 @@ window.__ModuleLoader__.load({
       }
       return h('div', { className: 'dsh-experts-row', style: EXPERT_ROW },
         h('div', { style: { display: 'flex', gap: 10, alignItems: 'flex-start' } },
-          h('span', { style: avatar, 'aria-hidden': 'true' }, initialsOf(expert.id)),
+          h('span', { style: avatar, 'aria-hidden': 'true' }, title.slice(0, 2) || '?'),
           h('div', { style: { flex: 1, minWidth: 0 } },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-              h('strong', { style: { fontSize: 13.5, fontFamily: MONO_FONT } }, expert.id),
+              h('strong', { style: { fontSize: 13.5 } }, title !== '' ? title : expert.id),
               h('span', {
                 style: isLead
                   ? { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' }
                   : CHIP,
               }, isLead ? t('panel.coordinator') : t('panel.specialist')),
-              title === '' ? null : h('span', { style: MUTED }, title),
               expert.modelHint === undefined ? null
                 : h('span', { style: CHIP }, `${t('panel.modelHint')}: ${expert.modelHint}`),
             ),
@@ -500,7 +488,6 @@ window.__ModuleLoader__.load({
         padding: '8px 12px 8px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)',
         fontSize: 12.5, verticalAlign: 'top',
       }
-      const mono = { fontFamily: MONO_FONT, fontSize: 12 }
       return h('div', { style: { overflowX: 'auto' } },
         h('table', { style: { width: '100%', borderCollapse: 'collapse' } },
           h('thead', null, h('tr', null,
@@ -510,8 +497,8 @@ window.__ModuleLoader__.load({
             h('th', { style: th }, t('detail.priority')),
           )),
           h('tbody', null, rows.map((row, index) => h('tr', { key: `${row?.from}-${row?.to}-${index}` },
-            h('td', { style: { ...td, ...mono } }, String(row?.from ?? '?')),
-            h('td', { style: { ...td, ...mono } }, String(row?.to ?? '?')),
+            h('td', { style: td }, String(row?.from ?? '?')),
+            h('td', { style: td }, String(row?.to ?? '?')),
             h('td', { style: td }, String(row?.when ?? '')),
             h('td', { style: td }, row?.priority === undefined ? '?' : h(PriorityBadge, { priority: row.priority })),
           ))),
@@ -531,7 +518,20 @@ window.__ModuleLoader__.load({
 
     function TeamDetail({ team, onBack }) {
       const experts = Array.isArray(team.experts) ? team.experts : []
-      const escalations = Array.isArray(team.escalations) ? team.escalations : []
+      // Display layer: the roster is always title-first. The coordinator line
+      // and the escalation matrix render persona titles; ids stay internal.
+      const titleOf = (id) => {
+        const found = experts.find((expert) => expert.id === id)
+        return found === undefined ? String(id) : (cardTitle(found.card) || String(id))
+      }
+      const coordinatorTitle = experts.length === 0
+        ? (team.coordinator ?? '?')
+        : titleOf(team.coordinator)
+      const escalations = (Array.isArray(team.escalations) ? team.escalations : []).map((row) => ({
+        ...row,
+        ...(row?.from === undefined ? {} : { from: titleOf(row.from) }),
+        ...(row?.to === undefined ? {} : { to: titleOf(row.to) }),
+      }))
       return h('div', null,
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, margin: '2px 0 16px' } },
           h('button', {
@@ -564,7 +564,7 @@ window.__ModuleLoader__.load({
         h('p', { style: { ...MUTED, margin: '10px 0 0', fontSize: 12.5 } },
           `${experts.length} ${t('panel.expertCount')}`
           + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')
-          + ` · ${t('panel.coordinator')}: ${team.coordinator ?? '?'}`),
+          + ` · ${t('panel.coordinator')}: ${coordinatorTitle}`),
         h('h3', { style: SECTION_HEAD }, t('detail.roster')),
         experts.length === 0
           ? h('p', { style: { ...MUTED, margin: 0 } }, t('detail.rosterEmpty'))
@@ -582,7 +582,7 @@ window.__ModuleLoader__.load({
     }
 
     // ---------- overview ----------
-    function TeamCard({ team, matchedExpertIds, onOpen }) {
+    function TeamCard({ team, matchedExpertNames, onOpen }) {
       const experts = Array.isArray(team.experts) ? team.experts : []
       const escalations = Array.isArray(team.escalations) ? team.escalations : []
       return h('button', {
@@ -613,13 +613,13 @@ window.__ModuleLoader__.load({
             `${experts.length} ${t('panel.expertCount')}`
             + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')),
         ),
-        matchedExpertIds.length === 0 ? null : h('div', {
+        matchedExpertNames.length === 0 ? null : h('div', {
           style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 },
         },
-          matchedExpertIds.map((id) => h('span', {
-            key: id,
+          matchedExpertNames.map((name) => h('span', {
+            key: name,
             style: { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' },
-          }, `${t('card.hit')}: ${id}`)),
+          }, `${t('card.hit')}: ${name}`)),
         ),
       )
     }
@@ -629,8 +629,9 @@ window.__ModuleLoader__.load({
       return (Array.isArray(teams) ? teams : []).map((team) => {
         const experts = (Array.isArray(team?.experts) ? team.experts : []).map((expert) => ({
           id: expert?.id,
+          name: cardTitle(expert?.card) || expert?.id,
           hay: [
-            String(expert?.id ?? ''), String(expert?.role ?? ''),
+            String(expert?.role ?? ''),
             typeof expert?.card === 'string' ? expert.card : '',
           ].join('\n').toLowerCase(),
         }))
@@ -648,12 +649,13 @@ window.__ModuleLoader__.load({
     }
 
     /** A team matches when every token hits the team text, or at least one
-     *  expert's haystack; matched expert ids surface as hit chips. */
+     *  expert's haystack; matched experts surface as hit chips carrying the
+     *  persona title, never the hidden id. */
     function matchEntry(entry, tokens) {
-      if (tokens.length === 0) return { matched: true, expertIds: [] }
+      if (tokens.length === 0) return { matched: true, expertNames: [] }
       const teamHit = tokens.every((token) => entry.teamText.includes(token))
       const expertHits = entry.experts.filter((expert) => tokens.every((token) => expert.hay.includes(token)))
-      return { matched: teamHit || expertHits.length > 0, expertIds: expertHits.map((expert) => expert.id) }
+      return { matched: teamHit || expertHits.length > 0, expertNames: expertHits.map((expert) => expert.name) }
     }
 
     // ---------- root ----------
@@ -782,8 +784,8 @@ window.__ModuleLoader__.load({
               ? h(NoticeBox, { kind: 'empty', title: t('panel.noTeams'), hint: t('panel.noTeamsHint') })
               : results.length === 0
                 ? h(NoticeBox, { kind: 'nomatch', title: t('panel.noMatch'), hint: t('panel.noMatchHint') })
-                : h('div', { style: GRID }, results.map(({ entry, expertIds }) => h(TeamCard, {
-                  key: entry.team.team, team: entry.team, matchedExpertIds: expertIds,
+                : h('div', { style: GRID }, results.map(({ entry, expertNames }) => h(TeamCard, {
+                  key: entry.team.team, team: entry.team, matchedExpertNames: expertNames,
                   onOpen: () => setView({ mode: 'detail', teamId: entry.team.team }),
                 }))),
         ),
@@ -948,7 +950,9 @@ window.__ModuleLoader__.load({
         const experts = hasSpecialists
           ? roster.filter((expert) => {
             if (tokens.length === 0) return true
-            const haystack = `${expert.id} ${expert.label ?? ''}`.toLowerCase()
+            // Expert ids are hidden from every display, including search:
+            // the roster filters on the persona title only.
+            const haystack = `${expert.label ?? ''}`.toLowerCase()
             return tokens.every((token) => haystack.includes(token))
           })
           : []
@@ -961,7 +965,13 @@ window.__ModuleLoader__.load({
 
     /** Insert text for a row — the exact token the M1 pre-step claims at send time. */
     function composerPickText(row) {
-      return row.kind === 'team' ? `@${row.team.name} ` : `@${row.team.name}/${row.expert.id} `
+      // Expert picks insert the persona title: the cardTitle is an engine
+      // lexicon term, so the M1 pre-step claims it at expert level and no id
+      // ever becomes visible. Rows without a title fall back to the plain
+      // team mention.
+      if (row.kind === 'team') return `@${row.team.name} `
+      const label = row.expert.label
+      return typeof label === 'string' && label !== '' ? `@${label} ` : `@${row.team.name} `
     }
 
     /** Stable row id — the Menu item id handleSelect resolves back to a row. */
@@ -987,11 +997,12 @@ window.__ModuleLoader__.load({
       }
       return {
         id: composerRowId(row),
-        icon: h('span', { style: ITEM_AVATAR }, initialsOf(row.expert.id)),
+        icon: h('span', { style: ITEM_AVATAR }, row.expert.label?.slice(0, 2) || '?'),
         label: h('span', { style: ITEM_LINE },
-          h('code', { style: ITEM_CODE }, row.expert.id),
+          // The persona title IS the row name; the expert id stays an
+          // internal row handle (composerRowId) and is never rendered.
+          h('span', { style: ITEM_NAME }, row.expert.label ?? row.expert.id),
           row.expert.coordinator === true ? h('span', { style: ITEM_CHIP }, t('panel.coordinator')) : null,
-          row.expert.label !== undefined ? h('span', { style: ITEM_LABEL }, row.expert.label) : null,
         ),
       }
     }

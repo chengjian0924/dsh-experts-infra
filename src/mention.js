@@ -14,10 +14,14 @@
  * Lexicon entries come from team DATA, never hardcoded:
  * - the skill name itself (`experts-<team>`),
  * - the team name (`<team>`),
- * - every expert id (`director`),
  * - the parenthesised display name on a persona card title line
  *   (`# 专家：director（数字银行管理部负责人）` → `数字银行管理部负责人`),
  * - explicit `mention.aliases` config (`"数字银行管理部": "njcb-digital-banking"`).
+ *
+ * Expert ids are deliberately NOT lexicon terms: ids are internal protocol
+ * (qualified `@team/<id>` syntax, dispatch descriptions) and never surface in
+ * user-visible suggestion lists (2026-12-18 decision: Chinese-title display
+ * everywhere, ids hidden).
  */
 
 const CJK = '\u4e00-\u9fff\u3400-\u4dbf'
@@ -60,7 +64,8 @@ export function buildLexicon(definitions, aliases = {}, arbitration = 'ask') {
     add(definition.skillName, own())
     add(definition.team, own())
     for (const expert of definition.experts) {
-      add(expert.id, own({ expertId: expert.id }))
+      // Only the cardTitle becomes a mention term; the expert id stays
+      // internal (qualified syntax resolves ids via expertIds, not the lexicon).
       if (expert.cardTitle !== undefined) add(expert.cardTitle, own({ expertId: expert.id }))
     }
   }

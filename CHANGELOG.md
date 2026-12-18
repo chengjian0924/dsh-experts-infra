@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `@` 选团队后输入框插入**中文显示名**而非 kebab id（2026-12-18 用户反馈「@专家团的时候，
+  会话框中出现的是英文id，改成中文」）：composer 团队行 settle 值、下拉面包屑、右侧面板
+  composer 按钮三处统一插 `@<displayName> `（无 displayName 的团队回退 kebab id）；下降路径
+  同步为 `@<displayName>/`，client 候选/面包屑与引擎 findMenuTeam 对 kebab id 与中文显示名
+  双向解析。引擎侧配套（需重启插件生效）：src/mention.js `extractTeamDefinition` 摘取
+  `metadata.displayName`，`buildLexicon` 把显示名注册为整团队词元——`@数字银行管理部专家团`
+  与 `@njcb-digital-banking` 同样命中，中文插入不再破坏 mention 识别；旧格式 value 的
+  settle 回退路径保留（回归用例断言 `@demo-team ` 仍成立）。
+- 卡片文案降噪（2026-12-18 用户反馈「每个专家卡片只用一句话概括，不用写用户什么时候使用啥的」）：
+  client.js 新增 `oneSentence()`（按中英文句号/叹问/省略号切第一句，小数点与编号不误切，
+  整段括号剥壳，无标点兜底 96 字截断）；专家卡正文由人设节选 3 行改为一句话 1 行
+  （clamp1，完整节选移入 hover title）；团队行描述同样一句话，whenToUse 行从卡片移除
+  （详情弹层保留全量描述与使用时机，编辑表单不受影响）。回归防线
+  tests/panelform.test.js「cards show a one-sentence gist only」。
 - 团队详情/编辑弹层加宽（2026-12-18 用户反馈「展示框太小了，看起来不舒服」）：宿主 Modal 卡片壳
   默认 min(380px,100%)（S14 实证），现经 Modal 的 className 通道加 `.dsh-experts-modal`
   （width:min(920px,100%);max-height:100%，封顶走宿主钦定的 100% 惯用法），滚动区

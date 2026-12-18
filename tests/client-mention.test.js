@@ -180,13 +180,15 @@ test('an empty query collapses the menu to drillable team rows', async (t) => {
   // t() is identity in the fake context, so sections are the raw locale keys.
   // The list collapses to team rows. `name` is the Chinese displayName (shown
   // primary; the host renders label ?? name, so we never set label — kebab id
-  // must not leak). `value` JSON-encodes the team id + the drill mention
-  // '@<id>/'. `drill:true` is the host's signal to render a chevron + <kbd>Tab
-  // </kbd> hint on the row and route Tab to onPick(action:'drill').
+  // must not leak). `value` JSON-encodes the team id, the display label and the
+  // drill mention '@<displayName>/' (settling inserts the label; the id rides
+  // as fallback for teams without one). `drill:true` is the host's signal to
+  // render a chevron + <kbd>Tab </kbd> hint on the row and route Tab to
+  // onPick(action:'drill').
   assert.deepEqual(candidates, [
     {
       name: '演示团队',
-      value: '{"k":"t","team":"demo-team","mention":"@demo-team/"}',
+      value: '{"k":"t","team":"demo-team","label":"演示团队","mention":"@演示团队/"}',
       section: 'panel.tabTeams',
       drill: true,
     },
@@ -238,7 +240,7 @@ test('header returns the breadcrumb only while drilled and inside a path', async
     { label: 'panel.tabTeams', value: '{"k":"root","mention":"@"}' },
     {
       label: '演示团队',
-      value: '{"k":"t","team":"demo-team","mention":"@demo-team/"}',
+      value: '{"k":"t","team":"demo-team","mention":"@demo-team/","label":"演示团队"}',
       current: true,
     },
   ])
@@ -302,7 +304,7 @@ test('a malformed payload is treated as a failed fetch, defensive per-entry', as
   assert.deepEqual(await source.candidates(null, {}), [
     {
       name: 'demo-team',
-      value: '{"k":"t","team":"demo-team","mention":"@demo-team/"}',
+      value: '{"k":"t","team":"demo-team","label":"demo-team","mention":"@demo-team/"}',
       section: 'panel.tabTeams',
       drill: true,
     },
@@ -399,6 +401,33 @@ test('onPick routes settling vs drill by action, decoding the JSON value', async
     source.onPick({ action: 'pick', candidate: { name: 'x', value: '{not-json}' } }),
     { text: '@{not-json} ' },
   )
+})
+
+test('team picks settle as the Chinese displayName; drill and roster accept it', async (t) => {
+  const mod = await freshClientModule()
+  const { registered } = applyClient(mod)
+  stubFetch(t, () => jsonResponse(menuPayload()))
+  const source = registered[0]
+
+  // Settled team pick: label first (an engine lexicon term since the M1
+  // displayName change), kebab id never surfaces.
+  assert.deepEqual(
+    source.onPick({ action: 'pick', candidate: { value: '{"k":"t","team":"demo-team","label":"演示团队","mention":"@演示团队/"}' } }),
+    { text: '@演示团队 ' },
+  )
+  // Drill descends on the Chinese path too.
+  assert.deepEqual(
+    source.onPick({ action: 'drill', candidate: { value: '{"k":"t","team":"demo-team","label":"演示团队","mention":"@演示团队/"}' } }),
+    { text: '@演示团队/', continue: true },
+  )
+  // A typed Chinese path resolves the same roster as the kebab id does.
+  assert.deepEqual(await source.candidates(null, { query: '演示团队/工程师', drilled: true }), [
+    { name: '演示工程师', value: '{"k":"e","team":"demo-team","title":"演示工程师"}' },
+  ])
+  // The breadcrumb renders for the Chinese path too.
+  const crumbs = source.header(null, { query: '演示团队/', drilled: true })
+  assert.equal(crumbs[1].label, '演示团队')
+  assert.deepEqual(JSON.parse(crumbs[1].value), { k: 't', team: '演示团队', mention: '@演示团队/', label: '演示团队' })
 })
 
 test('lexicon stays undefined until the first successful fetch, then mirrors the payload', async (t) => {

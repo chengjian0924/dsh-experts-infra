@@ -24,8 +24,9 @@
  *   GET  /api/dsh-experts/mention-menu
  *     200 {"provider", "teams":[{name, label?, displayName?, description, search}],
  *          "lexicon":[term, …]} — the composer '@' dropdown payload (P3).
- *          `name` is the team id (the pick payload; the engine lexicon always
- *          carries it, so `@<team> ` matches under the default exact mode),
+ *          `name` is the team id (kept in the pick payload for fallback; the
+ *          engine lexicon carries id + skillName + displayName, and the composer
+ *          inserts the Chinese displayName when declared — 2026-12-18),
  *          `label` the coordinator persona title when the card declares one,
  *          `displayName` the team's Chinese label when declared (section header),
  *          `search` a lowercased haystack for the client-side query filter.

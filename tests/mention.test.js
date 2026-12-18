@@ -61,6 +61,30 @@ describe('lexicon construction (from team DATA)', () => {
     })
     assert.equal(two['首席专家'], undefined)
   })
+
+  it('team displayName is a lexicon term that claims the whole team (2026-12-18)', () => {
+    const def = {
+      name: 'experts-demo-team',
+      metadata: {
+        team: 'demo-team',
+        displayName: '演示团队',
+        expertRoster: [{ id: 'lead', card: '# 专家：lead（演示负责人）\n' }],
+      },
+    }
+    const reduced = extractTeamDefinition(def)
+    assert.equal(reduced.displayName, '演示团队')
+    const hits = detectMentions('@演示团队 帮我评审这份材料', buildLexicon([reduced]), { matchMode: 'prefix' })
+    assert.equal(hits.length, 1)
+    assert.equal(hits[0].text, '演示团队')
+    assert.equal(hits[0].skillName, 'experts-demo-team')
+    assert.equal(hits[0].team, 'demo-team')
+  })
+
+  it('displayName equal to the team id contributes one entry, not a collision', () => {
+    const def = { name: 'experts-a', metadata: { team: 'a', displayName: 'a', expertRoster: [] } }
+    const lex = buildLexicon([extractTeamDefinition(def)])
+    assert.equal(lex.filter((entry) => entry.text === 'a').length, 1)
+  })
 })
 
 describe('detectMentions', () => {

@@ -17,6 +17,8 @@
  * - the parenthesised display name on a persona card title line
  *   (`# 专家：director（数字银行管理部负责人）` → `数字银行管理部负责人`),
  * - explicit `mention.aliases` config (`"数字银行管理部": "njcb-digital-banking"`).
+ * - each team's manifest `displayName` (the Chinese label the composer inserts,
+ *   2026-12-18: team picks surface as @中文团队名, not the kebab id).
  *
  * Expert ids are deliberately NOT lexicon terms: ids are internal protocol
  * (qualified `@team/<id>` syntax, dispatch descriptions) and never surface in
@@ -63,6 +65,11 @@ export function buildLexicon(definitions, aliases = {}, arbitration = 'ask') {
     })
     add(definition.skillName, own())
     add(definition.team, own())
+    // Chinese team label (manifest displayName): the composer inserts it for
+    // whole-team dispatch, so it must claim like the kebab id does. add()
+    // dedups by skillName, so a displayName that repeats the team id costs
+    // nothing.
+    if (definition.displayName !== undefined) add(definition.displayName, own())
     for (const expert of definition.experts) {
       // Only the cardTitle becomes a mention term; the expert id stays
       // internal (qualified syntax resolves ids via expertIds, not the lexicon).
@@ -146,6 +153,9 @@ export function extractTeamDefinition(definition) {
   return {
     skillName: definition.name,
     team: definition.metadata?.team ?? definition.name,
+    ...(typeof definition.metadata?.displayName === 'string' && definition.metadata.displayName !== ''
+      ? { displayName: definition.metadata.displayName }
+      : {}),
     experts,
     ...(definition.rank === undefined ? {} : { rank: definition.rank }),
     expertIds: experts.map((expert) => expert.id),

@@ -452,7 +452,7 @@ test('picking an expert row inserts the persona-title mention with the captured 
   assert.equal(findNodes(closed, menuNode)[0].props.open, false, 'menu closed after pick')
 })
 
-test('picking a team row inserts the plain team mention', async (t) => {
+test('picking a team row inserts the Chinese team mention', async (t) => {
   const { entry, render } = await loadButton()
   const { actions, insertions } = fakeInputActions()
   const props = buttonProps({ actions })
@@ -463,7 +463,9 @@ test('picking a team row inserts the plain team mention', async (t) => {
   tree = render(entry.component, props)
   findNodes(bodyOf(tree), isRow)[0].props.onClick()
 
-  assert.deepEqual(insertions.map((call) => call.text), ['@demo-team '])
+  // displayName first (M1 lexicon term since 2026-12-18); the kebab id stays
+  // only as fallback for teams without a display name (see client-mention).
+  assert.deepEqual(insertions.map((call) => call.text), ['@演示团队 '])
 })
 
 test('the search field filters experts by persona title, hides ids from search', async (t) => {

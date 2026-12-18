@@ -451,6 +451,24 @@ test('team card layout: single badge glyph, edit button in bottom row', async (t
   assert.ok(collectTexts(rows[0]).includes('数字银行管理部'), 'card is named by its displayName')
 })
 
+// ---------- card gist (2026-12-18 user request: one sentence per card) ----------
+
+test('cards show a one-sentence gist only; whenToUse prose stays off cards', async (t) => {
+  const payload = basePayload()
+  payload.teams[0].description = '第一句概括团队。第二句是不该出现在卡片上的补充说明。'
+  payload.teams[0].whenToUse = '这段使用时机文字不应出现在卡片上'
+  payload.teams[0].experts[0].card = '# 首席\n\n人设首句。第二句不上卡片。'
+  const teams = await readyPanel(t, { payload, tab: 'teams' })
+  let texts = collectTexts(teams.tree).join('\n')
+  assert.ok(texts.includes('第一句概括团队。'), 'team card carries the first sentence')
+  assert.ok(!texts.includes('第二句是不该出现在卡片上的补充说明。'), 'later sentences cut from the row')
+  assert.ok(!texts.includes('这段使用时机文字不应出现在卡片上'), 'whenToUse no longer rendered on team cards')
+  const experts = await readyPanel(t, { payload, tab: 'experts' })
+  texts = collectTexts(experts.tree).join('\n')
+  assert.ok(texts.includes('人设首句。'), 'expert card carries the persona first sentence')
+  assert.ok(!texts.includes('第二句不上卡片。'), 'persona excerpt cut to one sentence')
+})
+
 // ---------- M9 tabs + expert cards ----------
 
 test('M9 shell: header card, tab cards with counts, filter row', async (t) => {

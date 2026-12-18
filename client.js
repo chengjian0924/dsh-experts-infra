@@ -307,6 +307,30 @@ window.__ModuleLoader__.load({
       return text.length > maxChars ? `${text.slice(0, maxChars).trimEnd()}…` : text
     }
 
+    /** Card summaries: one sentence only (2026-12-18 user request — cards
+     *  carry a single-line gist, no "when to use" prose; full text stays in
+     *  the detail modal and the title tooltip). Cuts at the first sentence
+     *  ender (CJK 。！？…, latin ./!/? only when not inside a number), else
+     *  falls back to a hard maxChars trim. */
+    function oneSentence(text, maxChars = 96) {
+      if (typeof text !== 'string') return ''
+      let flat = text.replace(/\s+/g, ' ').trim()
+      if (flat.startsWith('（') && flat.endsWith('）')) flat = flat.slice(1, -1).trim()
+      let end = -1
+      for (let i = 0; i < flat.length; i++) {
+        const ch = flat[i]
+        if (ch === '。' || ch === '！' || ch === '？' || ch === '…') { end = i; break }
+        if ((ch === '.' || ch === '!' || ch === '?')
+          && (i + 1 === flat.length || /\s/.test(flat[i + 1]))
+          && !(ch === '.' && /\d/.test(flat[i - 1] ?? ''))) { end = i; break }
+      }
+      if (end < 0) {
+        return flat.length > maxChars ? `${flat.slice(0, maxChars).trimEnd()}…` : flat
+      }
+      const sentence = flat.slice(0, end + 1).trim()
+      return sentence.length > maxChars ? `${sentence.slice(0, maxChars).trimEnd()}…` : sentence
+    }
+
     // ---------- shared styles (host tokens only) ----------
     const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
     // Host contract (AppFrame.module.css, 2026-12-18): the center column is
@@ -1127,8 +1151,11 @@ window.__ModuleLoader__.load({
       const off = row.disabled === true || teamDisabled
       const name = cardTitle(expert.card) || expert.id
       // Disabled cards carry their persona card too (overlay.js), so the body
-      // is the excerpt for every row; card-less legacy payloads render no body.
-      const body = personaExcerpt(expert.card)
+      // is the gist for every row; card-less legacy payloads render no body.
+      // One sentence on the card (2026-12-18 user request); full persona text
+      // remains in the detail modal and the hover title.
+      const excerpt = personaExcerpt(expert.card)
+      const body = oneSentence(excerpt)
       const glyph = EXPERT_ICONS[expert.id] ?? FALLBACK_ICON
       return h('div', {
         key: `${team.team}/${expert.id}`,
@@ -1166,7 +1193,7 @@ window.__ModuleLoader__.load({
             disabled: isLead || teamDisabled || opts.busy === true,
           }) : null,
         ),
-        body === '' ? null : h('p', { className: 'dsh-experts-clamp3', style: { ...MUTED, margin: 0, minHeight: 0 } }, body),
+        body === '' ? null : h('p', { className: 'dsh-experts-clamp1', style: { ...MUTED, margin: 0, minHeight: 0 }, title: excerpt }, body),
         h('div', { style: CARD_FOOT },
           h('span', { style: CHIP }, teamLabel(team)),
           h('div', { style: { flex: 1 } }),
@@ -1208,13 +1235,9 @@ window.__ModuleLoader__.load({
               h('span', { style: { ...CHIP, flexShrink: 0 } }, team.workflow ?? '?'),
             ),
             team.description === undefined || team.description === '' ? null : h('p', {
-              className: 'dsh-experts-clamp2', style: { ...MUTED, margin: '8px 0 0' },
+              className: 'dsh-experts-clamp1', style: { ...MUTED, margin: '8px 0 0' },
               title: team.description,
-            }, team.description),
-            team.whenToUse === undefined || team.whenToUse === '' ? null : h('p', {
-              className: 'dsh-experts-clamp1', style: { ...MUTED, margin: '6px 0 0', fontStyle: 'italic' },
-              title: team.whenToUse,
-            }, team.whenToUse),
+            }, oneSentence(team.description)),
           ),
           opts.writable ? h('span', { style: { flexShrink: 0, display: 'inline-flex' } }, h(Switch, {
             checked: !disabled,
@@ -1699,6 +1722,16 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Team lookup for drill paths: the kebab id or the Chinese displayName
+     *  (2026-12-18 — inserts are Chinese, so a typed '@中文团队名/' path must
+     *  resolve to the same roster row as '@<id>/'). */
+    function findMenuTeam(menu, key) {
+      const needle = String(key ?? '').trim().toLowerCase()
+      if (needle === '') return undefined
+      return menu.teams.find((tm) => String(tm.name).toLowerCase() === needle
+        || String(tm.displayName ?? '').toLowerCase() === needle)
+    }
+
     const mentionSource = {
       trigger: '@',
       name: 'dsh-experts',
@@ -1730,7 +1763,7 @@ window.__ModuleLoader__.load({
           const teamKey = raw.slice(0, slash).trim().toLowerCase()
           const tail = raw.slice(slash + 1).trim().toLowerCase()
           const tailTokens = tail === '' ? [] : tail.split(/\s+/).filter((x) => x !== '')
-          const entry = menu.teams.find((tm) => String(tm.name).toLowerCase() === teamKey)
+          const entry = findMenuTeam(menu, teamKey)
           if (entry === undefined) return []
           const out = []
           for (const expert of entry.experts) {
@@ -1757,7 +1790,11 @@ window.__ModuleLoader__.load({
           if (tokens.length > 0 && !tokens.every((token) => entry.search.includes(token))) continue
           out.push({
             name: entry.displayName ?? entry.label ?? entry.name,
-            value: JSON.stringify({ k: 't', team: entry.name, mention: '@' + entry.name + '/' }),
+            value: JSON.stringify({
+              k: 't', team: entry.name,
+              label: entry.displayName ?? entry.label ?? entry.name,
+              mention: '@' + (entry.displayName ?? entry.name) + '/',
+            }),
             section: teamSection,
             drill: true,
           })
@@ -1780,11 +1817,11 @@ window.__ModuleLoader__.load({
         const menu = menuSettled === null ? null : menuSettled.menu
         const entry = menu === null
           ? undefined
-          : menu.teams.find((tm) => String(tm.name).toLowerCase() === teamKey.toLowerCase())
+          : findMenuTeam(menu, teamKey)
         const teamLabel = entry === undefined ? teamKey : (entry.displayName ?? entry.label ?? entry.name)
         return [
           { label: t('panel.tabTeams'), value: JSON.stringify({ k: 'root', mention: '@' }) },
-          { label: teamLabel, value: JSON.stringify({ k: 't', team: teamKey, mention: '@' + teamKey + '/' }), current: true },
+          { label: teamLabel, value: JSON.stringify({ k: 't', team: teamKey, mention: '@' + teamKey + '/', label: teamLabel }), current: true },
         ]
       },
       warm() {
@@ -1810,9 +1847,13 @@ window.__ModuleLoader__.load({
           return { text: mention, continue: true }
         }
         // Settling pick (Enter / click / space): insert the plain-text mention
-        // the engine's agent/pre-step claims — the kebab team id for whole-team
-        // dispatch, the persona title for a single expert.
-        if (parsed !== null && parsed.k === 't' && typeof parsed.team === 'string') return { text: '@' + parsed.team + ' ' }
+        // the engine's M1 pre-step claims — the Chinese displayName for
+        // whole-team dispatch (a lexicon term since 2026-12-18; kebab id only
+        // as fallback for teams without one), the persona title for an expert.
+        if (parsed !== null && parsed.k === 't' && typeof parsed.team === 'string') {
+          const label = typeof parsed.label === 'string' && parsed.label !== '' ? parsed.label : parsed.team
+          return { text: '@' + label + ' ' }
+        }
         if (parsed !== null && parsed.k === 'e' && typeof parsed.title === 'string') return { text: '@' + parsed.title + ' ' }
         return { text: '@' + (candidate?.value ?? candidate?.name ?? '') + ' ' }
       },
@@ -1858,15 +1899,17 @@ window.__ModuleLoader__.load({
       return menu.teams.filter((team) => tokens.every((token) => team.search.includes(token)))
     }
 
-    /** Insert text for a row — the exact token the M1 pre-step claims at send time. */
+    /** Insert text for a row — the exact token the M1 pre-step claims at send
+     *  time (displayName first: the composer shows Chinese, the engine lexicon
+     *  carries the term; the kebab id stays the fallback). */
     function composerPickText(row) {
       // Expert picks insert the persona title: the cardTitle is an engine
       // lexicon term, so the M1 pre-step claims it at expert level and no id
       // ever becomes visible. Rows without a title fall back to the plain
       // team mention.
-      if (row.kind === 'team') return `@${row.team.name} `
+      if (row.kind === 'team') return `@${row.team.displayName ?? row.team.label ?? row.team.name} `
       const label = row.expert.label
-      return typeof label === 'string' && label !== '' ? `@${label} ` : `@${row.team.name} `
+      return typeof label === 'string' && label !== '' ? `@${label} ` : `@${row.team.displayName ?? row.team.label ?? row.team.name} `
     }
 
     /** Stable row id — an internal handle for React keys; never user-visible. */

@@ -287,8 +287,11 @@ window.__ModuleLoader__.load({
 
     // ---------- shared styles (host tokens only) ----------
     const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+    // Host contract (AppFrame.module.css, 2026-12-18): the center column is
+    // `overflow: hidden` and .mainPanel does not scroll — every main-slot
+    // occupant owns its scroll container. PANEL is that container.
     const PANEL = {
-      minHeight: '100%', boxSizing: 'border-box',
+      height: '100%', overflowY: 'auto', overscrollBehavior: 'contain', boxSizing: 'border-box',
       background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)',
       fontFamily: 'inherit', fontSize: 14, lineHeight: 1.6,
     }

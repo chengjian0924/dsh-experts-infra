@@ -54,7 +54,7 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
 
 ## 快速开始
 
-1. **内置团队**：安装后 skill 目录出现 `experts-njcb-digital-banking`（数字银行管理部专家团，单专家 director，advice 工作流）。三种触发方式：
+1. **内置团队**：安装后 skill 目录出现 `experts-njcb-digital-banking`（数字银行管理部专家团，1 位负责人 director + 8 位子部门经理 specialist，advice 工作流）。三种触发方式：
 
    ```text
    /experts-njcb-digital-banking 评审这份材料        # 显式命令（原生）
@@ -270,7 +270,7 @@ my-team/
 | `whenToUse` |  | 路由提示 |
 | `workflow` | ✓ | 工作流模板名：`review`（代码评审团）或 `advice`（专家建议团，NJCB 场景） |
 | `knowledge` |  | 知识通道声明：`{mcp: {server}}`，server 为 MCP 服务器名（`[A-Za-z0-9_-]{1,32}`）；声明后模板注入知识纪律，见 M6 节 |
-| `experts[]` | ✓ | 1-8 位；`{id, role: coordinator\|specialist, card, modelHint?}`；恰好一位 coordinator（作为 lead child 启动）；card 必须是团队目录内的相对路径 |
+| `experts[]` | ✓ | 1-12 位；`{id, role: coordinator\|specialist, card, modelHint?}`；恰好一位 coordinator（作为 lead child 启动）；card 必须是团队目录内的相对路径 |
 | `escalations[]` |  | `{from, to, when, priority: P0\|P1\|P2}`；from/to 必须引用专家 id，不许自指 |
 | `reportLanguage` |  | `zh`（默认）或 `en` |
 

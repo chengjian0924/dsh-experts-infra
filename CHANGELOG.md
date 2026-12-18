@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- 内置团队 `njcb-digital-banking` 扩编为专家团（用户 2026-12-18 拍板）：director
+  升为专家团负责人（coordinator 职责不变：统筹定位、评分派遣、数据门控汇总），
+  新增 8 位子部门经理 specialist——`industry`（产业金融数据）、`settlement`（结算
+  经营）、`payroll`（代发经营）、`data-space`（数据要素与数据空间）、
+  `model-factory`（模型工厂）、`agent-platform`（超级智能体）、`org-talent`（数智
+  治理与人才）、`security`（AI 安全与合规），人设卡按 2027 务虚会材料五条业务线
+  + 两条支撑线编写；新增 5 条升级路由（结算→产业、代发→智能体平台、数据空间→
+  安全 P1、智能体平台→治理人才、模型工厂→智能体平台）。花名册上限随之从 8 提到
+  12（`MAX_EXPERTS`，README schema 表同步），manifest 测试 +1 例（13 位专家
+  fail loud）。TEAM.md 团队约定改多专家派遣纪律；面板/提及按 9 位专家生效。
+  全量 297 例 + guard 13 例全绿。
+
 - 会话框专家菜单折叠单 coordinator 团队的专家行：花名册只有 coordinator
   （如内置 njcb-digital-banking，负责人即 lead 本人、不参与评分派遣）时，
   菜单只保留团队行——单独的 coordinator 行与团队选择无派遣差别，徒增

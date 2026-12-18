@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- M11 面板卡片与编辑弹窗改版（2026-12-18 用户三连要求）：专家团卡片加高
+  （`TEAM_ROW_MIN_HEIGHT=138`，描述恢复全文两行 clamp + hover 兜底，底栏 `marginTop:auto`
+  对齐等高行）；「编辑团队」弹窗删除逐专家人设卡 textarea 组，改为团队成员分点列表
+  （每人一行：标题 + `oneSentence` 简述），团队级只写 description/whenToUse；
+  专家卡底栏「查看团队」改「编辑专家」（只读态保留查看团队），新 `renderExpertEditModal`
+  上半为简介（团队/角色/modelHint/停用 chips + 人设正文节选），下半只放该专家的人设卡编辑；
+  新增 `upsertExpertEdit()`——按团队条目内 experts 数组按 id 合并写回 `teamEdits`，
+  修复旧整组覆盖会丢同队其他专家已存编辑的隐患。词典 zh/en 各 +5 键。
+  测试 `tests/panelform.test.js`：专家弹窗 2 例（分区/单人范围/不变保存零写入/合并保留同侪），
+  校验门（cardFence/cardBytes）迁至专家弹窗路径，全量 368 绿。
 - M10 知识库采集（方案 B 落地，2026-12-18 用户拍板「选B方案…每周五统一上传，不含C」）：
   `src/config.js` 新增 5 键（`collectorEnabled` 默认 false 且要求 `wikiSink=mnemon` 否则 fail loud、
   `kbMemoryStore` 默认 `kb-digest`、`collectorStatePath` 默认 `<dshHome>/experts/collector/kb-state.json`

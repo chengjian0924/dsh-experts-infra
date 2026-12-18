@@ -451,7 +451,9 @@ test('team card layout: single badge glyph, edit button in bottom row', async (t
   assert.ok(collectTexts(rows[0]).includes('数字银行管理部'), 'card is named by its displayName')
 })
 
-// ---------- card gist (2026-12-18 user request: one sentence per card) ----------
+// ---------- card gist (2026-18 user request: one sentence per card; the same
+// day's follow-up restored the TEAM row to full text, visually clamped to two
+// lines — expert cards keep the one-sentence gist) ----------
 
 test('cards show a one-sentence gist only; whenToUse prose stays off cards', async (t) => {
   const payload = basePayload()
@@ -461,7 +463,9 @@ test('cards show a one-sentence gist only; whenToUse prose stays off cards', asy
   const teams = await readyPanel(t, { payload, tab: 'teams' })
   let texts = collectTexts(teams.tree).join('\n')
   assert.ok(texts.includes('第一句概括团队。'), 'team card carries the first sentence')
-  assert.ok(!texts.includes('第二句是不该出现在卡片上的补充说明。'), 'later sentences cut from the row')
+  assert.ok(texts.includes('第二句是不该出现在卡片上的补充说明。'), 'team row carries the full description')
+  const desc = findNodes(teams.tree, (n) => n.type === 'p' && String(n.props.style?.WebkitLineClamp ?? '') === '2')
+  assert.ok(desc.length >= 1, 'description paragraph clamped to two lines')
   assert.ok(!texts.includes('这段使用时机文字不应出现在卡片上'), 'whenToUse no longer rendered on team cards')
   const experts = await readyPanel(t, { payload, tab: 'experts' })
   texts = collectTexts(experts.tree).join('\n')
@@ -532,9 +536,10 @@ test('M9 experts tab: card per roster entry incl. disabled, locks respected', as
   assert.ok(coder, 'coder switch missing')
   const legacy = expertSwitches.find((n) => n.props.checked === false)
   assert.equal(legacy.props.disabled, true, 'experts of a disabled team cannot be toggled')
-  // Every card offers the owning-team view button.
-  const views = buttons(tree).filter((n) => collectTexts(n).join('') === 'panel.viewTeam')
-  assert.equal(views.length, 3)
+  // Every writable card offers the per-expert edit button (2026-12-18: the
+  // footer action is 编辑专家, not 查看团队 — see the expert dialog test).
+  const expertEdits = buttons(tree).filter((n) => collectTexts(n).join('') === 'expert.edit')
+  assert.equal(expertEdits.length, 3)
 })
 
 test('M9 experts tab: toggling coder off appends the qualified disabledExperts key', async (t) => {
@@ -601,13 +606,52 @@ test('M9 status filter: dropdown switches between all / enabled / disabled', asy
   assert.ok(collectTexts(findStatusMenu().props.anchor).join('').includes('filter.all'), 'anchor label follows selection')
 })
 
-test('M9 experts tab: view-team button opens the owning team detail modal', async (t) => {
-  const panel = await readyPanel(t, { tab: 'experts' })
-  const views = buttons(panel.tree).filter((n) => collectTexts(n).join('') === 'panel.viewTeam')
-  views[0].props.onClick()
+test('expert dialog: edit-expert opens bio above, this expert only below', async (t) => {
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form, tab: 'experts' })
+  const edits = buttons(panel.tree).filter((n) => collectTexts(n).join('') === 'expert.edit')
+  edits[1].props.onClick() // coder card (roster order: demo lead, demo coder, legacy lead)
   const tree = panel.tree
-  assert.equal(modals(tree).length, 1)
-  assert.ok(collectTexts(tree).join('\n').includes('detail.routes'))
+  assert.equal(modals(tree).length, 1, 'exactly one dialog opens')
+  const texts = collectTexts(modals(tree)[0]).join('\n')
+  assert.ok(texts.includes('expert.bio'), 'profile section missing')
+  assert.ok(texts.includes('expert.settings'), 'settings section missing')
+  assert.ok(texts.includes('数字银行管理部'), 'team chip missing')
+  assert.ok(texts.includes('panel.specialist'), 'role chip missing')
+  assert.ok(texts.includes('writes the demo'), 'persona excerpt missing')
+  assert.ok(!texts.includes('leads the demo'), 'no other expert content in this dialog')
+  // Exactly one textarea, carrying coder's own card — not the whole roster.
+  const areas = textareas(tree)
+  assert.equal(areas.length, 1)
+  assert.ok(areas[0].props.value.includes('writes the demo'))
+  // Unchanged save: closes without any write.
+  buttonByLabel(modals(tree)[0].props.footer, 'edit.save').props.onClick()
+  await tick()
+  assert.equal(fake.sets.length, 0)
+  assert.equal(modals(panel.tree).length, 0, 'dialog closed after unchanged save')
+})
+
+test('expert dialog: save merges {id, card} into the team entry, preserving peers', async (t) => {
+  const fake = fakeForm({ value: {
+    ...BASE_VALUE,
+    teamEdits: [{ team: 'demo-team', experts: [{ id: 'lead', card: 'kept lead edit' }] }],
+  } })
+  const panel = await readyPanel(t, { form: fake.form, tab: 'experts' })
+  const edits = buttons(panel.tree).filter((n) => collectTexts(n).join('') === 'expert.edit')
+  edits[1].props.onClick()
+  textareas(panel.tree)[0].props.onChange({ target: { value: '# 工程师\n新卡片' } })
+  buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.save').props.onClick()
+  await tick()
+  assert.deepEqual(fake.sets.map((s) => s.field), ['teamEdits'])
+  // upsertExpertEdit: coder appended after the stored lead edit inside the
+  // same demo-team entry (peers preserved — the array is merged, not replaced).
+  assert.deepEqual(fake.sets[0].next, [
+    { team: 'demo-team', experts: [
+      { id: 'lead', card: 'kept lead edit' },
+      { id: 'coder', card: '# 工程师\n新卡片' },
+    ] },
+  ])
+  assert.equal(modals(panel.tree).length, 0, 'dialog closed after a successful save')
 })
 
 test('M9 search: experts tab filters by persona text, no-match box is expert-shaped', async (t) => {
@@ -723,9 +767,13 @@ test('edit dialog: only changed fields are written via upsert', async (t) => {
   let tree = panel.tree
   buttonByLabel(modals(tree)[0].props.footer, 'team.edit').props.onClick()
   tree = panel.tree
-  // One text Input per team-level field, one textarea per roster expert.
+  // Team-level dialog: two Inputs, zero textareas (cards left this dialog);
+  // the roster renders as a bullet list instead.
   assert.equal(inputs(tree).length, 2)
-  assert.equal(textareas(tree).length, 2)
+  assert.equal(textareas(tree).length, 0)
+  const editTexts = collectTexts(tree).join('\n')
+  assert.ok(editTexts.includes('expert.roster'), 'roster section missing')
+  assert.ok(editTexts.includes('lead') && editTexts.includes('coder'), 'roster rows missing')
   const description = inputs(tree).find((n) => n.props.value === 'Demo team for panel tests')
   description.props.onChange({ target: { value: '新描述' } })
   tree = panel.tree
@@ -740,22 +788,6 @@ test('edit dialog: only changed fields are written via upsert', async (t) => {
   ])
   // A successful save closes the dialog.
   assert.equal(inputs(tree).length, 0)
-
-  // Card-only edit: description untouched, one expert card rewritten.
-  fake.sets.length = 0
-  const again = findNodes(tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
-  again[0].props.onClick()
-  buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
-  let editTree = panel.tree
-  const coderCard = textareas(editTree).find((n) => n.props.value.includes('writes the demo'))
-  coderCard.props.onChange({ target: { value: '# 工程师\n新卡片' } })
-  editTree = panel.tree
-  buttonByLabel(modals(editTree)[0].props.footer, 'edit.save').props.onClick()
-  await tick()
-  assert.deepEqual(fake.sets[0].next, [
-    { team: 'legacy-team', description: '改过的描述' },
-    { team: 'demo-team', experts: [{ id: 'coder', card: '# 工程师\n新卡片' }] },
-  ])
 })
 
 test('edit dialog: unchanged save closes without any write', async (t) => {
@@ -803,15 +835,21 @@ test('edit dialog: client-side validation blocks bad fields before any write', a
     buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.cancel').props.onClick()
   }
 
-  // Persona-card gates: fence, then byte budget.
+  // Persona-card gates now live in the per-expert dialog: fence, then byte budget.
+  const expertTab = findNodes(panel.tree, (n) => n.type === 'button' && n.props['data-tab'] === 'experts')
+  expertTab[0].props.onClick()
+  const openCoderExpertDialog = () => {
+    const edits = buttons(panel.tree).filter((n) => collectTexts(n).join('') === 'expert.edit')
+    edits[1].props.onClick()
+    return panel.tree
+  }
   const cardCases = [
     { value: '````bad fence', expect: 'edit.err.cardFence' },
     { value: 'a'.repeat(32769), expect: 'edit.err.cardBytes' },
   ]
   for (const { value, expect } of cardCases) {
-    const editTree = openEdit()
-    const coderCard = textareas(editTree).find((n) => n.props.value.includes('writes the demo'))
-    coderCard.props.onChange({ target: { value } })
+    const editTree = openCoderExpertDialog()
+    textareas(editTree)[0].props.onChange({ target: { value } })
     const saveTree = panel.tree
     buttonByLabel(modals(saveTree)[0].props.footer, 'edit.save').props.onClick()
     await tick()

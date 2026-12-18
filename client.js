@@ -106,6 +106,11 @@ window.__ModuleLoader__.load({
       'team.edited': '已编辑',
       'team.disableHint': '停用后，@ 提及与专家菜单不再出现。',
       'team.edit': '编辑团队',
+      'expert.edit': '编辑专家',
+      'expert.editTitle': '编辑专家：{name}',
+      'expert.bio': '简介',
+      'expert.settings': '该专家配置',
+      'expert.roster': '团队成员（人设卡请切到「专家」页逐位编辑）',
       'modal.close': '关闭',
       'detail.disabledExperts': '已停用专家',
       'detail.disabledExpertsEmpty': '没有已停用的专家。',
@@ -204,6 +209,11 @@ window.__ModuleLoader__.load({
       'team.edited': 'Edited',
       'team.disableHint': 'Disabled teams disappear from @ mentions and the expert menu.',
       'team.edit': 'Edit team',
+      'expert.edit': 'Edit expert',
+      'expert.editTitle': 'Edit expert: {name}',
+      'expert.bio': 'Profile',
+      'expert.settings': 'Settings for this expert',
+      'expert.roster': 'Team members (persona cards are edited one by one on the Experts tab)',
       'modal.close': 'Close',
       'detail.disabledExperts': 'Disabled experts',
       'detail.disabledExpertsEmpty': 'No disabled experts.',
@@ -434,6 +444,9 @@ window.__ModuleLoader__.load({
       border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 12,
       background: 'var(--dsw-alias-bg-layer-1)', padding: '18px 20px',
     }
+    // 2026-12-18 用户「团队卡片高度增大一点，现在有点不协调」：行高下限向专家卡
+    // （头部+简介+底栏约 150px）看齐，描述段见 renderTeamRow 的两行 clamp。
+    const TEAM_ROW_MIN_HEIGHT = 138
     const TEAM_ROW_META = { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }
     const TEXTAREA = {
       display: 'block', width: '100%', boxSizing: 'border-box', margin: '6px 0 0',
@@ -831,8 +844,10 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    /** Only fields whose draft value diverges from the team payload are
-     *  validated and sent — untouched fields never block a save. */
+    /** Team-level draft: only fields whose value diverges from the payload are
+     *  validated and sent — untouched fields never block a save. Persona cards
+     *  left this dialog on 2026-12-18 (user: 编辑团队 just lists the roster);
+     *  they are validated per-expert in the expert dialog instead. */
     function validateDraft(draft) {
       const errors = {}
       if (draft.description !== draft.origDescription) {
@@ -843,14 +858,6 @@ window.__ModuleLoader__.load({
         const err = validateLineField(draft.whenToUse)
         if (err !== null) errors.whenToUse = err
       }
-      const cardErrors = {}
-      for (const expert of draft.experts) {
-        const value = draft.cards[expert.id] ?? ''
-        if (value === (draft.baseCards[expert.id] ?? '')) continue
-        const err = validateCard(value)
-        if (err !== null) cardErrors[expert.id] = err
-      }
-      if (Object.keys(cardErrors).length > 0) errors.cards = cardErrors
       return errors
     }
 
@@ -864,6 +871,20 @@ window.__ModuleLoader__.load({
       const index = list.findIndex((item) => item?.team === teamId)
       if (index === -1) return [...list, { team: teamId, ...patch }]
       list[index] = { ...list[index], ...patch, team: teamId }
+      return list
+    }
+
+    /** Per-expert card write: merges {id, card} into the team's existing
+     *  experts list by id (upsertTeamEdit would replace the whole array and
+     *  silently drop other experts' stored edits — this must not). */
+    function upsertExpertEdit(current, teamId, expertId, card) {
+      const list = Array.isArray(current) ? [...current] : []
+      const index = list.findIndex((item) => item?.team === teamId)
+      const entry = index === -1 ? { team: teamId } : list[index]
+      const kept = (Array.isArray(entry.experts) ? entry.experts : []).filter((edit) => edit?.id !== expertId)
+      const next = { ...entry, experts: [...kept, { id: expertId, card }] }
+      if (index === -1) return [...list, next]
+      list[index] = next
       return list
     }
 
@@ -1077,8 +1098,9 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** Edit dialog: team-level description / whenToUse and one card textarea
-     *  per roster expert. Only changed fields are written back. */
+    /** Edit dialog: team-level description / whenToUse only. The roster shows
+     *  as a one-line-per-expert bullet list (2026-12-18 user request); persona
+     *  cards moved to the per-expert dialog below. */
     function renderEditModal(draft, errors, opts) {
       const nameOf = (expert) => cardTitle(expert.card) || expert.id
       return h(Modal, {
@@ -1108,18 +1130,64 @@ window.__ModuleLoader__.load({
           'aria-label': t('edit.whenToUse'),
         }),
         errors?.whenToUse === undefined ? null : h('p', { style: FIELD_ERROR }, t(errors.whenToUse)),
-        draft.experts.map((expert) => h('div', { key: expert.id, style: { marginTop: 18 } },
-          h('label', { style: FIELD_LABEL }, tfmt('edit.expertCard', { name: nameOf(expert) })),
-          h('textarea', {
-            className: 'dsh-experts-textarea', style: TEXTAREA, rows: 10,
-            value: draft.cards[expert.id] ?? '',
-            onChange: (event) => opts.onCard(expert.id, event.target.value),
-            'aria-label': tfmt('edit.expertCard', { name: nameOf(expert) }),
-          }),
-          h('p', { style: { ...MUTED, fontSize: 11.5, margin: '4px 0 0' } }, t('edit.expertCardHint')),
-          errors?.cards?.[expert.id] === undefined ? null
-            : h('p', { style: FIELD_ERROR }, t(errors.cards[expert.id])),
-        )),
+        h('label', { style: FIELD_LABEL }, t('expert.roster')),
+        draft.experts.length === 0
+          ? h('p', { style: { ...MUTED, margin: 0 } }, '—')
+          : h('ul', { style: { margin: '4px 0 0', paddingLeft: 18, display: 'grid', gap: 4 } },
+              draft.experts.map((expert) => h('li', {
+                key: expert.id,
+                style: { fontSize: 13, lineHeight: 1.6, wordBreak: 'break-word', color: 'var(--dsw-alias-text-l2)' },
+              },
+                h('strong', { style: { color: 'var(--dsw-alias-text-l1)' } }, nameOf(expert)),
+                '：' + oneSentence(personaExcerpt(expert.card) || String(expert.role ?? '')),
+              )),
+            ),
+      )
+    }
+
+    /** Per-expert dialog (2026-12-18 user request): profile chips + excerpt on
+     *  top, this expert's own config (persona card) below — nothing about the
+     *  rest of the roster. Save writes one {id, card} merged into the team's
+     *  teamEdits entry via upsertExpertEdit. */
+    function renderExpertEditModal(draft, error, opts) {
+      return h(Modal, {
+        open: true,
+        onClose: opts.onCancel,
+        title: tfmt('expert.editTitle', { name: draft.title }),
+        closeLabel: t('modal.close'),
+        className: 'dsh-experts-modal',
+        contentClassName: 'dsh-experts-modal-body',
+        footer: h('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
+          h(Button, { variant: 'ghost', onClick: opts.onCancel }, t('edit.cancel')),
+          h(Button, { variant: 'primary', onClick: opts.onSave, disabled: opts.saving === true },
+            opts.saving === true ? t('edit.saving') : t('edit.save')),
+        ),
+      },
+        h('h3', { style: SECTION_HEAD }, t('expert.bio')),
+        h('div', { style: CHIP_ROW },
+          h('span', { style: CHIP }, draft.teamName),
+          h('span', {
+            style: draft.isLead
+              ? { ...CHIP, color: 'var(--dsw-alias-brand-primary)', borderColor: 'var(--dsw-alias-brand-primary)' }
+              : CHIP,
+          }, draft.isLead ? t('panel.coordinator') : t('panel.specialist')),
+          draft.modelHint === undefined ? null : h('span', { style: CHIP }, `${t('panel.modelHint')}: ${draft.modelHint}`),
+          draft.disabled === true ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
+        ),
+        h('p', {
+          style: { ...MUTED, margin: '10px 0 0', fontSize: 13, lineHeight: 1.7, wordBreak: 'break-word', minHeight: 0 },
+          title: draft.origCard,
+        }, personaExcerpt(draft.card || draft.origCard, 600)),
+        h('h3', { style: SECTION_HEAD }, t('expert.settings')),
+        h('label', { style: FIELD_LABEL }, tfmt('edit.expertCard', { name: draft.title })),
+        h('textarea', {
+          className: 'dsh-experts-textarea', style: TEXTAREA, rows: 10,
+          value: draft.card,
+          onChange: (event) => opts.onCard(event.target.value),
+          'aria-label': tfmt('expert.editTitle', { name: draft.title }),
+        }),
+        h('p', { style: { ...MUTED, fontSize: 11.5, margin: '4px 0 0' } }, t('edit.expertCardHint')),
+        error === null || error === undefined ? null : h('p', { style: FIELD_ERROR }, t(error)),
       )
     }
 
@@ -1200,7 +1268,11 @@ window.__ModuleLoader__.load({
         h('div', { style: CARD_FOOT },
           h('span', { style: CHIP }, teamLabel(team)),
           h('div', { style: { flex: 1 } }),
-          h(Button, { variant: 'ghost', size: 'sm', onClick: () => opts.onOpenTeam(team.team) }, t('panel.viewTeam')),
+          // 2026-12-18 用户：底栏应是「编辑专家」（打开该专家自己的弹窗），
+          // 查看团队只保留给只读态。
+          opts.writable === true && typeof opts.onEditExpert === 'function'
+            ? h(Button, { variant: 'ghost', size: 'sm', onClick: () => opts.onEditExpert(row) }, t('expert.edit'))
+            : h(Button, { variant: 'ghost', size: 'sm', onClick: () => opts.onOpenTeam(team.team) }, t('panel.viewTeam')),
         ),
       )
     }
@@ -1213,7 +1285,7 @@ window.__ModuleLoader__.load({
       const disabled = team.disabled === true
       return h('div', {
         className: 'dsh-experts-teamrow',
-        style: { ...TEAM_ROW, flexDirection: 'column', alignItems: 'stretch', gap: 10, ...(disabled ? { opacity: 0.55 } : {}) },
+        style: { ...TEAM_ROW, flexDirection: 'column', alignItems: 'stretch', gap: 12, minHeight: TEAM_ROW_MIN_HEIGHT, ...(disabled ? { opacity: 0.55 } : {}) },
       },
         h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 12 } },
           h('button', {
@@ -1237,10 +1309,15 @@ window.__ModuleLoader__.load({
               disabled ? h('span', { style: { ...DISABLED_CHIP, flexShrink: 0 } }, t('team.disabled')) : null,
               h('span', { style: { ...CHIP, flexShrink: 0 } }, team.workflow ?? '?'),
             ),
+            // Full description, clamped to two lines (2026-12-18 用户：卡片太矮不
+            // 协调)；hover title 兜全文。meta 行 flex 推底让等高卡片内容对齐。
             team.description === undefined || team.description === '' ? null : h('p', {
-              style: { ...MUTED, margin: '8px 0 0', wordBreak: 'break-word', fontSize: 13.5, lineHeight: 1.6 },
+              style: {
+                ...MUTED, margin: '8px 0 0', wordBreak: 'break-word', fontSize: 13.5, lineHeight: 1.6,
+                display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+              },
               title: team.description,
-            }, oneSentence(team.description)),
+            }, team.description),
           ),
           opts.writable ? h('span', { style: { flexShrink: 0, display: 'inline-flex' } }, h(Switch, {
             checked: !disabled,
@@ -1250,7 +1327,7 @@ window.__ModuleLoader__.load({
             disabled: opts.busy === true,
           })) : null,
         ),
-        h('div', { style: TEAM_ROW_META },
+        h('div', { style: { ...TEAM_ROW_META, marginTop: 'auto' } },
           h('span', { style: { ...MUTED, fontSize: 13 } },
             `${experts.length} ${t('panel.expertCount')}`
             + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')),
@@ -1312,6 +1389,8 @@ window.__ModuleLoader__.load({
       const [selectedTeamId, setSelectedTeamId] = useState(null)
       const [editDraft, setEditDraft] = useState(null)
       const [editErrors, setEditErrors] = useState(null)
+      const [expertDraft, setExpertDraft] = useState(null)
+      const [expertError, setExpertError] = useState(null)
       const [confirmReset, setConfirmReset] = useState(false)
       const [notice, setNotice] = useState(null)
       const [busy, setBusy] = useState(false)
@@ -1421,20 +1500,18 @@ window.__ModuleLoader__.load({
 
       function openEdit(team) {
         setSelectedTeamId(null)
+        setExpertDraft(null)
+        setExpertError(null)
         setEditErrors(null)
-        const experts = Array.isArray(team.experts) ? team.experts : []
-        const asCards = () => Object.fromEntries(
-          experts.map((expert) => [expert.id, typeof expert.card === 'string' ? expert.card : '']),
-        )
         setEditDraft({
           teamId: team.team,
-          experts,
+          // Read-only roster for the bullet list; editing moved to the
+          // per-expert dialog (2026-12-18).
+          experts: Array.isArray(team.experts) ? team.experts : [],
           description: typeof team.description === 'string' ? team.description : '',
           whenToUse: typeof team.whenToUse === 'string' ? team.whenToUse : '',
           origDescription: typeof team.description === 'string' ? team.description : '',
           origWhenToUse: typeof team.whenToUse === 'string' ? team.whenToUse : '',
-          cards: asCards(),
-          baseCards: asCards(),
         })
       }
 
@@ -1443,9 +1520,51 @@ window.__ModuleLoader__.load({
         setEditErrors(null)
       }
 
-      function onDraftCard(expertId, value) {
-        setEditDraft((draft) => (draft === null ? draft : { ...draft, cards: { ...draft.cards, [expertId]: value } }))
+      function openExpertEdit(team, expert, row) {
+        setSelectedTeamId(null)
+        setEditDraft(null)
         setEditErrors(null)
+        setExpertError(null)
+        const card = typeof expert.card === 'string' ? expert.card : ''
+        setExpertDraft({
+          teamId: team.team,
+          teamName: teamLabel(team),
+          expertId: expert.id,
+          title: cardTitle(card) || expert.id,
+          isLead: expert.role === 'coordinator',
+          modelHint: typeof expert.modelHint === 'string' ? expert.modelHint : undefined,
+          disabled: row.disabled === true || team.disabled === true,
+          card,
+          origCard: card,
+        })
+      }
+
+      function onExpertCard(value) {
+        setExpertDraft((draft) => (draft === null ? draft : { ...draft, card: value }))
+        setExpertError(null)
+      }
+
+      async function saveExpertEdit() {
+        const draft = expertDraft
+        if (draft === null) return
+        if (draft.card === draft.origCard) {
+          setExpertDraft(null)
+          setExpertError(null)
+          return
+        }
+        const err = validateCard(draft.card)
+        if (err !== null) {
+          setExpertError(err)
+          return
+        }
+        const ok = await writeField(
+          'teamEdits',
+          upsertExpertEdit(snapshot?.value?.teamEdits, draft.teamId, draft.expertId, draft.card),
+        )
+        if (ok) {
+          setExpertDraft(null)
+          setExpertError(null)
+        }
       }
 
       async function saveEdits() {
@@ -1459,10 +1578,6 @@ window.__ModuleLoader__.load({
         const patch = {}
         if (draft.description !== draft.origDescription) patch.description = draft.description
         if (draft.whenToUse !== draft.origWhenToUse) patch.whenToUse = draft.whenToUse
-        const changedExperts = draft.experts
-          .filter((expert) => (draft.cards[expert.id] ?? '') !== (draft.baseCards[expert.id] ?? ''))
-          .map((expert) => ({ id: expert.id, card: draft.cards[expert.id] ?? '' }))
-        if (changedExperts.length > 0) patch.experts = changedExperts
         if (Object.keys(patch).length === 0) {
           // Nothing changed: close without a write.
           setEditDraft(null)
@@ -1552,8 +1667,9 @@ window.__ModuleLoader__.load({
         ? null
         : (data.teams.find((team) => team.team === selectedTeamId) ?? null)
       // A refetch may drop the selected team; the row click falls back to
-      // the list silently in that case (selectedTeam === null).
-      const showDetail = editDraft === null && !confirmReset && selectedTeam !== null
+      // the list silently in that case (selectedTeam === null). At most one
+      // dialog renders at a time (edit / expert-edit / detail / confirm).
+      const showDetail = editDraft === null && expertDraft === null && !confirmReset && selectedTeam !== null
 
       return h('div', { style: PANEL },
         h(StyleRules),
@@ -1585,6 +1701,7 @@ window.__ModuleLoader__.load({
                   writable, busy,
                   onToggle: (team, expertId, next) => { void toggleExpert(team, expertId, next) },
                   onOpenTeam: (teamId) => setSelectedTeamId(teamId),
+                  onEditExpert: (target) => openExpertEdit(target.team, target.expert, target),
                 })))
               : results.length === 0
                 ? NoticeBox({ kind: 'nomatch', title: t('panel.noMatch'), hint: t('panel.noMatchHint') })
@@ -1609,9 +1726,16 @@ window.__ModuleLoader__.load({
         editDraft !== null
           ? renderEditModal(editDraft, editErrors, {
             onField: onDraftField,
-            onCard: onDraftCard,
             onSave: () => { void saveEdits() },
             onCancel: () => { setEditDraft(null); setEditErrors(null) },
+            saving: busy,
+          })
+          : null,
+        expertDraft !== null
+          ? renderExpertEditModal(expertDraft, expertError, {
+            onCard: onExpertCard,
+            onSave: () => { void saveExpertEdit() },
+            onCancel: () => { setExpertDraft(null); setExpertError(null) },
             saving: busy,
           })
           : null,

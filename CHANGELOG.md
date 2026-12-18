@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- 专家团卡片放大并固定一行两列（2026-12-18 用户「专家团卡片放大一点，一行两列就行」）：新增
+  `client.js:378` `TEAM_GRID`（`repeat(2, minmax(0,1fr))`，gap 16），`renderTeamRow` 容器由共享 `GRID`
+  切到 `TEAM_GRID`（`client.js:1591`）；`TEAM_ROW` 内边距 `12px 14px`→`18px 20px`、圆角 10→12、gap 12→14；
+  `renderTeamBadge` 徽标 34→46px、图标 18→24；团队标题字号 15→17；描述补 `fontSize:13.5`/`lineHeight:1.6`、
+  专家计数 12→13。专家 tab 仍用原 `GRID`（未动）。`minmax(0,1fr)` 防窄窗溢出。全量 359 绿 + panelform 31 绿。
+
 - 卡片一句话再收紧（2026-12-18 用户反馈「只用一句话描述该专家，字数不超过 50 字，卡片大小
   要放得下完整一句话」）：`oneSentence` 上限 96→50 字；专家卡与团队行描述段去掉 line-clamp
   （自然换行完整显示，不再被截成一行）；clamp1/2/3 死样式类随之清除。真实 13 张卡实测

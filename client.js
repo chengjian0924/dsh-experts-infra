@@ -373,6 +373,11 @@ window.__ModuleLoader__.load({
     const GRID = {
       display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 12,
     }
+    // 专家团卡片专用网格：固定一行两列（2026-12-18 用户「放大一点，一行两列就行」），
+    // minmax(0,1fr) 防窄窗溢出；专家 tab 仍用上方 auto-fill GRID。
+    const TEAM_GRID = {
+      display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16,
+    }
     const EXPERT_ROW = { borderTop: '1px solid var(--dsw-alias-border-l1)', marginTop: 12, paddingTop: 12 }
     const CARD_BLOCK = {
       margin: '8px 0 0', padding: '10px 12px', borderRadius: 6,
@@ -425,9 +430,9 @@ window.__ModuleLoader__.load({
       marginTop: 'auto', paddingTop: 10, borderTop: '1px solid var(--dsw-alias-border-l1)',
     }
     const TEAM_ROW = {
-      display: 'flex', alignItems: 'flex-start', gap: 12,
-      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 10,
-      background: 'var(--dsw-alias-bg-layer-1)', padding: '12px 14px',
+      display: 'flex', alignItems: 'flex-start', gap: 14,
+      border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 12,
+      background: 'var(--dsw-alias-bg-layer-1)', padding: '18px 20px',
     }
     const TEAM_ROW_META = { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }
     const TEXTAREA = {
@@ -643,13 +648,13 @@ window.__ModuleLoader__.load({
       const title = list.map((expert) => cardTitle(expert?.card) || expert?.id).filter(Boolean).join(' · ')
       return h('span', {
         style: {
-          width: 34, height: 34, borderRadius: 10, flexShrink: 0, boxSizing: 'border-box',
+          width: 46, height: 46, borderRadius: 12, flexShrink: 0, boxSizing: 'border-box',
           display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ffffff',
           background: 'linear-gradient(135deg, #6a7cf5, #22b8cf)',
         },
         title: title === '' ? undefined : title,
         'aria-hidden': 'true',
-      }, h(IconAgentsOutlineMedium, { size: 18 }))
+      }, h(IconAgentsOutlineMedium, { size: 24 }))
     }
 
     const PRIORITY_COLORS = {
@@ -1224,7 +1229,7 @@ window.__ModuleLoader__.load({
               renderTeamBadge(experts),
               h('span', {
                 style: {
-                  flex: '0 1 auto', minWidth: 0, fontSize: 15, fontWeight: 600,
+                  flex: '0 1 auto', minWidth: 0, fontSize: 17, fontWeight: 600,
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                 },
               }, teamLabel(team)),
@@ -1233,7 +1238,7 @@ window.__ModuleLoader__.load({
               h('span', { style: { ...CHIP, flexShrink: 0 } }, team.workflow ?? '?'),
             ),
             team.description === undefined || team.description === '' ? null : h('p', {
-              style: { ...MUTED, margin: '8px 0 0', wordBreak: 'break-word' },
+              style: { ...MUTED, margin: '8px 0 0', wordBreak: 'break-word', fontSize: 13.5, lineHeight: 1.6 },
               title: team.description,
             }, oneSentence(team.description)),
           ),
@@ -1246,7 +1251,7 @@ window.__ModuleLoader__.load({
           })) : null,
         ),
         h('div', { style: TEAM_ROW_META },
-          h('span', { style: { ...MUTED, fontSize: 12 } },
+          h('span', { style: { ...MUTED, fontSize: 13 } },
             `${experts.length} ${t('panel.expertCount')}`
             + (escalations.length > 0 ? ` · ${escalations.length} ${t('detail.routes')}` : '')),
           matchedExpertNames.length === 0 ? null
@@ -1583,7 +1588,7 @@ window.__ModuleLoader__.load({
                 })))
               : results.length === 0
                 ? NoticeBox({ kind: 'nomatch', title: t('panel.noMatch'), hint: t('panel.noMatchHint') })
-                : h('div', { style: GRID },
+                : h('div', { style: TEAM_GRID },
                   results.map(({ entry, expertNames }) => renderTeamRow(entry.team, expertNames, {
                     writable, busy,
                     onOpen: () => setSelectedTeamId(entry.team.team),

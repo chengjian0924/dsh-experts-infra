@@ -11,6 +11,13 @@
   指代团队 lead 角色而非职务名，非专家名称；历史证据记录（`docs/seams.md` R1、`tests/fixtures/e2e/
   m1-mention-bundle.json` 2026-12-15 快照，无测试加载）原样不动。全量 359 绿 + guard 13 绿。
 
+- 承接上条（2026-12-18 用户「也改一下」）：把职务散文里的 `部门负责人` 一并改为 `总经理`，覆盖
+  `teams/njcb-digital-banking/experts/director.md:5`（人设正文）、`team.json:4-5`（description/whenToUse）、
+  `TEAM.md:3`（结构行 `director（总经理）为负责人（coordinator）`）、`docs/spikes/panel-preview.html`（4 处）。
+  与技能 catalog 实际生效一致（catalog 描述已显示「总经理（专家团负责人）统筹评审与派遣」）。
+  **仍保留**协调职能词 `负责人（coordinator）`、`专家团负责人`、TEAM.md 中作角色简写的裸 `负责人`；
+  `CHANGELOG.md:307` 记录既往发布状态的历史行不改写。team.json 仍为合法 JSON、单行无管道符。全量 359 绿 + guard 13 绿。
+
 - `@` 选团队后输入框插入**中文显示名**而非 kebab id（2026-12-18 用户反馈「@专家团的时候，
   会话框中出现的是英文id，改成中文」）：composer 团队行 settle 值、下拉面包屑、右侧面板
   composer 按钮三处统一插 `@<displayName> `（无 displayName 的团队回退 kebab id）；下降路径

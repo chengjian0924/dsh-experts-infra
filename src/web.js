@@ -12,8 +12,8 @@
  * header, 400 on any query string, 500 {"error":{code,message}} failing loud
  * with the engine's precise path — 宪法红线 2):
  *   GET  /api/dsh-experts/teams
- *     200 {"provider", "teams":[{skillName, team, description, whenToUse?,
- *          workflow, coordinator, source, rank, experts:[{id, role,
+ *     200 {"provider", "teams":[{skillName, team, displayName?, description,
+ *          whenToUse?, workflow, coordinator, source, rank, experts:[{id, role,
  *          modelHint?, card}], escalations:[{from,to,when,priority}],
  *          reportLanguage, knowledge:{mcp:{server}}?, teamProse?}]} —
  *          `complete:false` is appended when an abort raced the scan
@@ -278,6 +278,9 @@ function serializeTeams(resolved, candidates, complete) {
     teams.push({
       skillName: candidate.name,
       team: metadata.team,
+      ...(typeof metadata.displayName === 'string' && metadata.displayName !== ''
+        ? { displayName: metadata.displayName }
+        : {}),
       // M8 live-state flags (absent = active / stock roster):
       ...(metadata.disabled === true ? { disabled: true } : {}),
       ...(metadata.edited === true ? { edited: true } : {}),

@@ -141,6 +141,8 @@ window.__ModuleLoader__.load({
       'detail.priority': '优先级',
       'detail.invoke': '在会话中 @提及团队名，或输入技能名 {skill} 即可派遣本团队。',
       'composer.label': '专家',
+      'composer.groupTeams': '专家团',
+      'composer.groupExperts': '专家',
       'composer.title': '选择专家团队，插入 @ 提及',
       'composer.searchPlaceholder': '搜索团队或专家…',
       'composer.loading': '正在加载菜单…',
@@ -233,6 +235,8 @@ window.__ModuleLoader__.load({
       'detail.priority': 'Priority',
       'detail.invoke': 'Mention the team name in the conversation, or type the skill name {skill} to dispatch it.',
       'composer.label': 'Experts',
+      'composer.groupTeams': 'Expert teams',
+      'composer.groupExperts': 'Experts',
       'composer.title': 'Pick an expert team and insert an @ mention',
       'composer.searchPlaceholder': 'Search teams or experts…',
       'composer.loading': 'Loading menu…',
@@ -269,6 +273,12 @@ window.__ModuleLoader__.load({
     }
 
     // ---------- card text helpers (plain string ops, no markdown engine) ----------
+    /** User-facing team label: the Chinese displayName when the team declares
+     *  one, else the kebab id. Locators (@mention code, keys) keep team.team. */
+    function teamLabel(team) {
+      return typeof team.displayName === 'string' && team.displayName !== '' ? team.displayName : team.team
+    }
+
     function cardTitle(card) {
       if (typeof card !== 'string') return ''
       const first = card.split('\n', 1)[0] ?? ''
@@ -858,7 +868,7 @@ window.__ModuleLoader__.load({
       return h(Modal, {
         open: true,
         onClose: opts.onClose,
-        title: team.team,
+        title: teamLabel(team),
         closeLabel: t('modal.close'),
         description: typeof team.description === 'string' && team.description !== '' ? team.description : undefined,
         contentClassName: 'dsh-experts-modal-body',
@@ -1034,7 +1044,7 @@ window.__ModuleLoader__.load({
         ),
         body === '' ? null : h('p', { className: 'dsh-experts-clamp3', style: { ...MUTED, margin: 0, minHeight: 0 } }, body),
         h('div', { style: CARD_FOOT },
-          h('span', { style: CHIP }, team.team),
+          h('span', { style: CHIP }, teamLabel(team)),
           h('div', { style: { flex: 1 } }),
           h(Button, { variant: 'ghost', size: 'sm', onClick: () => opts.onOpenTeam(team.team) }, t('panel.viewTeam')),
         ),
@@ -1053,7 +1063,7 @@ window.__ModuleLoader__.load({
       },
         h('button', {
           type: 'button', onClick: opts.onOpen,
-          'aria-label': `${t('card.open')}: ${team.team}`,
+          'aria-label': `${t('card.open')}: ${teamLabel(team)}`,
           style: {
             flex: 1, minWidth: 0, display: 'block', textAlign: 'left', cursor: 'pointer',
             border: 'none', background: 'none', padding: 0, color: 'inherit',
@@ -1067,7 +1077,7 @@ window.__ModuleLoader__.load({
                 flex: 1, minWidth: 0, fontSize: 15, fontWeight: 600,
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               },
-            }, team.team),
+            }, teamLabel(team)),
             team.edited === true ? h('span', { style: EDITED_CHIP }, t('team.edited')) : null,
             disabled ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
             h('span', { style: { ...CHIP, flexShrink: 0 } }, team.workflow ?? '?'),
@@ -1756,7 +1766,20 @@ window.__ModuleLoader__.load({
       } else if (rows.length === 0) {
         items = [{ type: 'label', id: 'dsh-experts:empty', text: t('composer.empty') }]
       } else {
-        items = rows.map(composerItem)
+        // P4 (2026-12-18): team picks and expert picks are distinct actions
+        // (whole-team dispatch vs naming one expert), so the flat interleave
+        // gets two labelled sections. An empty section drops its label row.
+        items = []
+        const teamRows = rows.filter((row) => row.kind === 'team')
+        const expertRows = rows.filter((row) => row.kind === 'expert')
+        if (teamRows.length > 0) {
+          items.push({ type: 'label', id: 'dsh-experts:group-teams', text: t('composer.groupTeams') })
+          for (const row of teamRows) items.push(composerItem(row))
+        }
+        if (expertRows.length > 0) {
+          items.push({ type: 'label', id: 'dsh-experts:group-experts', text: t('composer.groupExperts') })
+          for (const row of expertRows) items.push(composerItem(row))
+        }
       }
 
       // Pinned retry row for a lost span CAS: visible while rows scroll.

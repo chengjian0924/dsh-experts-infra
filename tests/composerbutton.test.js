@@ -324,7 +324,7 @@ test('closed chip renders the host-style anchor and tolerates missing session pr
   assert.equal(findNodes(tree, menuNode)[0].props.open, false, 'closed without session props')
 })
 
-test('open menu data: team row followed by its experts, coordinator badged', async (t) => {
+test('open menu data: team section then expert section, coordinator badged', async (t) => {
   const { entry, render } = await loadButton()
   const props = buttonProps()
   const tree = await openMenu(entry.component, render, props, t)
@@ -334,11 +334,18 @@ test('open menu data: team row followed by its experts, coordinator badged', asy
   assert.equal(menu.props.anchor.props['aria-expanded'], true, 'chip reflects open state')
   assert.deepEqual(
     menu.props.items.map((item) => item.id),
-    ['team:demo-team', 'expert:demo-team/lead', 'expert:demo-team/coder'],
-    'team item first, then expert items in roster order',
+    [
+      'dsh-experts:group-teams', 'team:demo-team',
+      'dsh-experts:group-experts', 'expert:demo-team/lead', 'expert:demo-team/coder',
+    ],
+    'team section behind its label, then expert section behind its label',
   )
+  assert.equal(menu.props.items[0].type, 'label', 'section headers are readonly label rows')
+  assert.equal(menu.props.items[0].text, 'composer.groupTeams')
+  assert.equal(menu.props.items[2].type, 'label')
+  assert.equal(menu.props.items[2].text, 'composer.groupExperts')
 
-  const [teamItem, leadItem, coderItem] = menu.props.items
+  const [, teamItem, , leadItem, coderItem] = menu.props.items
   assert.equal(typeof teamItem.icon.type, 'function', 'team glyph is an element (TeamGlyph)')
   assert.equal(teamItem.icon.props.size, 16, 'team glyph sized for the menu row')
   const teamTexts = collectTexts(teamItem.label)
@@ -451,7 +458,7 @@ test('the controlled search field filters rows and reports no matches', async (t
   menu = findNodes(tree, menuNode)[0]
   assert.deepEqual(
     menu.props.items.map((item) => item.id),
-    ['team:demo-team', 'expert:demo-team/coder'],
+    ['dsh-experts:group-teams', 'team:demo-team', 'dsh-experts:group-experts', 'expert:demo-team/coder'],
     'team row stays (haystack includes the persona title), lead expert row filtered out',
   )
   assert.equal(menu.props.search.value, '工程师', 'search value mirrors the field')
@@ -515,7 +522,10 @@ test('a failed load shows the error detail and the retry reloads the menu', asyn
   assert.equal(calls.length, 2)
   assert.deepEqual(
     findNodes(tree, menuNode)[0].props.items.map((item) => item.id),
-    ['team:demo-team', 'expert:demo-team/lead', 'expert:demo-team/coder'],
+    [
+      'dsh-experts:group-teams', 'team:demo-team',
+      'dsh-experts:group-experts', 'expert:demo-team/lead', 'expert:demo-team/coder',
+    ],
     'menu rows after successful reload',
   )
 })
@@ -534,7 +544,11 @@ test('a payload without experts degrades to team-only items', async (t) => {
   tree = render(entry.component, props)
 
   const items = findNodes(tree, menuNode)[0].props.items
-  assert.deepEqual(items.map((item) => item.id), ['team:demo-team'])
+  assert.deepEqual(
+    items.map((item) => item.id),
+    ['dsh-experts:group-teams', 'team:demo-team'],
+    'empty expert section drops its label row too',
+  )
 })
 
 test('a coordinator-only roster collapses to the team row', async (t) => {
@@ -551,7 +565,11 @@ test('a coordinator-only roster collapses to the team row', async (t) => {
   tree = render(entry.component, props)
 
   const items = findNodes(tree, menuNode)[0].props.items
-  assert.deepEqual(items.map((item) => item.id), ['team:demo-team'], 'no lone coordinator expert row')
+  assert.deepEqual(
+    items.map((item) => item.id),
+    ['dsh-experts:group-teams', 'team:demo-team'],
+    'no lone coordinator expert row',
+  )
 
   // Searching the coordinator title still surfaces the team (team.search
   // carries the roster titles); it never grows a duplicate expert row.
@@ -559,7 +577,35 @@ test('a coordinator-only roster collapses to the team row', async (t) => {
   menu.props.search.onChange('负责人')
   tree = render(entry.component, props)
   menu = findNodes(tree, menuNode)[0]
-  assert.deepEqual(menu.props.items.map((item) => item.id), ['team:demo-team'])
+  assert.deepEqual(
+    menu.props.items.map((item) => item.id),
+    ['dsh-experts:group-teams', 'team:demo-team'],
+  )
+})
+
+test('a search that hits only an expert row shows just the experts section', async (t) => {
+  const { entry, render } = await loadButton()
+  const props = buttonProps()
+  const payload = menuPayload()
+  // Strip the persona titles from the team haystack: only the coder row can match.
+  payload.teams[0].search = 'experts-demo-team demo-team 测试用最小团队'
+  stubFetch(t, () => jsonResponse(payload))
+
+  let tree = render(entry.component, props)
+  findNodes(tree, menuNode)[0].props.anchor.props.onClick()
+  render(entry.component, props)
+  await tick()
+  tree = render(entry.component, props)
+
+  let menu = findNodes(tree, menuNode)[0]
+  menu.props.search.onChange('工程师')
+  tree = render(entry.component, props)
+  menu = findNodes(tree, menuNode)[0]
+  assert.deepEqual(
+    menu.props.items.map((item) => item.id),
+    ['dsh-experts:group-teams', 'team:demo-team', 'dsh-experts:group-experts', 'expert:demo-team/coder'],
+    'expert-only hits still carry the parent team row (dispatch context), lead row filtered out',
+  )
 })
 
 test('package.json declares the primitives external the factory requires', async () => {

@@ -286,6 +286,7 @@ function basePayload() {
       {
         skillName: 'experts-demo-team',
         team: 'demo-team',
+        displayName: '数字银行管理部',
         description: 'Demo team for panel tests',
         whenToUse: 'Use for demos',
         workflow: 'advice',
@@ -457,6 +458,9 @@ test('M9 experts tab: card per roster entry incl. disabled, locks respected', as
   const panel = await readyPanel(t, { tab: 'experts' })
   const tree = panel.tree
   const texts = collectTexts(tree).join('\n')
+  // Team chip shows the Chinese displayName, not the kebab id.
+  assert.ok(texts.includes('数字银行管理部'), 'expert card chip should render displayName')
+  assert.ok(!texts.includes('demo-team'), 'expert card chip must not leak the kebab team id')
   // Fixture cards carry no （title） suffix, so the name falls back to the
   // roster order excerpt text; persona titles surface when present.
   assert.ok(texts.includes('leads the demo'))
@@ -557,7 +561,7 @@ test('detail modal: roster switches, coordinator lock, disabled-expert re-enable
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form })
   // Open the demo team row.
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
   assert.ok(rowButton.length >= 1, 'demo team row button missing')
   rowButton[0].props.onClick()
   let tree = panel.tree
@@ -590,7 +594,7 @@ test('detail modal: roster switches, coordinator lock, disabled-expert re-enable
 
 test('detail modal: reset-edits is offered only for edited teams', async (t) => {
   const panel = await readyPanel(t)
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
   rowButton[0].props.onClick()
   let tree = panel.tree
   const modal = modals(tree)[0]
@@ -607,7 +611,7 @@ test('detail modal: reset-edits is offered only for edited teams', async (t) => 
 test('edit dialog: only changed fields are written via upsert', async (t) => {
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
   rowButton[0].props.onClick()
   let tree = panel.tree
   buttonByLabel(modals(tree)[0].props.footer, 'team.edit').props.onClick()
@@ -632,7 +636,7 @@ test('edit dialog: only changed fields are written via upsert', async (t) => {
 
   // Card-only edit: description untouched, one expert card rewritten.
   fake.sets.length = 0
-  const again = findNodes(tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  const again = findNodes(tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
   again[0].props.onClick()
   buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
   let editTree = panel.tree
@@ -650,7 +654,7 @@ test('edit dialog: only changed fields are written via upsert', async (t) => {
 test('edit dialog: unchanged save closes without any write', async (t) => {
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
   rowButton[0].props.onClick()
   buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
   buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.save').props.onClick()
@@ -662,7 +666,7 @@ test('edit dialog: unchanged save closes without any write', async (t) => {
 test('edit dialog: client-side validation blocks bad fields before any write', async (t) => {
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
   assert.ok(rowButton.length >= 1)
   /** Row click → detail modal → footer edit click; returns the edit tree. */
   const openEdit = () => {
@@ -713,7 +717,7 @@ test('edit dialog: client-side validation blocks bad fields before any write', a
 test('form.set rejection surfaces a loud notice and keeps the dialog open', async (t) => {
   const fake = fakeForm({ value: BASE_VALUE, result: false })
   const panel = await readyPanel(t, { form: fake.form })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
   rowButton[0].props.onClick()
   buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
   const description = inputs(panel.tree).find((n) => n.props.value === 'Demo team for panel tests')
@@ -731,7 +735,7 @@ test('form.set throwing surfaces the failure reason', async (t) => {
   // maps the writeFailed template so tfmt's {reason} interpolation shows.
   const translate = (key) => (key === 'panel.writeFailed' ? 'panel.writeFailed {reason}' : key)
   const panel = await readyPanel(t, { form: fake.form, translate })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
   rowButton[0].props.onClick()
   buttonByLabel(modals(panel.tree)[0].props.footer, 'team.edit').props.onClick()
   const description = inputs(panel.tree).find((n) => n.props.value === 'Demo team for panel tests')
@@ -777,7 +781,7 @@ test('an expert id outside the qualified-key grammar is refused without a write'
   payload.teams[0].experts.push({ id: 'evil id', role: 'engineer', card: '# 坏人\ninjection' })
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form, payload })
-  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: demo-team')
+  const rowButton = findNodes(panel.tree, (n) => n.type === 'button' && n.props['aria-label'] === 'card.open: 数字银行管理部')
   rowButton[0].props.onClick()
   const tree = panel.tree
   // The malformed expert renders a switch (payload is engine-shaped), but

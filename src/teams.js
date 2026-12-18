@@ -209,6 +209,7 @@ function candidateMetadata(manifest) {
   const coordinator = manifest.experts.find((expert) => expert.role === 'coordinator')
   return {
     team: manifest.name,
+    ...(manifest.displayName === undefined ? {} : { displayName: manifest.displayName }),
     workflow: manifest.workflow,
     coordinator: coordinator.id,
     experts: manifest.experts.map((expert) => expert.id),
@@ -277,6 +278,7 @@ export async function loadTeam(resolved, candidate, options = {}) {
     path: join(effective.teamDir, 'team.json'),
     metadata: {
       team: effective.name,
+      ...(effective.displayName === undefined ? {} : { displayName: effective.displayName }),
       workflow: effective.workflow,
       coordinator: effective.experts.find((expert) => expert.role === 'coordinator').id,
       experts: effective.experts.map((expert) => expert.id),

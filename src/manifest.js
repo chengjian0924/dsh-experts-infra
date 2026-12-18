@@ -17,11 +17,12 @@ const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const PRIORITIES = ['P0', 'P1', 'P2']
 const EXPERT_KEYS = ['id', 'role', 'card', 'modelHint']
 const ESCALATION_KEYS = ['from', 'to', 'when', 'priority']
-const MANIFEST_KEYS = ['name', 'description', 'whenToUse', 'workflow', 'knowledge', 'experts', 'escalations', 'reportLanguage']
+const MANIFEST_KEYS = ['name', 'displayName', 'description', 'whenToUse', 'workflow', 'knowledge', 'experts', 'escalations', 'reportLanguage']
 const KNOWLEDGE_KEYS = ['mcp']
 const KNOWLEDGE_MCP_KEYS = ['server']
 const MAX_EXPERTS = 13
 const MAX_DESCRIPTION = 500
+const MAX_DISPLAY_NAME = 100
 const MAX_CARD_BYTES = 32 * 1024
 const CARD_FENCE_PATTERN = /^\s*`{4,}/m
 
@@ -166,6 +167,18 @@ export async function validateTeam(teamDir, { availableWorkflows }) {
   const dirName = basename(teamDir)
   if (name !== dirName) fail(teamDir, `name "${name}" must equal the team directory name "${dirName}"`)
 
+  // displayName is an optional panel-facing label (e.g. the Chinese team name).
+  // It is never interpolated into the skill body, but stays single-line so it
+  // cannot forge a table row if a consumer ever inlines it.
+  const displayName = parsed.displayName
+  if (displayName !== undefined && (typeof displayName !== 'string' || displayName.trim() === '')) {
+    fail(teamDir, 'displayName must be a non-empty string when present')
+  }
+  if (displayName !== undefined) {
+    if (displayName.length > MAX_DISPLAY_NAME) fail(teamDir, `displayName exceeds ${MAX_DISPLAY_NAME} characters`)
+    assertSafeInlineText(teamDir, displayName, 'displayName')
+  }
+
   const description = parsed.description
   if (typeof description !== 'string' || description.trim() === '') fail(teamDir, 'description must be a non-empty string')
   if (description.length > MAX_DESCRIPTION) fail(teamDir, `description exceeds ${MAX_DESCRIPTION} characters`)
@@ -274,6 +287,7 @@ export async function validateTeam(teamDir, { availableWorkflows }) {
 
   return Object.freeze({
     name,
+    displayName: displayName === undefined ? undefined : displayName.trim(),
     description: description.trim(),
     whenToUse: whenToUse === undefined ? undefined : whenToUse.trim(),
     workflow,

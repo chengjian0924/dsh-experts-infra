@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- 面板新增可选 `displayName`（团队中文显示名）：manifest 顶层新增可选结构化字段
+  `displayName`（非空单行、无竖线、≤100 字符，沿用 assertSafeInlineText 注入防护，
+  缺省即不出现），经 teams.js candidateMetadata / loadTeam metadata、web.js
+  serializeTeams 透传进 teams 负载。客户端 `teamLabel()` 在专家卡团队 chip、
+  专家团卡标题、详情弹层标题、卡片 aria-label 四处优先显示 displayName、回退
+  kebab id；@提及 token 与所有 key/定位符仍用 id（不变）。内置 njcb-digital-banking
+  团队声明 `displayName: "数字银行管理部"`，面板即不再露出 `njcb-digital-banking`。
+  测试：tests/manifest.test.js 新增 5 例（接受+trim、缺省、空/非串、注入、超长）；
+  tests/web.test.js 断言 displayName 透传与缺省省略；tests/panelform.test.js
+  专家卡 chip 显示中文名且不漏 id（9 处 aria-label 定位符随可见标签同步为中文）。
+  全量 350 测试 + guard 13 绿。
 - 面板只读模式可自解释（活配置诊断面）：teams 接口负载新增顶层
   `liveConfig: { available, probe }`（probe 为 schema.js 运行时探测宿主
   schemastery 的报告：dshHome、逐候选路径与 outcome）。面板降级只读且

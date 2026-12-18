@@ -244,6 +244,24 @@ describe('validateTeam (fail-loud violations)', () => {
       }
     })
   }
+  it('displayName accepted and trimmed', async () => {
+    const teamDir = await writeTeam(root, { name: 't-dn-ok', displayName: '  数字银行管理部  ' })
+    const manifest = await validateTeam(teamDir, WORKFLOWS)
+    assert.equal(manifest.displayName, '数字银行管理部')
+  })
+  it('displayName absent stays absent', async () => {
+    const teamDir = await writeTeam(root, { name: 't-dn-none' })
+    const manifest = await validateTeam(teamDir, WORKFLOWS)
+    assert.equal(manifest.displayName, undefined)
+  })
+  it('displayName empty or non-string rejected', async () => {
+    await expectInvalid({ name: 't-dn-empty', displayName: '   ' }, (m) => m.includes('displayName'))
+    await expectInvalid({ name: 't-dn-num', displayName: 123 }, (m) => m.includes('displayName'))
+  })
+  it('displayName with newline or pipe rejected (injection)', () =>
+    expectInvalid({ name: 't-dn-inj', displayName: 'a\n| forged |' }, (m) => m.includes('displayName')))
+  it('displayName over 100 chars rejected', () =>
+    expectInvalid({ name: 't-dn-long', displayName: '字'.repeat(101) }, (m) => m.includes('displayName exceeds')))
   it('escalation when with pipe rejected (table injection)', () =>
     expectInvalid({ name: 't-escpipe', escalations: [{ from: 'coder', to: 'lead', when: 'SQL | NoSQL', priority: 'P1' }] }, (m) => m.includes('escalations[0].when')))
   it('modelHint with newline rejected (roster injection)', () =>

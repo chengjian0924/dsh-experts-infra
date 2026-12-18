@@ -48,6 +48,7 @@ function rosterCandidate() {
     rank: 600,
     metadata: {
       team: 'demo-team',
+      displayName: '数字银行管理部',
       workflow: 'review',
       coordinator: 'lead',
       expertRoster: [
@@ -114,6 +115,7 @@ test('GET answers the roster JSON with cards and coordinator', async (t) => {
   const team = payload.teams[0]
   assert.equal(team.skillName, 'experts-demo-team')
   assert.equal(team.team, 'demo-team')
+  assert.equal(team.displayName, '数字银行管理部')
   assert.equal(team.workflow, 'review')
   assert.equal(team.coordinator, 'lead')
   assert.equal(team.source, 'bundled')
@@ -137,11 +139,13 @@ test('GET omits optional detail keys the manifest did not declare', async (t) =>
   const candidate = rosterCandidate()
   delete candidate.metadata.knowledge
   delete candidate.metadata.teamProse
+  delete candidate.metadata.displayName
   registerTeamsRoute(hostCtx, { resolved: testConfig(), discover: async () => [candidate] })
 
   const team = (await bodyOf(await routes[0].resource(request({ method: 'GET' })))).teams[0]
   assert.equal('knowledge' in team, false)
   assert.equal('teamProse' in team, false)
+  assert.equal('displayName' in team, false)
   assert.equal(Array.isArray(team.escalations), true)
   assert.equal(team.reportLanguage, 'zh')
 })

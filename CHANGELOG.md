@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- 输入栏专家下拉分组（P4）：chip 菜单不再把专家团行与专家行扁平混排，改为
+  「专家团 / 专家」两个带 label 行的区段（宿主 Menu 只读 label 行，空区段连
+  标签一起省略）；搜索命中专家时父团队行仍随带（派遣上下文）。locale 新增
+  `composer.groupTeams` / `composer.groupExperts`（zh：专家团/专家）。
+  @ 触发菜单（mentionSource）本就只列团队，不受影响。
+  测试：tests/composerbutton.test.js 更新 5 处 items 形状断言 + 新增专家命中
+  用例。全量 350 测试绿。
 - 面板新增可选 `displayName`（团队中文显示名）：manifest 顶层新增可选结构化字段
   `displayName`（非空单行、无竖线、≤100 字符，沿用 assertSafeInlineText 注入防护，
   缺省即不出现），经 teams.js candidateMetadata / loadTeam metadata、web.js

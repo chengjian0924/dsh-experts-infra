@@ -58,6 +58,17 @@ describe('composeTeamSkill (bundled njcb-digital-banking)', () => {
     assert.ok(!body.includes('即当前主代理扮演的调度角色，不单独派遣'))
   })
 
+  it('stage 5 mandates the two-tier report (A 层回传、B 层落盘 expert-reports/)', async () => {
+    for (const workflow of ['advice', 'review']) {
+      const manifest = await bundledNjcbTeamManifest()
+      const body = composeTeamSkill(manifest, await readWorkflowTemplate(workflow))
+      assert.ok(body.includes('**双层报告**'), `${workflow}: 双层报告条款缺失`)
+      assert.ok(body.includes('expert-reports/'), `${workflow}: B 层落盘路径约定缺失`)
+      assert.ok(body.includes('自包含的 A 层'), `${workflow}: report 回传 A 层规则缺失`)
+      assert.ok(!body.includes('把自包含的最终报告交回'), `${workflow}: 旧单层通读条款残留`)
+    }
+  })
+
   it('inlines every persona card inside four-backtick fences', async () => {
     const manifest = await bundledNjcbTeamManifest()
     const body = composeTeamSkill(manifest, await readWorkflowTemplate(manifest.workflow))

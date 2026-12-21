@@ -27,6 +27,20 @@
   gateway 时面板照常渲染，只是开启会被「无法确认」挡下，不会整个面板失联。回归：
   tests/panelform.test.js「M12.1 collector-on plugin gate」6 例（ready 放行 / 未装 / 停用 /
   无命名空间 / list 抛错 / 关闭直写 / 在途置灰 / 路径安装）。README 运维行段同步。
+- 宿主兼容窗口（用户目标 2026-12-21：兼容 dsh 0.2.2-rc.5 与 0.2.3-alpha 线）：GitHub 源码对比
+  tag `dsh-v0.2.2-rc.5` / `dsh-v0.2.3-alpha.4` 证实 `@deepseek-ai/dsh-client-ui-primitives` 的
+  **`./client` 浏览器模块仅 0.2.3+ 暴露**（rc5 无 `dsh.client`、exports 无此入口，工厂 require 抛
+  `no registered package factory`；引擎 cordis resolver 虽支持 `pkg/子路径` 但客户端 ModuleLoader
+  注册表仅收 `dsh.client` 声明的包——`dsh-market` 的 `client: undefined` 正是「0.2.2 时代无浏览器
+  模块」的旁证），`IconAgentsOutlineMedium` 更是仅 0.3.0 有（0.2.3 同语义图标为
+  `IconAgentPresetOutlineMedium`）。client.js 收口三层：①顶层裸 require 包 try/catch → `HOST_UI`
+  布尔（Menu+Modal 同真才置真）；②团队人形图标走 `TeamIcon` 版本阶梯（0.3.0 名 → 0.2.3 名 →
+  内联 `TeamGlyphInline` SVG，三处调用点收敛）；③`HOST_UI` 为假时 main 槽渲染 `DegradedPanel`
+  提示页（升级即自动恢复），composer 专家按钮整段不注入——**不渲染点了没反应的死控件**（fail
+  loud 红线在 UI 侧的形态）。@ 提及源与侧栏入口纯走宿主自绘下拉/内联 svg，不受门控，旧宿主照常
+  可用。接点台账 S12 行与 docs/seams.md §15 同步固化版本窗口。回归：tests/composerbutton.test.js
+  新增 2 例（hostPrimitives=false 模拟 0.2.2 装载：chip 缺席 + 降级页 + Menu 原语零接触；静态防线
+  锁 try 内 require、禁裸解构、禁裸 `h(IconAgentsOutlineMedium` 复发）。npm test 393/393。
 
 - collectorEnabled 随包默认关闭（2026-12-21 用户「collectorEnabled 随包默认关闭」）：`cordis.patch.yml`
   由 `process.env.DSH_EXPERTS_COLLECTOR !== '0'`（随包默认开、`=0` 回滚）改为 `=== '1'`——随包默认关，

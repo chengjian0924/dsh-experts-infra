@@ -463,6 +463,18 @@ grep/find 对包内路径静默落空（本仓库早前对 asar 内源码的个�
   工厂 `require('@deepseek-ai/dsh-client-ui-primitives/client')` 取宿主单例
   （与 `require('react')` 同机制，零重复安装）。
 
+**版本窗口（2026-12-21 GitHub 源码对比 tag `dsh-v0.2.2-rc.5` /
+`dsh-v0.2.3-alpha.4` 实证，兼容目标 0.2.2+）**
+
+- `./client` 浏览器模块**仅 0.2.3+ 暴露**：rc5 的包 `package.json` 无 `dsh.client`
+  字段、exports 无 `'./client'` 入口，客户端 ModuleLoader 只注册 `dsh.client` 声明的
+  包，插件工厂 require 会抛 `no registered package factory`。装载必须 try/catch，
+  失败时 `HOST_UI=false`：main 槽降级为提示页、composer 按钮不注入，@ 提及源与
+  侧栏入口（宿主自绘下拉 + 内联 svg，零 primitives 依赖）不受影响。
+- `IconAgentsOutlineMedium` 仅 0.3.0 存在；0.2.3/rc5 同语义图标是
+  `IconAgentPresetOutlineMedium`。人形徽标统一走 `TeamIcon` 阶梯
+  （0.3.0 名 → 0.2.3 名 → 内联 `TeamGlyphInline`），禁止再裸用任一图标名。
+
 **Menu 契约（`src/client/menu/Menu.tsx` JSDoc + 实现）**
 
 - 浮层职责（原语侧）：Tab 在列表内定居焦点行；Escape/Shift+Tab 关闭并把焦点

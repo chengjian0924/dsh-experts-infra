@@ -53,11 +53,60 @@ window.__ModuleLoader__.load({
     const { createElement: h, Fragment, useEffect, useRef, useState } = React
     // Host dropdown primitive — the package.json dsh.client.external entry
     // makes the module graph arrive this package before this factory runs
-    // (seam S12); icons inherit currentColor from the ui-theme sprite.
-    const {
-      Menu, IconAgentsOutlineMedium, IconChevronDownOutlineRegular,
-      Button, Switch, Input, Modal, IconCloseOutlineRegular,
-    } = require('@deepseek-ai/dsh-client-ui-primitives/client')
+    // (seam S12); icons inherit currentColor from the ui-theme sprite. The
+    // host only registers these UI components as a plugin browser module from
+    // 0.2.3 onward (`@deepseek-ai/dsh-client-ui-primitives/client`): on
+    // 0.2.2-rc.5 the primitives package exports no `./client` bundle and never
+    // declares `dsh.client`, so the require throws. That is a supported
+    // degrade (plan A+), not a crash: the engine, sidebar icon, and the '@'
+    // team menu keep working; only the rich management panel and the composer
+    // tool-row chip need these host components, and both are gated on HOST_UI.
+    let Menu, Button, Switch, Input, Modal
+    let IconCloseOutlineRegular, IconChevronDownOutlineRegular
+    let PRIMITIVES_CLIENT = null
+    let HOST_UI = false
+    try {
+      PRIMITIVES_CLIENT = require('@deepseek-ai/dsh-client-ui-primitives/client')
+      Menu = PRIMITIVES_CLIENT.Menu
+      Button = PRIMITIVES_CLIENT.Button
+      Switch = PRIMITIVES_CLIENT.Switch
+      Input = PRIMITIVES_CLIENT.Input
+      Modal = PRIMITIVES_CLIENT.Modal
+      IconCloseOutlineRegular = PRIMITIVES_CLIENT.IconCloseOutlineRegular
+      IconChevronDownOutlineRegular = PRIMITIVES_CLIENT.IconChevronDownOutlineRegular
+      HOST_UI = typeof Menu === 'function' && typeof Modal === 'function'
+    } catch {
+      PRIMITIVES_CLIENT = null
+      HOST_UI = false
+    }
+    // Multi-person team glyph, resolved with a version ladder: `IconAgentsOutlineMedium`
+    // is 0.3.0-only, 0.2.3 ships `IconAgentPresetOutlineMedium`, and hosts with
+    // neither (0.2.2, or a primitives bundle lacking both) fall back to an inline
+    // SVG so the badge and the '@' menu team rows render on every supported version.
+    const TeamIcon = pickHostIcon('IconAgentsOutlineMedium')
+      || pickHostIcon('IconAgentPresetOutlineMedium')
+      || TeamGlyphInline
+    // A host icon component from the primitives/client module, or undefined when
+    // that module is absent (0.2.2) — never a non-function that would break h().
+    function pickHostIcon(name) {
+      const icon = PRIMITIVES_CLIENT === null ? undefined : PRIMITIVES_CLIENT[name]
+      return typeof icon === 'function' ? icon : undefined
+    }
+    // Inline two-person glyph, currentColor-driven, mirrors the host sprite icons.
+    // Function declaration so TeamIcon above can reference it before this line.
+    function TeamGlyphInline({ size = 16 }) {
+      const s = Math.round(size)
+      return h('svg', {
+        viewBox: '0 0 24 24', width: s, height: s, fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round',
+        strokeLinejoin: 'round', 'aria-hidden': 'true',
+        style: { display: 'block' },
+      },
+        h('circle', { cx: 9, cy: 8, r: 3.2 }),
+        h('path', { d: 'M3.5 19c0-3 2.5-4.8 5.5-4.8s5.5 1.8 5.5 4.8' }),
+        h('circle', { cx: 17, cy: 9, r: 2.6 }),
+        h('path', { d: 'M15.5 14.4c2.9.1 5 1.9 5 4.6' }))
+    }
 
     const NS = 'dsh-experts'
     const API_URL = '/api/dsh-experts/teams'
@@ -80,6 +129,9 @@ window.__ModuleLoader__.load({
       'panel.noMatchHint': '换个关键词，或清空搜索查看全部团队。',
       'panel.noMatchExperts': '没有匹配的专家',
       'panel.noMatchExpertsHint': '换个关键词，或清空搜索查看全部专家。',
+      'panel.degradedTitle': '需要更新 DeepSeek Harness',
+      'panel.degradedBody': '专家团队管理面板依赖较新宿主提供的界面组件（DeepSeek Harness 0.2.3 起提供）。当前宿主版本较低，面板已降级为提示页。',
+      'panel.degradedHint': '引擎与团队不受影响：在会话输入框键入 @ 仍可唤出专家团派遣菜单。升级 DeepSeek Harness 后，本页面自动恢复完整功能。',
       'panel.incomplete': '扫描被中断，下方列表可能不完整。',
       'panel.searchPlaceholder': '搜索团队、专家、职责…',
       'panel.searchClear': '清除搜索',
@@ -183,6 +235,9 @@ window.__ModuleLoader__.load({
       'panel.noMatchHint': 'Try different keywords, or clear the search to see all teams.',
       'panel.noMatchExperts': 'No matching experts',
       'panel.noMatchExpertsHint': 'Try different keywords, or clear the search to see all experts.',
+      'panel.degradedTitle': 'Update DeepSeek Harness to open this panel',
+      'panel.degradedBody': 'The expert-team management panel relies on UI components the host only exposes from DeepSeek Harness 0.2.3 onward. On this older host it is degraded to a notice.',
+      'panel.degradedHint': 'The engine and teams are unaffected: typing @ in the composer still opens the expert-team dispatch menu. Upgrading DeepSeek Harness restores this page in full.',
       'panel.incomplete': 'The scan was interrupted; the list below may be incomplete.',
       'panel.searchPlaceholder': 'Search teams, experts, roles…',
       'panel.searchClear': 'Clear search',
@@ -688,7 +743,7 @@ window.__ModuleLoader__.load({
         },
         title: title === undefined || title === '' ? undefined : title,
         'aria-hidden': 'true',
-      }, h(IconAgentsOutlineMedium, { size: Math.round(size * 0.52) }))
+      }, h(TeamIcon, { size: Math.round(size * 0.52) }))
     }
 
     function renderTeamBadge(experts) {
@@ -2409,7 +2464,7 @@ window.__ModuleLoader__.load({
         title: t('composer.title'),
         onClick: () => setOpen((wasOpen) => !wasOpen),
       },
-        h(IconAgentsOutlineMedium, { size: 16 }),
+        h(TeamIcon, { size: 16 }),
         h('span', { style: COMPOSER_CHIP_LABEL }, t('composer.label')),
         h(IconChevronDownOutlineRegular, { size: 16, className: 'dsh-experts-chevron' }),
       )
@@ -2426,7 +2481,7 @@ window.__ModuleLoader__.load({
           h('div', { style: SEG, role: 'tablist' }, segBtn('experts', tab === 'experts'), segBtn('teams', tab === 'teams')),
           h('div', { style: POPOVER_SEARCH },
             h('span', { 'aria-hidden': 'true', style: { color: 'var(--dsw-alias-label-caption)', display: 'inline-flex' } },
-              h(IconAgentsOutlineMedium, { size: 14 })),
+              h(TeamIcon, { size: 14 })),
             h('input', {
               ref: searchRef,
               type: 'text',
@@ -2441,6 +2496,26 @@ window.__ModuleLoader__.load({
           footerBar,
         ),
       })
+    }
+
+    // Degraded main panel for hosts without the primitives/client browser
+    // module (0.2.2-rc.5, plan A+): pure inline styles + theme tokens only,
+    // renders on every host. The team itself stays fully usable through the
+    // '@' dispatch menu (inputTriggers, host-drawn) and the skills engine.
+    function DegradedPanel() {
+      return h('div', {
+        style: { height: '100%', overflowY: 'auto', boxSizing: 'border-box', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 },
+      },
+        h('div', {
+          style: {
+            ...SHELL, maxWidth: 480, margin: 0, padding: 24, borderRadius: 12,
+            border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-layer-1)',
+          },
+        },
+          h('div', { style: { color: 'var(--dsw-alias-brand-primary)', display: 'inline-flex' } }, h(TeamIcon, { size: 34 })),
+          h('h2', { style: { margin: '12px 0 8px', fontSize: 16, fontWeight: 600 } }, t('panel.degradedTitle')),
+          h('p', { style: { ...MUTED, margin: '0 0 8px', lineHeight: 1.6 } }, t('panel.degradedBody')),
+          h('p', { style: { ...MUTED, margin: 0, lineHeight: 1.6 } }, t('panel.degradedHint'))))
     }
 
     return {
@@ -2495,7 +2570,7 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('main', () => {
           const off = ctx.slots.register(
             { name: 'main', key: NS, locale: NS, inject: () => ({ t, form: settingsForm }) },
-            ExpertsPanel,
+            HOST_UI ? ExpertsPanel : DegradedPanel,
           )
           return typeof off === 'function' ? off : () => {}
         })
@@ -2510,14 +2585,17 @@ window.__ModuleLoader__.load({
         // primitives Menu renders the dropdown; the mention itself stays a
         // plain-text span-CAS insert through the session standard props,
         // claimed by the M1 pre-step at send time — same contract as the
-        // '@' dropdown source.
-        ctx.slots.inject('conversation.input.left', () => {
-          const off = ctx.slots.register(
-            { name: 'conversation.input.left', id: NS, order: 40, label: () => t('composer.label'), locale: NS },
-            ExpertsComposerButton,
-          )
-          return typeof off === 'function' ? off : () => {}
-        })
+        // '@' dropdown source. Needs the primitives Menu (0.2.3+ only): on
+        // 0.2.2 the chip is absent and the '@' menu carries all dispatch.
+        if (HOST_UI) {
+          ctx.slots.inject('conversation.input.left', () => {
+            const off = ctx.slots.register(
+              { name: 'conversation.input.left', id: NS, order: 40, label: () => t('composer.label'), locale: NS },
+              ExpertsComposerButton,
+            )
+            return typeof off === 'function' ? off : () => {}
+          })
+        }
         // Composer '@' team menu: the inputTriggers service owns the dropdown
         // UI; this source supplies candidates, pick text and decoration
         // lexicon from the same webServer route the panel reads.

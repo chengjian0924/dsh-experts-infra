@@ -8,3 +8,4 @@ expert-reports/
 
 # npm pack 产物
 *.tgz
+vendor/

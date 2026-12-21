@@ -99,6 +99,10 @@ function MenuStub() {}
 
 const primitivesStub = {
   Menu: MenuStub,
+  // The real primitives/client module also exports Modal/Button/Switch/Input;
+  // the factory's HOST_UI gate (2026-12-21, host 0.2.2 compat plan A+) checks
+  // Menu+Modal, so the stub must mirror the real export shape.
+  Modal: function ModalStub() {},
   IconAgentsOutlineMedium: function IconAgentsOutlineMediumStub() {},
   IconChevronDownOutlineRegular: function IconChevronDownOutlineRegularStub() {},
 }
@@ -170,8 +174,11 @@ function rowTexts(row) {
 
 // ---------- module loading + fake host context ----------
 
-/** Fresh module instance; returns the left-slot registration and renderer. */
-async function loadButton({ translate } = {}) {
+/** Fresh module instance; returns the left-slot registration and renderer.
+ *  hostPrimitives:false simulates a 0.2.2-rc.5 host whose module loader has no
+ *  registered factory for the primitives client bundle — the require throws
+ *  exactly like the host's ModuleLoader does (2026-12-21 compat plan A+). */
+async function loadButton({ translate, hostPrimitives = true } = {}) {
   const { ReactShim, render } = createReact()
   capturedEntry = null
   const requireNames = []
@@ -185,7 +192,10 @@ async function loadButton({ translate } = {}) {
   const mod = capturedEntry.factory((name) => {
     requireNames.push(name)
     if (name === 'react') return ReactShim
-    if (name === PRIMITIVES_ID) return primitivesStub
+    if (name === PRIMITIVES_ID) {
+      if (!hostPrimitives) throw new Error(`no registered package factory: ${name}`)
+      return primitivesStub
+    }
     throw new Error(`unexpected require: ${name}`)
   })
   assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms', 'remote'])
@@ -227,7 +237,7 @@ async function loadButton({ translate } = {}) {
   mod.apply(ctx)
 
   const entry = registrations.find((candidate) => candidate.options.name === 'conversation.input.left')
-  assert.ok(entry, 'conversation.input.left registration missing')
+  if (hostPrimitives) assert.ok(entry, 'conversation.input.left registration missing')
   return { entry, render, registrations, injectOffs, requireNames }
 }
 
@@ -603,4 +613,40 @@ test('the static composer body drops the old host-Menu row props', () => {
   assert.ok(!/maxVisibleRows:/.test(source), 'composer no longer caps rows via the host Menu')
   assert.ok(!/composerItem\b/.test(source), 'the old Menu-item builder is gone')
   assert.ok(!/composerRows\b/.test(source), 'the old flat row list builder is gone')
+})
+
+// ---------- host 0.2.2-rc.5 degrade (2026-12-21 compat plan A+) ----------
+
+test('without the primitives client module the chip is skipped and main renders the notice', async () => {
+  const { entry, render, registrations } = await loadButton({ hostPrimitives: false })
+  assert.equal(entry, undefined, 'no Menu-dependent chip on a host without primitives/client')
+  const main = registrations.find((candidate) => candidate.options.name === 'main')
+  assert.ok(main, 'the main panel slot is still registered')
+  const tree = render(main.component, {})
+  const texts = collectTexts(tree)
+  assert.ok(texts.includes('panel.degradedTitle'), 'degraded notice title rendered through the dictionary')
+  assert.ok(texts.includes('panel.degradedHint'), '@-menu guidance shown so the panel degrade is not a dead end')
+  // The shim keeps component children as {type: fn} nodes, so assert the badge
+  // binding itself: no stub icon may appear, and the bound glyph must be the
+  // inline function — calling it must yield a pure-React (svg) tree.
+  const glyphs = findNodes(tree, (node) => typeof node.type === 'function')
+  assert.ok(glyphs.length > 0, 'a team glyph component is present')
+  for (const node of glyphs) {
+    assert.notEqual(node.type, primitivesStub.IconAgentsOutlineMedium, 'host-only 0.3.0 icon never bound when degraded')
+    assert.equal(node.type.name, 'TeamGlyphInline', 'glyph resolves to the inline fallback')
+    assert.equal(node.type({ size: 34 }).type, 'svg', 'inline glyph renders without any host module')
+  }
+  assert.equal(findNodes(tree, menuNode).length, 0, 'the host Menu primitive is never touched when degraded')
+  assert.ok(registrations.some((candidate) => candidate.options.name === 'sidebar.panellist'),
+    'sidebar entry (pure inline svg) survives the degrade')
+})
+
+test('client.js guards the primitives require and never renders a bare icon binding', () => {
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.ok(/try \{\s*PRIMITIVES_CLIENT = require\('@deepseek-ai\/dsh-client-ui-primitives\/client'\)/.test(source),
+    'the primitives/client require sits inside try/catch')
+  assert.ok(!/require\('@deepseek-ai\/dsh-client-ui-primitives\/client'\)\s*\n\s*const \{/.test(source),
+    'no unguarded destructuring of the primitives module returns')
+  assert.ok(!/h\(IconAgentsOutlineMedium/.test(source),
+    'team glyphs go through the version-laddered TeamIcon, never the raw 0.3.0-only binding')
 })

@@ -44,8 +44,8 @@
         wikiMemoryDataDir: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_DATA_DIR?.trim() || undefined
         # M10 知识库采集：lead 新任务首回合惰性派遣 collector 子会话，把 13 文件夹知识总结缓存进 kb-digest 空间
         # （周报每周五上传：最近 2 周保护窗不入缓存、直查源库；重采窗 4 周兜修订）。要求 wikiSink=mnemon。
-        # 回滚设 DSH_EXPERTS_COLLECTOR=0
-        collectorEnabled: !!js process.env.DSH_EXPERTS_COLLECTOR !== '0'
+        # 随包默认关闭（2026-12-21 拍板，与 schema 默认 false 对齐）：要开设 DSH_EXPERTS_COLLECTOR=1，或面板运维行打开（M12 活键，下一次装配即生效）
+        collectorEnabled: !!js process.env.DSH_EXPERTS_COLLECTOR === '1'
         kbMemoryStore: !!js process.env.DSH_EXPERTS_KB_STORE?.trim() || 'kb-digest'
         # 状态文件（collector 子会话读写；不设置走 <dshHome>/experts/collector/kb-state.json）
         collectorStatePath: !!js process.env.DSH_EXPERTS_COLLECTOR_STATE?.trim() || undefined

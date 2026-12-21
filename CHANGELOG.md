@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- collectorEnabled 随包默认关闭（2026-12-21 用户「collectorEnabled 随包默认关闭」）：`cordis.patch.yml`
+  由 `process.env.DSH_EXPERTS_COLLECTOR !== '0'`（随包默认开、`=0` 回滚）改为 `=== '1'`——随包默认关，
+  与 schema 默认 `false` 对齐；开启通道为环境变量 `DSH_EXPERTS_COLLECTOR=1` 或面板运维行活键（M12）。
+  装机 `~/.dsh/profiles/desktop/cordis.patch.yml` 的 dsh-experts 段实测从未写过该键（行为一直是默认关，
+  本次仅是随包示例与装机现状对齐，无需重启）。README 配置表同步；上文 M10 条目（2026-12-18「collector
+  默认启用」）为历史记述不改写，以本条为准。
+
 - 遮蔽排雷（2026-12-19 用户「为什么专家卡片中还是负责人」）：desktop profile
   `~/.dsh/profiles/desktop/cordis.patch.yml` 的 `teamEdits` 里存有一条改名前保存的
   director 旧人设卡 overlay，面板 payload 以 overlay 优先，遮蔽了仓库 `director.md`

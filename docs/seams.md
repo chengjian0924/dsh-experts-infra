@@ -626,3 +626,44 @@ liveCollectorEnabled 里复检 wikiSink=mnemon 前置——启动后晚开也 fa
   故 M3 触发层不会给采集会话生成会话纪要——设计使然，勿"顺手"把 collector 加进该正则。
 - 部署注意：若启用 `egressMcpAllowServers`，名单必须含 `njcb-kb`（KNOWLEDGE_POLICY 与
   collector 同一依赖，缺失时采集会话在手册第 3 步 fail 上报，不静默）。
+
+## 19. S17 接点核查（会话 plugin 记录通道，2026-12-21 事故取证）
+
+**接点**：`@deepseek-ai/dsh-session-store` 导出 `appendPluginRecord(session, type, data)`，
+以 `plugin:<package>/<record>` 类型 + 信封 `ignorable: true` 提交插件自有审计记录。
+
+**为什么必须走它（存储契约，全部 asar 实码取证）**：
+
+1. `@deepseek-ai/dsh-session-persistence/src/storage-contract.ts` `validateStoredEvents`：
+   已存日志逐事件校验，`KNOWN_SESSION_EVENT_TYPES` 是**封闭 Set（无任何 plugin:\* 条目）**；
+   未知类型且信封无 `ignorable: true` → 抛
+   `session "…" contains event type "…" (seq N) unknown to this harness and not marked ignorable;
+   refusing to interpret the log — it was likely written by a newer harness`。
+   设计注释自述 fail-closed：静默跳过未知必选事件会重建出错误会话。
+2. 活 `Session.append()` **无法**设置 ignorable 标记 → 裸 append 自定义类型 = 把整条会话
+   对严格读取方永久变成「历史加载失败」（observe/重开都拒）。
+3. 宿主开发文档原文：不要给会话追加新 type 事件；`appendPluginRecord()` 写 ignorable
+   `plugin:` 记录，但它保留给 DSH 实验包（格式迁移对这类记录只尽力保留）——
+   本插件用它承载**可丢的审计记录**（丢了不影响会话状态重建，语义正合）。
+   宿主自有 `plugin:timeline/*`、`plugin:worktree/*` 即此通道先例（原始日志实证带 ignorable）。
+4. 重入约束：`appendPluginRecord` 在「某次 append 发布期间」被再次调用会被拒
+   （publicationEntry 重入守卫）→ 所有记录必须延迟到事件派发边界之后提交
+   （src/record.js 用 queueMicrotask，实证注释沿用 modelhint 原实现）。
+
+**事故（触发取证的用户可见症状）**：wiki 追踪器 `src/wiki.js` 旧代码 `session.append('plugin:dsh-experts/wiki', …)`
+裸写事件。本机受影响记录 4 条（其余 plugin:dsh-experts/modelhint 3 条早已走通道带标记）：
+`session-31a8e6a8-0e44-4e54-b86b-e6af457e3c12` seq 2414/2620/2846、
+`session-dc635065-2025-4bbe-a1f3-f28f02dc84b1` seq 53。egress 的裸 append 写法同款但本机
+0 条落盘（历史 denial 早于该功能或被 fail-open 吞掉）。
+
+**修复**：
+- `src/record.js` `createRecordChannel(services, logger, reasonLabel)`：共享通道
+  （seam 注入 `services.recordSink`；动态 import 宿主包；解析失败单条 warn 后静默跳过记录；
+  写失败 warn 不抛）。wiki/egress/modelhint 三个模块的记录全部改走它；
+  `plugin:dsh-experts` 字面量被 guard 锁死在 record.js（tests/guard.test.js S17 防线，
+  同时禁 src/ 直接 `session…append(`）。
+- 存量数据：`scripts/repair-plugin-records.mjs`（默认 dry-run，`--apply` 写入；
+  120s 内被写过的文件视为 live 跳过，`--force` 强过；只给未标记记录补 `ignorable:true`，
+  不删行不动 seq）。注意会话日志是**多帧拼接的 zstd 文件**，Node `zlib.zstdDecompressSync`
+  只解第一帧，必须用 zstd CLI。
+- 本会话自身的 seq 53 无法在自己运行时装修：关应用后跑一次 `--apply`。

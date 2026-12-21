@@ -15,7 +15,8 @@
  * - redaction: prompt-level prohibition plus pre-write pattern validation;
  *   a violation REJECTS the write (never a partial leak);
  * - isolation: every failure path is swallowed into a log line + a
- *   `plugin:dsh-experts/wiki` session record; the main turn is never blocked;
+ *   a log line + a wiki audit record through the shared plugin-record channel
+ *   (src/record.js, S17); the main turn is never blocked;
  * - serialization: appends run through one in-process queue (no interleave).
  * - sink: `wikiSink: 'mnemon'` (config) routes the redacted section into a
  *   dsh-mnemon memory space through the external `mnemon` CLI instead of the
@@ -28,6 +29,7 @@ import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { pluginError } from './errors.js'
 import { createMnemonAppender } from './memory.js'
+import { createRecordChannel, RECORD_NAMESPACE } from './record.js'
 
 /* ---------------------------- redaction ------------------------------ */
 
@@ -253,6 +255,7 @@ function turnKey(sessionId, turn) {
  */
 export function createWikiTracker(services) {
   const { resolved, llm, logger } = services
+  const record = createRecordChannel(services, logger, 'wiki')
   const dshHome = services.dshHome ?? join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), '')
   const now = services.now ?? (() => new Date())
   const patterns = compilePatterns(resolved.wikiRedactPatterns)
@@ -281,11 +284,9 @@ export function createWikiTracker(services) {
   }
 
   function recordWikiEvent(session, outcome, facts = {}) {
-    try {
-      session.append(`plugin:dsh-experts/wiki`, { outcome, ...facts, time: now().getTime?.() ?? Date.now() })
-    } catch {
-      // observability must never break the turn (append may be unavailable on some session views)
-    }
+    // S17: must go through the ignorable plugin-record channel — a raw
+    // session.append of an unknown type permanently breaks history loading.
+    record(session, `${RECORD_NAMESPACE}wiki`, { outcome, ...facts, time: now().getTime?.() ?? Date.now() })
   }
 
   function expertCallIn(data) {

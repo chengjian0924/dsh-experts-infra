@@ -32,6 +32,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { LEAD_LABEL, resolveWikiPath } from './wiki.js'
 import { mcpServerOfToolName } from './mcp.js'
+import { createRecordChannel, RECORD_NAMESPACE } from './record.js'
 
 const TREE_LIMIT = 1024 // bounded session tree; oldest roots are not evicted, inserts stop instead
 
@@ -61,6 +62,7 @@ const MEMORY_RECALL_TOOLS = new Set([
  */
 export function createEgressGuard(services) {
   const { resolved, logger } = services
+  const record = createRecordChannel(services, logger, 'egress')
   const blockedEntries = (resolved.egressBlockedTools ?? WEB_TOOL_FALLBACK).map((name) => name.toLowerCase())
   const blockedExact = new Set(blockedEntries.filter((name) => !name.endsWith('*')))
   const blockedPrefixes = blockedEntries.filter((name) => name.endsWith('*')).map((name) => name.slice(0, -1))
@@ -151,11 +153,8 @@ export function createEgressGuard(services) {
   }
 
   function recordDenial(exec, what) {
-    try {
-      exec?.agent?.session?.append?.('plugin:dsh-experts/egress', { outcome: 'denied', tool: exec?.name, detail: what })
-    } catch {
-      // observability never breaks the gate
-    }
+    // S17: ignorable plugin-record channel, never a raw session append.
+    record(exec?.agent?.session, `${RECORD_NAMESPACE}egress`, { outcome: 'denied', tool: exec?.name, detail: what })
   }
 
   return {

@@ -28,17 +28,13 @@
  *   observability of child sessions is not proven on every host build,
  * - every internal error is swallowed into a single warn (fail-open).
  *
- * Records go through the host's plugin-record channel, NOT plain
- * session.append: a `plugin:`-typed record must be committed with the
- * ignorable marker by `appendPluginRecord` from '@deepseek-ai/dsh-session-store'
- * (plain append rejects plugin types, and any append made synchronously
- * inside a `session/event` listener is refused by the store's reentrancy
- * guard — dsh-session-store lib publicationEntry). Every record is therefore
- * deferred to a microtask after the dispatch boundary closes. When the
- * package cannot be resolved from this plugin's install location (external
- * plugins get no host node_modules chain), the channel degrades with one
- * warning while the drift warning above stays the primary output.
- */
+ * Records go through the shared plugin-record channel (src/record.js, S17):
+ * ignorable marker via appendPluginRecord, microtask deferral past the
+ * dispatch boundary, one loud warn when the channel is unavailable — while
+ * the drift warning above stays the primary output either way.
+*/
+
+import { createRecordChannel, RECORD_NAMESPACE } from './record.js'
 
 const AUDIT_LIMIT = 1024 // bounded bookkeeping; auditing simply stops growing past it
 
@@ -107,48 +103,11 @@ export function createModelHintAuditor(services) {
     return refreshInFlight
   }
 
-  /** Best-effort masked record; never lets a persistence failure break the audit. */
-  let sinkState = 'unsettled' // unsettled | ok | unavailable
-  function resolveRecordSink() {
-    if (services.recordSink !== undefined) return Promise.resolve(services.recordSink)
-    // Dynamic import keeps the plugin importable when the host package graph
-    // does not expose dsh-session-store to external installs.
-    return import('@deepseek-ai/dsh-session-store')
-      .then((module) => {
-        if (typeof module.appendPluginRecord !== 'function') throw new TypeError('appendPluginRecord is not exported')
-        sinkState = 'ok'
-        return module.appendPluginRecord
-      })
-      .catch(() => {
-        if (sinkState !== 'unavailable') {
-          sinkState = 'unavailable'
-          logger?.warn?.(
-            'dsh-experts: plugin-record channel unavailable (host node_modules does not expose dsh-session-store); ' +
-              'audit outcomes stay in the log only',
-          )
-        }
-        return null
-      })
-  }
-
-  /**
-   * Deferred to a microtask: appendPluginRecord refuses an append made while
-   * the session/event dispatch that observed the event is still publishing
-   * (reentrancy guard), and a `plugin:`-typed record must be committed with
-   * the ignorable marker by that channel instead of plain session.append.
-   */
+  /** Best-effort masked record via the shared ignorable-record channel (S17);
+   * never lets a persistence failure break the audit. */
+  const recordVia = createRecordChannel(services, logger, 'modelHint')
   function record(session, data) {
-    if (session === undefined || session === null) return
-    queueMicrotask(() => {
-      void resolveRecordSink().then((append) => {
-        if (append === null) return
-        try {
-          append(session, 'plugin:dsh-experts/modelhint', data)
-        } catch (error) {
-          logger?.warn?.(`dsh-experts: modelHint record rejected: ${String(error)}`)
-        }
-      })
-    })
+    recordVia(session, `${RECORD_NAMESPACE}modelhint`, data)
   }
 
   function onEvent(session, event) {

@@ -10,7 +10,8 @@ function session(id) {
 
 function guard(overrides = {}) {
   const resolved = resolveConfig({ dshHome: '/home/u', wikiPath: 'wiki.md', ...overrides })
-  return createEgressGuard({ resolved, dshHome: '/home/u' })
+  // S17: denials travel through the shared record channel into the fake session.
+  return createEgressGuard({ resolved, dshHome: '/home/u', recordSink: (session, type, data) => session.append(type, data) })
 }
 
 function execOf(g, toolName, args, sessionId = 'lead-1') {
@@ -68,6 +69,7 @@ describe('egress gate (tools/pre-execute)', () => {
     g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
     const s = session('lead-1')
     await g.onPreExecute({ name: 'web_fetch', arguments: { url: 'https://x' }, agent: { session: s } }, allow)
+    await new Promise((r) => setTimeout(r, 0)) // S17: records commit on the deferred channel
     assert.equal(s.appended.length, 1)
     assert.equal(s.appended[0].type, 'plugin:dsh-experts/egress')
     assert.equal(s.appended[0].data.outcome, 'denied')
@@ -279,6 +281,7 @@ describe('egress MCP allowlist (M6: egressMcpAllowServers)', () => {
     g.onEvent(session('main'), catalog('lead-1', 'njcb-digital-banking lead'))
     const s = session('lead-1')
     await g.onPreExecute({ name: 'mcp__other__query', arguments: {}, agent: { session: s } }, allow)
+    await new Promise((r) => setTimeout(r, 0)) // S17: records commit on the deferred channel
     assert.equal(s.appended.length, 1)
     assert.equal(s.appended[0].data.outcome, 'denied')
     assert.equal(s.appended[0].data.tool, 'mcp__other__query')

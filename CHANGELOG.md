@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 面板详情弹窗改用宿主 Modal 的 `headless` 形态承载自定义标题行（图标 + 团队名 + 角色徽标），不再向 `title: string` 契约传 JSX（aria-label 会被字符串化成 "[object Object]"）；关闭钮接管 headless 下隐藏的原生关闭位，Escape/外点关闭仍归原语（tests/panelform.test.js 断 headless 契约，S14 收口）。
+- S17 会话记录通道事故修复：wiki 追踪器旧代码以裸 `session.append` 写 `plugin:dsh-experts/wiki` 事件——存储契约的事件词汇表是**封闭**的，未知类型且信封无 `ignorable:true` 会让整条会话对严格读取方永久拒载（用户症状：会话「历史加载失败」/「没有可显示的消息」）。新增 `src/record.js`（`createRecordChannel`：宿主 `appendPluginRecord` 通道 + `services.recordSink` 测试缝 + 通道不可用时单次如实 warn + microtask 延迟避开发布期重入守卫），wiki / egress / modelhint 三个模块的记录统一走它；`plugin:dsh-experts` 字面量与裸 `session.append` 由 guard 锁死在 record.js；新增 `scripts/smoke.mjs` 全模块加载冒烟并入 CI（此前 `src/` 新文件在 node --test 之外无人 import，e2e 的 recordSink seam 恰好掩盖过模块缺失）。
+- 新增 `scripts/repair-plugin-records.mjs` 存量装修 CLI（默认 dry-run，`--apply` 写入，`--force` 越 live 守卫）：给历史会话日志中未标记的 `plugin:dsh-experts/*` 记录补 `ignorable:true`（JSON 级改写信封，不动正文/seq；120s 内被写过的文件视为 app 正持有而跳过）。注意会话日志是**多帧拼接 zstd**，必须用 zstd CLI 解压——Node `zlib.zstdDecompressSync` 只解第一帧，会把 900+ 行日志读成 2 行。
+
 - collector 门控弹框「前往插件管理」跳转入口（M12.2，2026-12-21 用户拍板**跳转式**：不在本插件
   复刻安装，复用插件管理自己的安装/启用流程）：missing / disabled / unknown 三种门控弹框的
   footer 各加一个主按钮，点击关闭弹框并 `pluginNavigation.openBundle('dsh-mnemon')` 跳到插件

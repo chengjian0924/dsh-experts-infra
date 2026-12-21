@@ -187,6 +187,24 @@ describe('guard: settled product boundaries', () => {
     }
   })
 
+  it('session records only travel through the shared ignorable channel (S17)', async () => {
+    // The stored-event vocabulary is CLOSED: an unknown event type without the
+    // envelope's ignorable marker makes the whole session unloadable by strict
+    // readers (storage-contract validateStoredEvents). Live session.append
+    // cannot set that marker, so src/ must never append plugin: events itself —
+    // only src/record.js spells the namespace and only appendPluginRecord
+    // commits it. Regression for the 2026-12-21 history-load breakage.
+    const files = await listFiles(join(PACKAGE_ROOT, 'src'), (f) => f.endsWith('.js'))
+    for (const file of files) {
+      const text = await readFile(file, 'utf8')
+      if (file.endsWith('record.js')) continue
+      assert.ok(!text.includes('plugin:dsh-experts'),
+        `${relative(PACKAGE_ROOT, file)} hardcodes the record namespace — go through createRecordChannel (S17)`)
+      assert.ok(!/session[^\n)]*\.append\s*\??\(/.test(text),
+        `${relative(PACKAGE_ROOT, file)} appends to a session directly — raw appends break the closed event vocabulary (S17)`)
+    }
+  })
+
   it('M4 egress blocks by tool name and does not pretend to sandbox shell', async () => {
     const egress = await readFile(join(PACKAGE_ROOT, 'src', 'egress.js'), 'utf8')
     // The gate matches tool names; it never claims to intercept `bash curl`.

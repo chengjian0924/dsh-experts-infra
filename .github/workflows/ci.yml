@@ -19,6 +19,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - name: Import smoke
+        run: node scripts/smoke.mjs
       - name: Test (unit + guard)
         run: node --test --test-concurrency=1
       - name: Validate bundled teams

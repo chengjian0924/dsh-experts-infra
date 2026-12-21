@@ -47,6 +47,8 @@ function harness(options = {}) {
     now: () => new Date('2026-12-15T10:00:00Z'),
     signalFactory: () => new AbortController().signal,
     ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
+    // S17: records must reach the fake session through the shared channel seam.
+    recordSink: (session, type, data) => session.append(type, data),
   })
   return { tracker, session, calls, events, logs }
 }
@@ -277,6 +279,7 @@ describe('createWikiTracker state machine', () => {
       logger: { warn: (m) => h.logs.push(m) },
       model: () => ({ provider: 'p', model: 'm' }),
       signalFactory: () => new AbortController().signal,
+      recordSink: (session, type, data) => session.append(type, data),
     })
     const session = { header: { id: 's-boom' }, append: (type, data) => h.events.push({ type, data }) }
     boom.onEvent(session, { type: 'turn/start', data: { turn: 1 } })

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- CI 新增 `package` job 产离线包（2026-12-21 用户「能用 github 构建 npm 包么」）：零依赖插件的「构建」即
+  `npm pack`，故 `needs: test` 后跑 smoke + pack，产 `dsh-experts-<ver>.tgz` + `.sha256`——每次 master push
+  挂 Actions artifact（`bundle`，保留 90 天），打 `v*` tag 额外挂到 GitHub Release 资产（`gh release
+  upload --clobber`，幂等重跑安全），并硬校 tag 名 == `package.json version`（不一致直接红，防发错版）。
+  `on.push` 补 `tags: ['v*']`（原先只有 branches，tag 推送根本不触发 CI）。包内容清单写进 step summary，
+  内网侧拷包后 `sha256sum -c` 验完整性。npm 发布（npmjs / GPR）**未做**：内网不可达公共 registry，需先确认
+  是否有私服镜像，再决定是否立项。
 - 主面板宽屏留白修复（2026-12-21 内网实拍 m00080「左侧栏打开，界面左右两侧有空隙」）：`SHELL`
   原为 `maxWidth:920` 居中列（content-box，实际内容宽 920），1920 屏 + 侧栏展开时主区约 1645px，
   两侧各空 360px。改流式铺满 `{width:'100%', maxWidth:1680, margin:'0 auto', padding:'0 24px 40px',

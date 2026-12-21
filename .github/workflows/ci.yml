@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [master, main]
+    tags: ['v*']
   pull_request:
 
 jobs:
@@ -25,3 +26,56 @@ jobs:
         run: node --test --test-concurrency=1
       - name: Validate bundled teams
         run: node scripts/validate-team.mjs teams/njcb-digital-banking
+
+  # 离线包构建：零依赖插件的「构建」就是 npm pack（files 白名单见 package.json）。
+  # 每次 master push 产出可下载的 artifact；打 v* tag 额外挂到 GitHub Release，
+  # 附 sha256 供内网侧校验（内网无外网，靠拷包 + 校验和确认没拷坏）。
+  package:
+    name: Pack offline bundle
+    needs: test
+    if: github.event_name == 'push'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Import smoke
+        run: node scripts/smoke.mjs
+      - name: Pack
+        run: |
+          set -euo pipefail
+          PKG="$(npm pack --silent | tail -1)"
+          test -f "$PKG"
+          sha256sum "$PKG" > "$PKG.sha256"
+          echo "pkg=$PKG" >> "$GITHUB_ENV"
+          echo "## 包内容（$(wc -c < "$PKG") bytes）" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tar -tzf "$PKG" | sed 's|^package/||' | sort >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat "$PKG.sha256" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.ref_type == 'tag' && github.ref_name || 'bundle' }}
+          path: ${{ env.pkg }}
+          retention-days: 90
+          if-no-files-found: error
+      # 仅 tag 触发：把 tgz + sha256 挂到 Release（已存在则复用，幂等重跑安全）
+      - name: Attach to GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VER="$(node -p "require('./package.json').version")"
+          if [ "v$VER" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME 与 package.json version v$VER 不一致——先改版本号再打 tag" >&2
+            exit 1
+          fi
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" "$pkg" "$pkg.sha256" --clobber

@@ -1,0 +1,155 @@
+# 交接文档：功能清单与内网续开发计划
+
+> 快照时间：2026-12-21 · HEAD `4afceea` · `npm test` 368/368 绿（本地实测）
+> 用途：本机开发暂停，后续在**内网 dsh** 中按本文档继续。与本文冲突时，以 CLAUDE.md（宪法）、
+> CHANGELOG.md（逐条变更记录）、docs/seams.md（接点台账）为准；本文是索引，不是事实源。
+
+---
+
+## 一、已开发完成的功能（按里程碑）
+
+所有接点均有源码出处（CLAUDE.md 台账 / docs/seams.md 各节），运行时冒烟 R1–R4 已闭环（seams §6/§8）。
+
+### 引擎核心（M1–M6）
+
+| 里程碑 | 交付 | 关键文件 | 验证状态 |
+|---|---|---|---|
+| M1 `@专家`文本检测 | `agent/pre-step` 扫描用户消息命中花名册词条，注入等价 invocation + 技能全文；exact/prefix、最长优先、歧义反问、回合幂等 | `src/mention.js` | headless 端到端已验证（`tests/fixtures/e2e/`） |
+| M2 `advice` 工作流模板 | 只读咨询、结构化建议报告（结论/依据/风险/待办）、合规与脱敏红线 | `src/compose.js` | 单测 + 组装断言 |
+| M3 会话总结 → LLM Wiki | 专家回合后 `ctx.llm.stream` 生成结构化总结，硬规则脱敏自检；双 sink：`wikiSink=file`（`<dshHome>/experts/wiki.md`）/ `mnemon`（经 `mnemon` CLI 写记忆空间） | `src/wiki.js`、`src/memory.js`、`scripts/wiki-{archive,compact}.mjs` | headless 端到端已验证 |
+| M4 外发门控 | `tools/pre-execute` 按 `subagent/catalog` 血缘在专家树内 deny `egressBlockedTools`（默认 `web_*` 通配）；wiki 读硬拦截；自身异常 fail-open | `src/egress.js` | headless e2e（`m4-egress-e2e.json`） |
+| M5-1 团队热更新 | 分层非递归 fs.watch + debounce 失效技能目录/词典缓存；watch 不可用自动退化 mtime+size 轮询（Node18/20/22 × ubuntu/windows 可移植） | `src/watch.js` | 单测 13 + 接线 e2e 3 + 真实 fs 冒烟 |
+| M5-2 modelHint 审计 | `subagent/descriptor` 事后一致性校验，偏差单条告警（无会话内容）；`modelHintAuditEnabled` 默认 true。**硬强制不可达**（seams S6），只审不拦 | `src/modelhint.js` | 单测 7 |
+| M5-3 `@` 冲突仲裁 | 限定语法 `@团队名/专家id`；`mentionArbitration=ask`（默认）/`nearest`；修复自家 id 自我碰撞误判 | `src/mention.js` | 测试 +16 |
+| M6 知识通道（MCP） | `team.json` 可选 `knowledge.mcp.server`（名字规则 `[A-Za-z0-9_-]{1,32}` 与 harness 同源）；模板注入知识纪律；`egressMcpAllowServers` 放行名单 | `src/mcp.js` | 测试 +25 |
+
+### 面板与交互（M7–M9、M11–M12）
+
+| 里程碑 | 交付 | 关键文件 |
+|---|---|---|
+| M7-1/1b 只读专家面板 | 可选 `webServer` 路由 `GET /api/dsh-experts/teams`（每请求重扫，与 M5-1 联动）+ 浏览器模块：侧栏图标 + `main` 槽面板，卡片网格 → 团队详情；主题 token 全跟随 | `src/web.js`、`client.js` |
+| M7-2 `@` 提及菜单 | 输入框 `@` 下拉追加专家团分组；后演化为「专家/专家团」双 Tab、Tab 就地展开（宿主原生 drill）、插入中文显示名 | `client.js`（seams S10） |
+| M7-2a/2b 会话输入栏「专家」按钮 | `conversation.input.left` 槽按钮 + 宿主 Menu 原语下拉（固定高滚动、团队分组、搜索筛选） | `client.js`（seams S11/S12） |
+| M8 活配置写通道 | 面板经 `configForms`/settings 写 volatile 键（写后即 `fiber.resolveConfig`，不重启）；schemastery 必须 ESM import 加载（require 桥有 `ERR_REQUIRE_ASYNC_MODULE` 竞态，已修） | `src/schema.js`、`client.js`（seams S13） |
+| M9 面板容器契约 | 面板根自持 `height:100%+overflowY:auto`（宿主中列不滚）；Modal 尺寸契约（seams S14） | `client.js` |
+| M11 面板中文化改版（8 轮 follow-up） | 卡片加高一行两列、团队/专家编辑弹窗全中文重排、逐专家编辑弹窗、详情弹窗徽章与标题同行（计数小字垫标题下） | `client.js`、`tests/panelform.test.js` |
+| M12 collectorEnabled 活键 | 面板运维行可直接开关采集，写后下一次装配生效 | `src/schema.js`、`client.js` |
+
+### 知识库采集（M10，方案 B）
+
+- 惰性 collector：lead 新任务首回合后台派遣 collector 子会话，把知识库 13 文件夹总结缓存进
+  `kb-digest` 记忆空间；水位线 + 保护窗 2 周（周报每周五上传节奏，新鲜材料直查源库）+ 重采窗 4 周兜修订。
+- 双空间隔离：`kb-digest`（KB 缓存）/ `chat-digest`（会话纪要），互不污染召回；store id 必须 ASCII slug
+  （mnemon CLI 拒中文名）。
+- 状态文件 `<dshHome>/experts/collector/kb-state.json`（引擎只渲染路径，读写在采集子会话）；
+  自限流 `collectorMinProbeHours=6`。
+- 单条 remember 上限 8000 字符，超限引擎侧分片（seams 台账）。
+- **2026-12-21 拍板：随包默认关闭**（`collectorEnabled` 仅 `DSH_EXPERTS_COLLECTOR=1` 或面板活键开启）。
+
+### 内置团队与交付协议（NJCB）
+
+- `teams/njcb-digital-banking/`：1 总经理（director，coordinator）+ 12 部门经理，共 13 专家；
+  `workflow: advice`；`displayName` 中文展示名，**展示层只用中文名，id 退为内部协议**（2026-12-18 拍板）。
+- 双层交付协议：A 层 ≤500 字结构化回传体（report 通道，唯一默认回传）；B 层全文仅在用户追问现场展开或
+  明确要求归档时落盘 `expert-reports/`（已入 .gitignore）；禁止 lead 用 skill 重读技能、免校验循环。
+- 团队目录 `team.json` 已声明 `knowledge.mcp.server: "njcb-kb"`——**但内网服务器实体未配置**（见二·A）。
+
+### 结构性拍板（防回潮）
+
+- 用户自定义团队通道（项目 `.dsh/experts`、用户 `$DSH_HOME/experts`、`teamDirs`、new-team 脚手架）
+  已于 2026-12-17 拍板**移除**：发现仅随包 `teams/` 一层（rank 600），同名冲突 fail loud；
+  残留配置键报未知键。宪法与文档已同步（CLAUDE.md「发现仅一个固定层」行）。
+- M13 死代码清算：删 refresh 死路由/死函数/死词典键，多余 export 转私有。
+
+---
+
+## 二、未完成 / 开放事项
+
+### A. njcb-kb 知识库通道部署配置（**用户明示 2026-12-21 暂无法确定**）
+
+这是 **M10 采集缓存生效的前置条件**。插件侧（M6 声明、纪律注入、门控放行名单、M10 collector 策略）
+已全部就绪，缺的是内网侧的基础设施决策。到内网后按以下顺序敲定，全部满足才可开启采集：
+
+1. **njcb-kb MCP server 本体**：知识库 13 文件夹的存放位置与访问协议未定——若企业已有知识库 HTTP API，
+   需有人提供/编写一个 stdio 或 remote MCP server 暴露检索工具；server 名必须为 `njcb-kb`
+   （team.json 已写死，且须匹配 `[A-Za-z0-9_-]{1,32}`）。
+2. **在 dsh 宿主注册**：写入内网 profile 的 MCP 配置（`dsh-mcp-client` 侧），插件不枚举宿主配置、
+   不校验服务器装载——名字错了由专家按模板上报 blockers（M6 设计边界）。
+3. **门控放行**：`egressMcpAllowServers: ["njcb-kb"]`（否则 M4 会拦掉专家树内的 `mcp__*` 调用）。
+4. **派遣容量**：宿主 `subagent.maxDepth ≥ 2`（默认 1，entry→director→collector/specialist 两级链
+   不可达；seams §176-179 + 台账 maxDepth 行。GUI 设置卡「最大递归深度」可改，volatile）。
+5. **mnemon 依赖**：`wikiSink=mnemon` 且内网机器装有 `mnemon` CLI（GUI PATH 不含安装目录时配
+   `wikiMemoryBin` 绝对路径）；`kb-digest`/`chat-digest` 空间首写自动建库。
+6. 以上就绪后再开 `DSH_EXPERTS_COLLECTOR=1`（或面板运维行）。
+   验收：新建专家任务 → collector 子会话出现在 `list_agents` → `kb-digest` 有分片条目 →
+   `kb-state.json` 水位线更新。
+
+### B. GUI 实证确认（低风险，需目检）
+
+- 详情弹窗「徽章+标题同行、小字垫底」（`92df7c9`）：宿主 Modal `title` 收 JSX 未实机目检过
+  （Modal 源码不在 asar，无法静态验证）。若头部挤压/不对齐 → 回退「正文首行方案」（视觉上等效，
+  不依赖宿主头部样式）。
+- M13 清算后的面板全量回归只跑了测试，GUI 目视一轮为宜。
+
+### C. CI 证据缺口
+
+- fork（`chengjian0924/dsh-experts-infra`）Actions 停在 2026-08-16，近期 80+ 提交无对应 run；
+  当前回归网 = 本地 `npm test`（368 例）。内网续开发第一步建议把 `.github/workflows`
+  的双 OS × Node 18/20/22 矩阵接到内网 CI（或首次迁移时在有网机器跑一轮留证）。
+
+### D. 接点上限类（已按设计降级，不是待修 bug）
+
+- modelHint 强制路由不可达（seams S6）→ 只做事后审计告警。
+- M6 不校验 MCP 服务器装载 → 通道不可用时专家上报 blockers。
+- M4 门控按工具名匹配，不拦 shell 内网络命令、非沙箱级强制（内网环境 2026-12-17 拍板可接受）。
+- 逐字重复 `skipped` 回执的 id 是幽灵 id，不得写入采集状态（seams mnemon 台账行）。
+
+### E. 明确不做（宪法拍板，防止顺手做出）
+
+`develop` 工作流模板、用户自定义团队通道、按专家强制模型路由、团队市场/远程安装、`.agents` 系根目录、
+文件 watcher 之外的热更新机制。
+
+---
+
+## 三、内网续开发指南
+
+### 迁移
+
+- 外网 git 不可达时用 `git bundle create dsh-experts.bundle --all` 携带全史（remote:
+  `chengjian0924/dsh-experts-infra`，upstream: `libinyam/dsh-experts`）。
+- 零运行时依赖、零 devDependencies、无构建步骤：目标机只需 **Node ≥ 18**，clone/解包即可跑
+  `npm test` 与引擎。
+- 装插件：以 bundle 目录为目标，经宿主 `plugin_manager install_bundle`（或按 README「安装」章节
+  手工放入 profile）；配置写 `cordis.patch.yml` 的 `dsh-experts` 段，全部键有 env 覆盖，含义见
+  README「配置」表。
+
+### 代码地图
+
+| 位置 | 内容 |
+|---|---|
+| `src/index.js` | 插件入口：`apply(ctx, config)`，接线 provider / pre-step / pre-execute / 事件分发 |
+| `src/manifest.js` `src/teams.js` `src/paths.js` | team.json 严格 schema、发现与校验、路径边界（红线 5 集中处） |
+| `src/compose.js` | 技能 body 组装（花名册/人设卡/升级矩阵/模板/约定五节，含知识纪律与 COLLECTOR_POLICY 注入） |
+| `src/mention.js` `src/watch.js` `src/mcp.js` `src/wiki.js` `src/memory.js` `src/egress.js` `src/modelhint.js` | M1/M5-1/M6/M3/M4/M5-2 各引擎模块 |
+| `src/web.js` `client.js` `src/schema.js` `src/overlay.js` | 面板路由、浏览器模块（@菜单/输入栏按钮/编辑弹窗全在此）、活配置 schema、teamEdits overlay |
+| `src/config.js` `src/errors.js` | 配置键单一事实源（三处同步守护测试盯它）、`pluginError`/`ERROR_CODES` |
+| `teams/njcb-digital-banking/` | 唯一内置团队（team.json + TEAM.md + experts/*.md 13 卡） |
+| `tests/` 24 个文件 + `tests/fixtures/e2e/` | 368 例：单元 + 宪法守护（guard.test.js）+ headless e2e 夹具 |
+| `docs/seams.md` | 全部 harness 接点的实证记录（S1–S14+），新接点先记台账再写代码 |
+| `CHANGELOG.md` | Unreleased 段按时间倒序记录全部拍板与细节（含历史条目不可改写的惯例） |
+
+### 续开发规矩（摘要，全文见 CLAUDE.md）
+
+1. 动手前读宪法；新 harness 接点必须有源码出处并先入台账（装机版 asar 可用
+   `ELECTRON_RUN_AS_NODE` 读实码取证）。
+2. Fail loud：无效输入抛 `pluginError(msg, ERROR_CODES.*, details)`，消息带精确路径与字段。
+3. 团队是数据不是代码；引擎只读（scripts/ CLI 与 mnemon sink 除外）；路径不出团队目录。
+4. 改配置键必须三处同步：`src/config.js`、`cordis.patch.yml`、README 配置表（guard 测试红）。
+5. 提交前 `npm test` 全绿；文档惯例：CHANGELOG 记拍板与理由，seams 记接点证据。
+
+### 内网开工顺序建议
+
+1. 迁移仓库 + `npm test` 首跑（确认 Node 版本与换行不受影响）。
+2. 装插件 + GUI 目检面板（含二·B 两项确认）。
+3. 敲定二·A 的 njcb-kb 部署配置（MCP server 来源是第一个决策点）。
+4. 有 CI 条件则接矩阵，补上自 2026-08-16 起的验证缺口。

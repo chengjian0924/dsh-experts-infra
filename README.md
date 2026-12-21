@@ -331,6 +331,8 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 
 零运行时依赖、零 devDependencies；Node ≥18；plain ESM JavaScript 无构建步骤。工程约定见 [CLAUDE.md](CLAUDE.md)（宪法：每条约定都标注"违反时什么会红"）。
 
+内网续开发交接（功能清单 / 未完成任务 / 开工顺序）见 [docs/HANDOVER.md](docs/HANDOVER.md)。
+
 ## 运维路径
 
 - **插件没生效/团队没出现**：dsh 控制台日志看 `skills.registerProvider` 相关错误；最常见原因是某个团队 `team.json` 校验失败——错误消息自带文件路径与字段，修掉即可；或跑 `scripts/validate-team.mjs <目录>` 离线定位。

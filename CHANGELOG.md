@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- 主面板宽屏留白修复（2026-12-21 内网实拍 m00080「左侧栏打开，界面左右两侧有空隙」）：`SHELL`
+  原为 `maxWidth:920` 居中列（content-box，实际内容宽 920），1920 屏 + 侧栏展开时主区约 1645px，
+  两侧各空 360px。改流式铺满 `{width:'100%', maxWidth:1680, margin:'0 auto', padding:'0 24px 40px',
+  boxSizing:'border-box'}`——主区不足 1680 时零留白，超宽屏仍保留可读上限。配套：`TEAM_GRID` 由
+  固定 `repeat(2,…)` 改 `repeat(auto-fill, minmax(min(420px,100%),1fr))`，920 内容宽下仍是两列
+  （2026-12-18「一行两列」拍板不变），宽屏自动到三列；专家卡 `GRID` 的 `auto-fill minmax(290px,1fr)`
+  在 1597 内容宽下由 3 列增至 5 列。宿主插件页自身是 960 居中（`dsh-client-ui-plugin-manager`
+  `.w6M7KW_page>*{max-width:960px}`），本页是卡片工作台不是表单页，铺满更贴用途。
+- 视觉 spike `docs/spikes/panel-preview.html` 追平 M12 客户端：ctx 桩补 `get(name)`（面板现用
+  `ctx.get('inputTriggers')` / `ctx.get('pluginNavigation')` 惰性探测，桩缺失时 `apply()` 直接抛
+  TypeError、预览面静默留白），并把 `boot()` 改为 `.catch` 写错误进预览面（宪法 2 fail loud）。
 - `scripts/smoke.mjs` 修 Windows 加载崩溃（CI #45/#46 的 windows-latest 三步全红根因）：模块路径用 `join(root, spec)` 拼成裸绝对路径直接喂 `import()`，Windows 下 Node 默认 ESM loader 把它当 URL 解析出协议 `d:` → `ERR_UNSUPPORTED_ESM_URL_SCHEME: On Windows, absolute paths must be valid file:// URLs`。改走 `pathToFileURL(...).href`（新增 `mod(spec)` 收口两处调用点）。ubuntu 三个 Node 档一直绿，故该缺陷只在双 OS 矩阵里暴露；tests/ 内三处 `import(url)` 早已用 `MODULE_PATH.href`（见其注释里的双倍盘符教训），无同类隐患。
 - 面板详情弹窗改用宿主 Modal 的 `headless` 形态承载自定义标题行（图标 + 团队名 + 角色徽标），不再向 `title: string` 契约传 JSX（aria-label 会被字符串化成 "[object Object]"）；关闭钮接管 headless 下隐藏的原生关闭位，Escape/外点关闭仍归原语（tests/panelform.test.js 断 headless 契约，S14 收口）。
 - S17 会话记录通道事故修复：wiki 追踪器旧代码以裸 `session.append` 写 `plugin:dsh-experts/wiki` 事件——存储契约的事件词汇表是**封闭**的，未知类型且信封无 `ignorable:true` 会让整条会话对严格读取方永久拒载（用户症状：会话「历史加载失败」/「没有可显示的消息」）。新增 `src/record.js`（`createRecordChannel`：宿主 `appendPluginRecord` 通道 + `services.recordSink` 测试缝 + 通道不可用时单次如实 warn + microtask 延迟避开发布期重入守卫），wiki / egress / modelhint 三个模块的记录统一走它；`plugin:dsh-experts` 字面量与裸 `session.append` 由 guard 锁死在 record.js；新增 `scripts/smoke.mjs` 全模块加载冒烟并入 CI（此前 `src/` 新文件在 node --test 之外无人 import，e2e 的 recordSink seam 恰好掩盖过模块缺失）。

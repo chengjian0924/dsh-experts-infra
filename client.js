@@ -417,7 +417,15 @@ window.__ModuleLoader__.load({
       background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)',
       fontFamily: 'inherit', fontSize: 14, lineHeight: 1.6,
     }
-    const SHELL = { maxWidth: 920, margin: '0 auto', padding: '0 20px 40px' }
+    // M13（2026-12-21，内网实拍 m00080）：原 920 居中列在 1920 屏 + 侧栏展开时
+    // 主区约 1645px，两侧各空 360px，用户报「界面左右两侧有空隙」。改为流式铺满：
+    // 宽度跟随主区，仅保留超宽屏的可读上限；卡片网格（GRID/TEAM_GRID）按宽度自动增列。
+    // 宿主自己的插件页是 960 居中（dsh-client-ui-plugin-manager lib/client.js
+    // .w6M7KW_page>*{max-width:960px}），本页是卡片工作台不是表单页，铺满更贴合用途。
+    const SHELL = {
+      width: '100%', maxWidth: 1680, margin: '0 auto',
+      padding: '0 24px 40px', boxSizing: 'border-box',
+    }
     const TITLE = { margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--dsw-alias-label-primary)' }
     const MUTED = { color: 'var(--dsw-alias-label-secondary)', fontSize: 13 }
     const CHIP = {
@@ -448,10 +456,11 @@ window.__ModuleLoader__.load({
     const GRID = {
       display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 12,
     }
-    // 专家团卡片专用网格：固定一行两列（2026-12-18 用户「放大一点，一行两列就行」），
-    // minmax(0,1fr) 防窄窗溢出；专家 tab 仍用上方 auto-fill GRID。
+    // 专家团卡片专用网格（2026-12-18 用户「放大一点，一行两列就行」）：
+    // M13 起改 auto-fill——旧 880 内容宽下仍是两列（880/436→2，保留该拍板），
+    // 流式铺满后的宽屏自动增到三列；min(420px,100%) 下限防窄窗溢出。
     const TEAM_GRID = {
-      display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16,
+      display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(420px, 100%), 1fr))', gap: 16,
     }
     const EXPERT_ROW = { borderTop: '1px solid var(--dsw-alias-border-l1)', marginTop: 12, paddingTop: 12 }
     const CARD_BLOCK = {

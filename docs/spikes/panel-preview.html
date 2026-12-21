@@ -444,6 +444,12 @@
     let mainComp = null
     const ctx = {
       effect(fn) { fn(); return () => {} },
+      // 宿主 Context.get（M12 起面板用惰性探测读可选服务）：预览只喂渲染必需的
+      // inputTriggers 桩，其余服务如实返回 undefined，走生产代码的降级分支。
+      get(name) {
+        if (name === 'inputTriggers') return { registerSource: () => () => {} }
+        return undefined
+      },
       locale: {
         register(ns, d) { dicts = d; return () => {} },
         bind() { return (key) => (dicts && dicts[lang] && Object.prototype.hasOwnProperty.call(dicts[lang], key) ? dicts[lang][key] : key) },
@@ -480,7 +486,10 @@
     themeBtn.setAttribute('aria-pressed', String(next === 'light'))
   })
 
-  boot()
+  // fail loud：挂载失败必须把错误写进预览面，不再静默留白（宪法 2）
+  boot().catch((err) => {
+    root.textContent = 'preview 挂载失败: ' + String((err && (err.stack || err.message)) || err)
+  })
 </script>
 </body>
 </html>

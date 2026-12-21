@@ -5,3 +5,6 @@ Thumbs.db
 coverage/
 .nyc_output/
 expert-reports/
+
+# npm pack 产物
+*.tgz

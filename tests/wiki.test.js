@@ -429,6 +429,53 @@ describe('wiki sink = mnemon（P1 记忆空间写入）', () => {
     assert.deepEqual(h.events.map((e) => e.data.outcome), ['written'])
     assert.equal(h.events[0].data.memoryId, 'ins-42')
     assert.equal(h.events[0].data.memoryAction, 'added')
+    assert.equal(h.events[0].data.memoryChunks, undefined) // 单片不记 chunk
+  })
+
+  // 2026-12-21 实测：逐字重复的 skipped 回执带的 id 是幽灵 id（库里查不到），
+  // 可解析的是 replaced_id。会话记录必须写后者。
+  it('duplicate summary: recorded memoryId is replaced_id, never the phantom id', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-mnemon-dup-'))
+    const path = join(dir, 'wiki.md')
+    const mem = memorySpawnFactory({ stdout: JSON.stringify({ action: 'skipped', id: 'ghost-9', replaced_id: 'ins-42' }) })
+    const h = harness({
+      wikiPath: path,
+      spawn: mem.spawnImpl,
+      config: { wikiSink: 'mnemon', wikiMemoryStore: 'default' },
+      summaryText: '### 结论\n先试点\n### 依据\n无\n### 风险\n无\n### 待办\n无',
+    })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, userMsg(1, '@数字银行管理部专家 该不该现在定推广时间'))
+    h.tracker.onEvent(h.session, assistantMsg(1, '启动专家', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    await assert.rejects(readFile(path, 'utf8'))
+    assert.equal(mem.calls.length, 1)
+    assert.equal(h.events[0].data.memoryAction, 'skipped')
+    assert.equal(h.events[0].data.memoryId, 'ins-42')
+  })
+
+  it('over-cap summary: chunked writes, record names the first insight and the chunk count', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-mnemon-chunk-'))
+    const path = join(dir, 'wiki.md')
+    const mem = memorySpawnFactory({ stdout: JSON.stringify({ action: 'added', id: 'ins-x' }) })
+    const h = harness({
+      wikiPath: path,
+      spawn: mem.spawnImpl,
+      config: { wikiSink: 'mnemon', wikiMemoryStore: 'default' },
+      summaryText: `### 结论\n${'长文本内容'.repeat(2000)}`, // 30000+ 字节，远超 CLI 单条上限
+    })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, userMsg(1, '@数字银行管理部专家 该不该现在定推广时间'))
+    h.tracker.onEvent(h.session, assistantMsg(1, '启动专家', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    await assert.rejects(readFile(path, 'utf8'))
+    assert.ok(mem.calls.length >= 2, `应分片写入，实得 ${mem.calls.length} 次`)
+    for (const call of mem.calls) assert.ok(Buffer.byteLength(call.args[1], 'utf8') <= 8000)
+    assert.equal(h.events[0].data.memoryAction, 'added')
+    assert.equal(h.events[0].data.memoryId, 'ins-x')
+    assert.equal(h.events[0].data.memoryChunks, mem.calls.length)
   })
 
   it('CLI exit 1: failed event + warn carries the exit code; main turn unaffected; no file', async () => {

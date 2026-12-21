@@ -28,7 +28,7 @@ import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { pluginError } from './errors.js'
-import { createMnemonAppender } from './memory.js'
+import { createMnemonAppender, receiptInsightId } from './memory.js'
 import { createRecordChannel, RECORD_NAMESPACE } from './record.js'
 
 /* ---------------------------- redaction ------------------------------ */
@@ -354,8 +354,15 @@ export function createWikiTracker(services) {
       const receipt = await appender.append(section)
       rememberSettled(key)
       if (receipt !== undefined) {
-        // mnemon sink: the CLI receipt is the durable record (action + insight id)
-        recordWikiEvent(session, 'written', { turn: rec.turn, memoryAction: receipt.action, memoryId: receipt.id })
+        // mnemon sink: the CLI receipt is the durable record. memoryId must name an
+        // insight that exists (a `skipped` receipt's raw id is a phantom), and a
+        // chunked write also reports how many entries one turn produced.
+        recordWikiEvent(session, 'written', {
+          turn: rec.turn,
+          memoryAction: receipt.action,
+          memoryId: receiptInsightId(receipt),
+          ...(receipt.chunks === undefined ? {} : { memoryChunks: receipt.chunks }),
+        })
       } else {
         recordWikiEvent(session, 'written', { turn: rec.turn, bytes: section.length })
       }

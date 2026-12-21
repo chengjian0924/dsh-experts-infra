@@ -104,9 +104,9 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   + M4 `tools/pre-execute` 硬拦截（`wikiReadEnabled=false` 时专家子会话对 wiki 文件的
   read/grep/glob/bash/read_image 直接拒绝；`wikiSink=mnemon` 时改拦记忆召回工具，见下条 P2）。
 - 写入端目的地（P1）：`wikiSink: 'mnemon'` 时脱敏后的章节不再写 wiki 文件，而是经外部
-  `mnemon` CLI 写入 dsh-mnemon 记忆空间（单条 `remember`，回执含 action/id，落
-  `plugin:dsh-experts/wiki` 会话事件）；CLI 缺失/超时/回执异常只 warn + 会话事件，
-  **绝不静默回退文件写入**。
+  `mnemon` CLI 写入 dsh-mnemon 记忆空间（`remember`，超字节上限自动分片；回执含
+  action/id，落 `plugin:dsh-experts/wiki` 会话事件）；CLI 缺失/超时/回执异常只 warn +
+  会话事件，**绝不静默回退文件写入**。实测边界见下节。
 - 读端来源（P2）：`wikiSink=mnemon` 时技能 body 的 WIKI_READ_POLICY 注入记忆召回纪律——
   lead 在综合与派遣前调 `mnemon_recall`（`limit 3–6`，合法 store id 时 `memoryBodyIds`
   传 `["<store>"]`，否则省略）检索 llmwiki 空间，命中条目按历史参考处理（`createdAt`
@@ -116,6 +116,31 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   迁移：M4 改拦 `mnemon_recall`/`mnemon_related`/`mnemon_memory_bodies`/`mnemon_view_route`/
   `mnemon_view_action` 五个召回类工具（写侧 `mnemon_remember` 照常放行）；file sink
   维持原文件读门。
+
+### mnemon 记忆空间接入的实测边界（2026-12-21 本机 mnemon v0.2.15 实测）
+
+- **首次写入自动建库**：`mnemon remember --store <新 id>` 会在数据目录下现建
+  `<base>/data/<store>/mnemon.db` 并入库；宿主 dsh-mnemon 随后自行扫描该目录，把新空间
+  登记进 `~/.mnemon/data/.dsh-memory-bodies.json`（实测写入后约 8s 出现，无需重启面板）。
+  引擎本身不建库、不注册，只调 CLI。
+- **目录必须对齐**：dsh-mnemon 只扫它自己配置的 `dataDir`。不设置 `wikiMemoryDataDir`
+  时走 CLI 默认 `~/.mnemon`（与 GUI 默认一致）；把引擎指向别处，写出来的空间就永远不会
+  出现在记忆系统面板里。
+- **不自动激活、也不进当前会话**：扫描登记的新空间默认 `active:false`；且会话的 Memory
+  View 在开席时钉死，中途激活也进不了当前 View（`mnemon_recall` 带 `memoryBodyIds` 会被
+  「outside pinned Source」拒绝）。要用新空间：新开会话，或在记忆系统面板手动开启+激活。
+- **单条上限 = UTF-8 字节 8000，不是字符**（实测 7983B 通过 / 8103B 被拒；8100 个汉字被
+  报成 `content too long (24300 chars, max 8000)`）→ 中文真实容量 ≈2600 字。超限内容引擎
+  先分片再逐片写入：整行贪心装箱、超长行按码点硬切（不切断代理对）、续片加 `[续 i/n]`
+  前缀、分片拼接无损；分片超过 8 片直接 fail loud `MNEMON_CONTENT_OVERFLOW`（提示调低
+  `wikiMaxTokens`）。默认 `wikiMaxTokens: 600` 下单条纪要约 1.5K 字，走不到分片分支。
+- **重复写入的回执**：逐字重复返回 `action:"skipped"`，其 `id` 是幽灵 id（库内 `show`/
+  `search` 均查不到），可解析的是 `replaced_id`——会话记录的 `memoryId` 统一走
+  `receiptInsightId()`，只存真实存在的条目；分片写入另记 `memoryChunks`。软删条目不参与
+  去重（`forget` 后同文重采仍 `added`）。
+- **无向量也可用**：本机 `default` 空间 22 条 insight 的 embedding 全为 0（未配 embedder），
+  写入回执 `embedded:false` 属常态；检索退化为词法命中（`mnemon search --brief` 实测可用），
+  内网部署按无向量规划，别指望语义召回。
 
 ### Wiki 增长治理与冲突约定
 
@@ -298,9 +323,9 @@ my-team/
 | `wikiTimeoutMs` | `30000` | M3：单次总结请求超时 |
 | `wikiTriggerScope` | `expert-label` | M3：`expert-label`（仅专家派遣回合）或 `any-subagent` |
 | `wikiSink` | `file` | P1：M3 写入端目的地。`file`=追加 `wikiPath` 文件；`mnemon`=经外部 mnemon CLI 写入 dsh-mnemon 记忆空间（不落本地文件；CLI 失败 fail loud 只 warn+会话事件，不阻塞主回合） |
-| `wikiMemoryStore` | （`wikiSink=mnemon` 时必填） | P1：目标记忆空间的 store id（dsh-mnemon GUI「记忆空间」创建；库不存在时 CLI 自动创建） |
+| `wikiMemoryStore` | （`wikiSink=mnemon` 时必填） | P1：目标记忆空间的 store id（dsh-mnemon GUI「记忆空间」创建；库不存在时 CLI 首次写入自动建库；id 只接受 ASCII slug，中文名实测被拒） |
 | `wikiMemoryBin` | `mnemon` | P1：mnemon 可执行名或绝对路径（GUI 环境 PATH 不含安装目录时用绝对路径） |
-| `wikiMemoryDataDir` | （不设置） | P1：mnemon 基础数据目录（注意 CLI 自行追加 `data/`；不设置走 CLI 默认 `~/.mnemon`） |
+| `wikiMemoryDataDir` | （不设置） | P1：mnemon 基础数据目录（注意 CLI 自行追加 `data/`；不设置走 CLI 默认 `~/.mnemon`）。指向别处时新空间不会出现在 dsh-mnemon 面板——它只扫自己的 dataDir |
 | `wikiReadEnabled` | `true` | 读取端开关：false 时模板指示模型忽略 wiki，且 M4 闸门硬拦截专家树内的读路径——file sink 拦 wiki 文件读取，`wikiSink=mnemon` 拦五个 mnemon 召回类工具（见 M3 节 P2 条） |
 | `collectorEnabled` | `false` | M10：知识库采集开关（要求 `wikiSink=mnemon`，否则 fail loud）。true 时技能 body 注入 COLLECTOR_POLICY——lead 每个新任务首回合惰性派遣一个后台 collector 子会话，把知识库 13 文件夹的总结缓存进 kb 空间（水位线+保护窗 2 周+重采窗兜修订；周报每周五上传节奏）。M12 起为 volatile 活键：专家团面板运维行可直接开关，写后下一次装配即生效，无需重启。**随包部署默认关**（2026-12-21 拍板由默认开改为默认关）：cordis.patch.yml 仅在环境变量 `DSH_EXPERTS_COLLECTOR=1` 时注入 true（与 schema 默认 `false` 对齐；开启也可走面板运维行活键） |
 | `kbMemoryStore` | `kb-digest` | M10：知识库缓存记忆空间的 store id（ASCII slug；与 `wikiMemoryStore` 会话纪要空间分开存放，两类内容互不污染召回） |

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- 修复：`wikiSink=mnemon` 两处静默缺陷（2026-12-21 本地端到端实测取证，mnemon v0.2.15）。
+  ①**字节上限**：`mnemon remember` 的 "max 8000" 实测计的是 **UTF-8 字节**不是字符
+  （边界 7983B 通过 / 8103B 被拒；8100 个汉字报 `content too long (24300 chars, max 8000)`），
+  中文真实容量 ≈2600 字，而引擎此前零预检——`wikiMaxTokens` 一调高，整条纪要就被 CLI 拒收，
+  只落 `MNEMON_WRITE_FAILED`，知识静默丢失。现 `src/memory.js` 新增 `chunkContent()`（整行贪心
+  装箱、超长行按码点硬切、`chunks.join('') === content` 无损、绝不切代理对）+ 续片前缀
+  `[续 i/n]` + `buildRememberArgs` 字节 pre-flight；分片超 8 片在 spawn 前 fail loud 新码
+  `MNEMON_CONTENT_OVERFLOW`（提示调低 `wikiMaxTokens`），多片回执折叠为 `{action, ids, id, chunks}`。
+  真机验证：18267 字节纪要 → 3 片全部入库，`mnemon search` 三条命中且续片标记可见。
+  ②**幽灵 id**：逐字重复的 `skipped` 回执带的 `id` 在库内查不到（可解析的是 `replaced_id`），
+  而 `src/wiki.js` 原先无条件记 `receipt.id`，会话事件里的 id 有相当概率指向不存在的条目。
+  新增 `receiptInsightId()` 统一取值（added→`id` / skipped→`replaced_id` / 分片→`ids[0]`），
+  记录另带 `memoryChunks`。
+  回归：memory +11 例（分片无损、代理对、安全阀零 spawn、字节口径）、wiki +2 例（幽灵 id、
+  超限分片端到端）；`tests/guard.test.js` 的 `CODE_SHAPE` 认 `*_OVERFLOW`。README 新增
+  「mnemon 记忆空间接入的实测边界」小节（首次写入自动建库、dataDir 必须对齐、新空间不自动
+  激活且当前会话 View 开席钉死、8000 字节口径与分片行为、无向量按词法检索规划）。全套 405 例绿。
 - 修复：面板 kb-digest 采集开关在真实宿主上恒灰（M12.1 门控读错源，2026-12-21 用户
   「这个开关一直都是灰色的，无法开启」）。根因是宿主 settings 快照的 `value` 经
   `volatileForm` + `projectForm` 双投影（dsh-settings asar 实码，JSDoc 原文 "Project

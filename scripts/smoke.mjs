@@ -6,10 +6,14 @@
  *
  * Run: node scripts/smoke.mjs
  */
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+// Node's default ESM loader only accepts file:// URLs: on Windows a raw
+// absolute path (`D:\...\src\index.js`) parses as protocol `d:` and throws
+// ERR_UNSUPPORTED_ESM_URL_SCHEME. Always go through pathToFileURL.
+const mod = (spec) => import(pathToFileURL(join(root, spec)).href)
 
 for (const spec of [
   'src/index.js',
@@ -19,7 +23,7 @@ for (const spec of [
   'src/egress.js',
   'src/wiki.js',
 ]) {
-  await import(join(root, spec))
+  await mod(spec)
   process.stdout.write(`ok ${spec}\n`)
 }
 
@@ -34,6 +38,6 @@ globalThis.window = {
     },
   },
 }
-await import(join(root, 'client.js'))
+await mod('client.js')
 process.stdout.write('ok client.js (registration shape)\n')
 process.stdout.write('smoke: all modules load\n')

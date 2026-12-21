@@ -394,6 +394,18 @@ test('readonly degradation: settings form reports unavailable', async (t) => {
   assert.ok(collectTexts(tree).includes('panel.readonly'))
 })
 
+// 2026-12-21 dead-code audit (m01901): a snapshot that is READY but not
+// writable used to render neither switches nor the read-only notice — a
+// silent gap. The notice condition is now `!writable`, so every state the
+// user cannot write from says so.
+test('readonly degradation: ready snapshot with writable:false shows the notice', async (t) => {
+  const readyNotWritable = fakeForm({ value: BASE_VALUE, status: 'ready', writable: false })
+  const panel = await readyPanel(t, { form: readyNotWritable.form })
+  const tree = panel.tree
+  assert.equal(switches(tree).length, 0)
+  assert.ok(collectTexts(tree).includes('panel.readonly'), 'ready-but-writable:false must not be silent')
+})
+
 test('readonly degradation: liveConfig probe detail renders when unavailable', async (t) => {
   const payload = basePayload()
   payload.liveConfig = {

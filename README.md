@@ -302,7 +302,7 @@ my-team/
 | `wikiMemoryBin` | `mnemon` | P1：mnemon 可执行名或绝对路径（GUI 环境 PATH 不含安装目录时用绝对路径） |
 | `wikiMemoryDataDir` | （不设置） | P1：mnemon 基础数据目录（注意 CLI 自行追加 `data/`；不设置走 CLI 默认 `~/.mnemon`） |
 | `wikiReadEnabled` | `true` | 读取端开关：false 时模板指示模型忽略 wiki，且 M4 闸门硬拦截专家树内的读路径——file sink 拦 wiki 文件读取，`wikiSink=mnemon` 拦五个 mnemon 召回类工具（见 M3 节 P2 条） |
-| `collectorEnabled` | `false` | M10：知识库采集开关（要求 `wikiSink=mnemon`，否则 fail loud）。true 时技能 body 注入 COLLECTOR_POLICY——lead 每个新任务首回合惰性派遣一个后台 collector 子会话，把知识库 13 文件夹的总结缓存进 kb 空间（水位线+保护窗 2 周+重采窗兜修订；周报每周五上传节奏）。M12 起为 volatile 活键：专家团面板运维行可直接开关，写后下一次装配即生效，无需重启 |
+| `collectorEnabled` | `false` | M10：知识库采集开关（要求 `wikiSink=mnemon`，否则 fail loud）。true 时技能 body 注入 COLLECTOR_POLICY——lead 每个新任务首回合惰性派遣一个后台 collector 子会话，把知识库 13 文件夹的总结缓存进 kb 空间（水位线+保护窗 2 周+重采窗兜修订；周报每周五上传节奏）。M12 起为 volatile 活键：专家团面板运维行可直接开关，写后下一次装配即生效，无需重启。**随包部署默认开**：cordis.patch.yml 以 `!!js process.env.DSH_EXPERTS_COLLECTOR !== '0'` 注入 true（schema 默认仍 `false`，回滚设环境变量 `DSH_EXPERTS_COLLECTOR=0` 或面板关闭） |
 | `kbMemoryStore` | `kb-digest` | M10：知识库缓存记忆空间的 store id（ASCII slug；与 `wikiMemoryStore` 会话纪要空间分开存放，两类内容互不污染召回） |
 | `collectorStatePath` | `<dshHome>/experts/collector/kb-state.json` | M10：collector 状态文件（每部门水位线、源文件→条目 id 映射、pending 队列、lastProbe）。引擎只把路径渲染进纪律文本，读写由采集子会话用文件工具执行 |
 | `collectorMinProbeHours` | `6` | M10：collector 自限流阈值（状态 `lastProbe` 距今不足该小时数则秒退，压掉重复派遣的成本） |

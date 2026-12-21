@@ -10,7 +10,9 @@
 
 export const MCP_SERVER_NAME = /^[A-Za-z0-9_-]{1,32}$/
 
-export const MCP_TOOL_PREFIX = 'mcp__'
+// (2026-12-21 dead-code audit: no importer outside this file — export dropped,
+// the constant itself is the mcp__ prefix contract from the 接点台账.)
+const MCP_TOOL_PREFIX = 'mcp__'
 
 /**
  * Extract the MCP server name from a dsh tool name (`mcp__<server>__<tool>`).

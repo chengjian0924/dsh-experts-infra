@@ -560,9 +560,10 @@ liveCollectorEnabled 里复检 wikiSink=mnemon 前置——启动后晚开也 fa
   坏形状 fail loud `INVALID_CONFIG`（不静默降级为零值）。
 - 失效策略：provider 的 catalog 与 `@` 词典缓存按「读写不对称」处理——
   web 路由每次请求比对活状态指纹（stateKey），变化即调 invalidateAll()
-  失效技能目录与词典缓存；mention 注入器自身 2s TTL 快照兜底。另注册
-  `POST /api/dsh-experts/refresh` 供面板写后主动 ping（405/400/500 分层，
-  失败 fail loud 落 REFRESH_FAILED 事件）。
+  失效技能目录与词典缓存；mention 注入器自身 2s TTL 快照兜底。（M8 曾注册
+  `POST /api/dsh-experts/refresh` 供面板写后 ping——2026-12-21 死代码审计
+  证实 client 从未发送过该请求（fetch 仅两处 GET），路由已删除；指纹比对
+  本就覆盖同一失效路径。）
 
 **风险与边界**
 

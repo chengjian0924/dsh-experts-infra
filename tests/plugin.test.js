@@ -86,8 +86,9 @@ describe('apply (plugin entry)', () => {
     assert.notEqual(wired, undefined, 'apply must inject on the optional webServer service')
 
     // Simulate the service resolving: the nested callback registers the
-    // read-only routes (roster panel + composer '@' mention menu) plus the
-    // M8 write-through refresh ping.
+    // read-only routes (roster panel + composer '@' mention menu). The M8
+    // refresh ping was removed 2026-12-21 (dead-code audit: the client never
+    // posted it; invalidation rides the GET routes' state fingerprint).
     const routes = []
     wired.callback({ webServer: { register(route) { routes.push(route); return () => {} } } })
     assert.deepEqual(
@@ -95,17 +96,8 @@ describe('apply (plugin entry)', () => {
       [
         { kind: 'exact', path: '/api/dsh-experts/teams' },
         { kind: 'exact', path: '/api/dsh-experts/mention-menu' },
-        { kind: 'exact', path: '/api/dsh-experts/refresh' },
       ],
     )
-    // M8: the refresh route answers POST (running the shared invalidator) and
-    // refuses everything else, mirroring the read-only routes' discipline.
-    const refresh = routes.find((r) => r.path === '/api/dsh-experts/refresh')
-    const ok = await refresh.resource({ method: 'POST', url: 'http://x/api/dsh-experts/refresh', body: null })
-    assert.equal(ok.status, 200)
-    assert.deepEqual(await ok.json(), { ok: true })
-    const bad = await refresh.resource({ method: 'GET', url: 'http://x/api/dsh-experts/refresh', body: null })
-    assert.equal(bad.status, 405)
   })
 
   it('list() surfaces the bundled team end-to-end through the provider closure', async () => {

@@ -21,9 +21,11 @@
 import { spawn } from 'node:child_process'
 import { pluginError } from './errors.js'
 
-export const MNEMON_CATEGORY = 'context' // 会话纪要：历史事实类
-export const MNEMON_IMPORTANCE = 3
-export const MNEMON_SOURCE = 'agent'
+// Defaults for buildRememberArgs (2026-12-21 dead-code audit: zero importers
+// outside this file, so these stay module-private).
+const MNEMON_CATEGORY = 'context' // 会话纪要：历史事实类
+const MNEMON_IMPORTANCE = 3
+const MNEMON_SOURCE = 'agent'
 
 const OUTPUT_CAP = 1024 * 1024
 const CLIP = 400

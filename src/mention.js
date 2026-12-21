@@ -278,21 +278,6 @@ export function renderMentionInstruction(hits) {
 }
 
 /**
- * Build the injected UserMessage-shaped object. Mirrors the shape the runtime
- * already accepts (verified by the seam spike): a fresh uuid `id`, `role:
- * 'user'`, and a synthetic source kind so transcript consumers can tell it
- * apart from human text.
- */
-export function makeInjectionMessage(instruction, randomId) {
-  return {
-    id: randomId(),
-    role: 'user',
-    content: [{ type: 'text', text: instruction }],
-    source: { kind: 'agent-inject' },
-  }
-}
-
-/**
  * Render one injected skill body, mirroring the harness user-explicit
  * invocation shape (`skill/src/index.ts` renderSkillContent) so the model sees
  * the same <skill_content> wrapper on the gesture path and the @-mention path.
@@ -307,32 +292,6 @@ export function renderMentionedSkill(definition) {
     '</instructions>',
     '</skill_content>',
   ].join('\n')
-}
-
-/** One turn's mention decision for a pre-step listener (pure; testable). */
-export function planMentionInjection({ text, dictionary, seenThisTurn = new Set(), config }) {
-  const hits = detectMentions(text, dictionary, {
-    matchMode: config.mentionMatchMode,
-    requireLineStart: config.mentionRequireLineStart,
-  })
-  const fresh = hits.filter((hit) => !seenThisTurn.has(hit.term))
-  if (fresh.length === 0) return { kind: 'none' }
-  const messages = []
-  for (const hit of fresh) {
-    if (hit.ambiguous) {
-      messages.push({
-        ambiguity: true,
-        text: `用户写了 @${hit.term}，但多个专家团都匹配该词条：${hit.skillNames.join('、')}。请向用户确认要调用哪个团队，本轮不要自行选择。`,
-      })
-      continue
-    }
-    messages.push({
-      ambiguity: false,
-      skillName: hit.skillName,
-      text: `用户通过 @${hit.term} 显式调用技能 "${hit.skillName}"（文本 @ 检测注入，等同 user-explicit invocation）。立即按以下技能内容执行本轮任务。\n${renderMentionedSkill(hit.definition ?? { name: hit.skillName, content: `（技能正文加载失败，请用 skill 工具加载 "${hit.skillName}"）` })}`,
-    })
-  }
-  return { kind: 'inject', freshTerms: fresh.map((hit) => hit.term), messages }
 }
 
 /* ------------------------------------------------------------------ *

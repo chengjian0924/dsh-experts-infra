@@ -73,7 +73,6 @@ window.__ModuleLoader__.load({
       'filter.all': '全部专家',
       'filter.enabled': '已启用',
       'filter.disabled': '已停用',
-      'panel.teamCount': '个团队',
       'panel.expertCount': '位专家',
       'panel.noTeams': '暂未发现任何团队',
       'panel.noTeamsHint': '未发现任何内置团队：本面板只读取插件包内 teams/ 目录，请检查插件安装是否完整（或联系维护方）。',
@@ -98,8 +97,6 @@ window.__ModuleLoader__.load({
       'panel.coordinator': '主持',
       'panel.specialist': '专家',
       'panel.modelHint': '模型',
-      'panel.expand': '展开人设卡',
-      'panel.collapse': '收起',
       'panel.badPayload': '接口响应格式不符',
       'panel.readonly': '当前部署未开放插件配置写入：面板为只读模式。',
       'panel.writeFailed': '写入失败：{reason}',
@@ -135,7 +132,6 @@ window.__ModuleLoader__.load({
       'edit.err.cardBytes': '人设卡超过 32768 字节上限。',
       'edit.err.cardFence': '人设卡不得包含 4 个及以上连续反引号开头的行。',
       'card.hit': '命中',
-      'detail.back': '返回列表',
       'detail.roster': '花名册',
       'detail.rosterEmpty': '本团队没有专家数据。',
       'detail.escalation': '升级矩阵',
@@ -174,7 +170,6 @@ window.__ModuleLoader__.load({
       'filter.all': 'All experts',
       'filter.enabled': 'Enabled',
       'filter.disabled': 'Disabled',
-      'panel.teamCount': 'team(s)',
       'panel.expertCount': 'expert(s)',
       'panel.noTeams': 'No teams discovered',
       'panel.noTeamsHint': 'No bundled teams found: this panel only reads the plugin package teams/ directory. Check the plugin installation (or contact the maintainer).',
@@ -199,8 +194,6 @@ window.__ModuleLoader__.load({
       'panel.coordinator': 'lead',
       'panel.specialist': 'specialist',
       'panel.modelHint': 'model',
-      'panel.expand': 'Show persona card',
-      'panel.collapse': 'Collapse',
       'panel.badPayload': 'unexpected response shape',
       'panel.readonly': 'This deployment does not expose plugin settings writing: the panel is read-only.',
       'panel.writeFailed': 'Write failed: {reason}',
@@ -236,7 +229,6 @@ window.__ModuleLoader__.load({
       'edit.err.cardBytes': 'Persona card exceeds the 32768-byte limit.',
       'edit.err.cardFence': 'Persona card must not contain lines starting with 4+ backticks.',
       'card.hit': 'Matched',
-      'detail.back': 'Back to list',
       'detail.roster': 'Roster',
       'detail.rosterEmpty': 'No expert data for this team.',
       'detail.escalation': 'Escalation matrix',
@@ -252,7 +244,6 @@ window.__ModuleLoader__.load({
       'detail.priority': 'Priority',
       'detail.invoke': 'Mention the team name in the conversation, or type the skill name {skill} to dispatch it.',
       'composer.label': 'Experts',
-      'composer.wholeTeam': 'Dispatch whole team',
       'composer.expertCount': '{count} experts',
       'composer.title': 'Pick an expert team and insert an @ mention',
       'composer.searchPlaceholder': 'Search names, domains or keywords',
@@ -1480,7 +1471,9 @@ window.__ModuleLoader__.load({
         ? form.getSnapshot()
         : null
       const writable = snapshot !== null && snapshot.status === 'ready' && snapshot.writable === true
-      const readonlyNotice = snapshot === null || snapshot.status === 'unavailable'
+      // Fail-loud closure (2026-12-21 dead-code audit): EVERY non-writable
+      // state shows the read-only notice — a ready snapshot with
+      // writable:false used to render neither switches nor notice (silent).
 
       useEffect(() => {
         if (form === null || form === undefined || typeof form.subscribe !== 'function') return undefined
@@ -1781,13 +1774,11 @@ window.__ModuleLoader__.load({
           data.complete === false ? h('p', { style: WARN_TEXT }, t('panel.incomplete')) : null,
           notice !== null ? h('div', { role: 'alert', style: NOTICE_BAR }, notice) : null,
           busy ? h('p', { style: { ...MUTED, fontSize: 12, margin: '0 0 8px' } }, t('panel.busy')) : null,
-          writable ? null : readonlyNotice
-            ? h('div', { style: NOTICE_BAR },
-                t('panel.readonly'),
-                liveConfigDetail === null ? null : h('div', {
-                  style: { marginTop: 6, fontSize: 12, lineHeight: 1.5, opacity: 0.85, wordBreak: 'break-all' },
-                }, liveConfigDetail))
-            : null,
+          writable ? null : h('div', { style: NOTICE_BAR },
+            t('panel.readonly'),
+            liveConfigDetail === null ? null : h('div', {
+              style: { marginTop: 6, fontSize: 12, lineHeight: 1.5, opacity: 0.85, wordBreak: 'break-all' },
+            }, liveConfigDetail)),
           data.teams.length === 0
             ? NoticeBox({ kind: 'empty', title: t('panel.noTeams'), hint: t('panel.noTeamsHint') })
             : tab === 'experts'

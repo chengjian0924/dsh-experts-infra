@@ -25,8 +25,9 @@
  * client-side; `ctx.settings` node-side), and every consumer here reads the
  * three volatile keys (`disabledTeams`, `disabledExperts`, `teamEdits`)
  * through one live reader so writes take effect without a plugin remount.
- * The client pings POST /api/dsh-experts/refresh after a successful write so
- * the harness skill catalog and the mention lexicon drop their caches.
+ * (An explicit POST /api/dsh-experts/refresh ping existed in M8 but had zero
+ * callers in the client; invalidation rides the routes' state-fingerprint
+ * comparison instead — removed 2026-12-21 after the dead-code audit.)
  *
  * Verified harness seams (see docs/seams.md 接点台账):
  * - `inject = ['skills']` (SkillRegistry service name)
@@ -44,7 +45,7 @@ import { createWikiTracker, splitModel } from './wiki.js'
 import { createEgressGuard } from './egress.js'
 import { createModelHintAuditor } from './modelhint.js'
 import { createTeamWatcher } from './watch.js'
-import { registerMentionMenuRoute, registerRefreshRoute, registerTeamsRoute } from './web.js'
+import { registerMentionMenuRoute, registerTeamsRoute } from './web.js'
 
 export const version = '0.1.0'
 export const name = 'dsh-experts'
@@ -241,13 +242,6 @@ export function apply(ctx, config = {}) {
     registerMentionMenuRoute(hostCtx, {
       resolved,
       discover: async (options = {}) => discoverTeams(resolved, { ...options, teamState }),
-      logger: ctx.logger,
-    })
-    // M8: explicit write-then-refresh channel. The client calls this after a
-    // successful settings write so the skill catalog and mention lexicon drop
-    // their caches immediately (the model never sees a stale roster).
-    registerRefreshRoute(hostCtx, {
-      onRefresh: invalidateAll,
       logger: ctx.logger,
     })
   })

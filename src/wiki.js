@@ -481,38 +481,6 @@ export function renderWikiSections(preamble, sections) {
   return `${head}\n${sections.map((s) => s.raw).join('\n')}`
 }
 
-/**
- * Keep the live wiki bounded: move all but the newest `keep` sections into a
- * dated archive file (append-only too). Returns null when there is nothing to
- * archive; otherwise `{ archived, kept, archivePath }` and the caller rewrites
- * the live file with `text`. Manual hand-written sections count as sections.
- */
-export async function archiveWiki(text, keep, opts = {}) {
-  if (!Number.isInteger(keep) || keep < 1) {
-    throw pluginError(`dsh-experts: archiveWiki keep must be a positive integer, got ${keep}`, 'INVALID_CONFIG')
-  }
-  const { preamble, sections } = parseWikiSections(text)
-  if (sections.length <= keep) return null
-  const moved = sections.slice(0, sections.length - keep)
-  const kept = sections.slice(sections.length - keep)
-  const now = opts.now ?? (() => new Date())
-  const dir = opts.archiveDir ?? dirname(opts.path ?? join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'experts', 'wiki.md'))
-  const stamp = formatLocalTimestamp(now()).slice(0, 10)
-  let archivePath = join(dir, `wiki-archive-${stamp}.md`)
-  let previous = ''
-  try {
-    previous = await readFile(archivePath, 'utf8')
-  } catch (error) {
-    if (error?.code !== 'ENOENT') throw error
-  }
-  if (previous === '') {
-    previous = `# 个人 LLM Wiki · 归档 ${stamp}\n\n> 由 scripts/wiki-archive.mjs 从 wiki.md 移入的最旧条目（只追加，不删除）。\n`
-    await mkdir(dir, { recursive: true })
-  }
-  await appendFile(archivePath, '\n' + moved.map((s) => s.raw).join('\n'), 'utf8')
-  return { text: renderWikiSections(preamble, kept), archived: moved.length, kept: kept.length, archivePath }
-}
-
 function clip(text, max) {
   return text.length <= max ? text : text.slice(0, max) + '……'
 }

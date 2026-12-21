@@ -1,6 +1,6 @@
 # 交接文档：功能清单与内网续开发计划
 
-> 快照时间：2026-12-21 · HEAD `4afceea` · `npm test` 368/368 绿（本地实测）
+> 快照时间：2026-12-21 · HEAD `0db6594` · `npm test` 391/391 绿（本地实测；`scripts/smoke.mjs` 全模块加载冒烟已入 CI）
 > 用途：本机开发暂停，后续在**内网 dsh** 中按本文档继续。与本文冲突时，以 CLAUDE.md（宪法）、
 > CHANGELOG.md（逐条变更记录）、docs/seams.md（接点台账）为准；本文是索引，不是事实源。
 
@@ -60,6 +60,10 @@
   已于 2026-12-17 拍板**移除**：发现仅随包 `teams/` 一层（rank 600），同名冲突 fail loud；
   残留配置键报未知键。宪法与文档已同步（CLAUDE.md「发现仅一个固定层」行）。
 - M13 死代码清算：删 refresh 死路由/死函数/死词典键，多余 export 转私有。
+- S17 事故收口（`0db6594`）：插件会话记录**只允许**走 `src/record.js`（宿主 `appendPluginRecord`
+  ignorable 通道）——裸 `session.append` 自定义类型会因存储契约的封闭词汇表把整条会话打成
+  「历史加载失败」；guard 已锁死字面量与裸 append，存量坏日志用 `scripts/repair-plugin-records.mjs`
+  补标记（关应用后 `--apply`）。
 
 ---
 
@@ -86,16 +90,19 @@
 
 ### B. GUI 实证确认（低风险，需目检）
 
-- 详情弹窗「徽章+标题同行、小字垫底」（`92df7c9`）：宿主 Modal `title` 收 JSX 未实机目检过
-  （Modal 源码不在 asar，无法静态验证）。若头部挤压/不对齐 → 回退「正文首行方案」（视觉上等效，
-  不依赖宿主头部样式）。
-- M13 清算后的面板全量回归只跑了测试，GUI 目视一轮为宜。
+- ~~详情弹窗 Modal `title` 收 JSX 未实机目检过~~ —— 已了结（`690ebd2`）：asar 复验证实
+  `title: string` 是硬契约（aria-label 会被字符串化成 "[object Object]"），详情弹窗已改用
+  `headless` 形态自定义标题行。剩余目检项收敛为一条：**headless 版详情弹窗 + M13 清算后的
+  面板全量回归，GUI 目视一轮**（重载页面即载最新 client.js——装机 symlinks 直指仓库）。
+- 修记录通道后需实测：此前报「历史加载失败」的会话（31a8e6a8 / dc635065）在跑过
+  `node scripts/repair-plugin-records.mjs --apply`（关应用后执行）+ 重启应用后能正常打开。
 
 ### C. CI 证据缺口
 
-- fork（`chengjian0924/dsh-experts-infra`）Actions 停在 2026-08-16，近期 80+ 提交无对应 run；
-  当前回归网 = 本地 `npm test`（368 例）。内网续开发第一步建议把 `.github/workflows`
-  的双 OS × Node 18/20/22 矩阵接到内网 CI（或首次迁移时在有网机器跑一轮留证）。
+- 缺口已补上（2026-12-21）：fork Actions 恢复运转，run **#42/#43**（HEAD `e294911`，
+  ubuntu/windows × Node 18/20/22 六腿）全绿取证；#44（`d4f9ef3`）已完成；#45（`0db6594`）
+  推送即触发（含新 smoke 步骤）。内网迁移时把该 workflow 平移到内网 CI 即可；
+  每轮续开发仍应留下一轮矩阵绿 run 编号作证据。
 
 ### D. 接点上限类（已按设计降级，不是待修 bug）
 
@@ -103,11 +110,20 @@
 - M6 不校验 MCP 服务器装载 → 通道不可用时专家上报 blockers。
 - M4 门控按工具名匹配，不拦 shell 内网络命令、非沙箱级强制（内网环境 2026-12-17 拍板可接受）。
 - 逐字重复 `skipped` 回执的 id 是幽灵 id，不得写入采集状态（seams mnemon 台账行）。
+- 会话记录通道宿主侧标注「保留给实验包」（seams S17）→ 我们仅用它承载**可丢的审计记录**，
+  通道不可用时单次 warn 后静默跳过（会话状态重建不依赖这些记录）。
+
+以上降级与 E 节不做项已固化为测试防线（`tests/guard.test.js`
+'guard: settled product boundaries' 组 + S17 记录通道锁）：src/ 禁网络原语、egress 禁
+child_process、禁 subagent 硬 `model:` 路由、LEAD_LABEL 边界、已删配置键防回潮、
+`plugin:dsh-experts` 字面量与裸 `session.append` 仅限 `src/record.js`。新增不做项时补防线，
+不要只写文档。
 
 ### E. 明确不做（宪法拍板，防止顺手做出）
 
 `develop` 工作流模板、用户自定义团队通道、按专家强制模型路由、团队市场/远程安装、`.agents` 系根目录、
 文件 watcher 之外的热更新机制。
+（安装类动作恒在插件管理，本插件只做跳转入口——M12.2 拍板，见 CHANGELOG。）
 
 ---
 
@@ -131,11 +147,13 @@
 | `src/manifest.js` `src/teams.js` `src/paths.js` | team.json 严格 schema、发现与校验、路径边界（红线 5 集中处） |
 | `src/compose.js` | 技能 body 组装（花名册/人设卡/升级矩阵/模板/约定五节，含知识纪律与 COLLECTOR_POLICY 注入） |
 | `src/mention.js` `src/watch.js` `src/mcp.js` `src/wiki.js` `src/memory.js` `src/egress.js` `src/modelhint.js` | M1/M5-1/M6/M3/M4/M5-2 各引擎模块 |
+| `src/record.js` | S17 共享会话记录通道（`appendPluginRecord` + ignorable；全仓唯一允许出现 `plugin:dsh-experts` 字面量的文件） |
 | `src/web.js` `client.js` `src/schema.js` `src/overlay.js` | 面板路由、浏览器模块（@菜单/输入栏按钮/编辑弹窗全在此）、活配置 schema、teamEdits overlay |
 | `src/config.js` `src/errors.js` | 配置键单一事实源（三处同步守护测试盯它）、`pluginError`/`ERROR_CODES` |
 | `teams/njcb-digital-banking/` | 唯一内置团队（team.json + TEAM.md + experts/*.md 13 卡） |
-| `tests/` 24 个文件 + `tests/fixtures/e2e/` | 368 例：单元 + 宪法守护（guard.test.js）+ headless e2e 夹具 |
-| `docs/seams.md` | 全部 harness 接点的实证记录（S1–S14+），新接点先记台账再写代码 |
+| `tests/` 24 个文件 + `tests/fixtures/e2e/` | 391 例：单元 + 宪法守护（guard.test.js）+ headless e2e 夹具 |
+| `scripts/` | 用户显式执行的 CLI：validate-team、wiki 归档/压缩、`smoke.mjs`（CI 全模块加载冒烟）、`repair-plugin-records.mjs`（S17 存量装修，多帧 zstd 须 zstd CLI） |
+| `docs/seams.md` | 全部 harness 接点的实证记录（S1–S17），新接点先记台账再写代码 |
 | `CHANGELOG.md` | Unreleased 段按时间倒序记录全部拍板与细节（含历史条目不可改写的惯例） |
 
 ### 续开发规矩（摘要，全文见 CLAUDE.md）
@@ -150,6 +168,6 @@
 ### 内网开工顺序建议
 
 1. 迁移仓库 + `npm test` 首跑（确认 Node 版本与换行不受影响）。
-2. 装插件 + GUI 目检面板（含二·B 两项确认）。
+2. 装插件 + GUI 目检面板（二·B：headless 详情弹窗回归目检 + repair `--apply` 后坏会话可开验证）。
 3. 敲定二·A 的 njcb-kb 部署配置（MCP server 来源是第一个决策点）。
-4. 有 CI 条件则接矩阵，补上自 2026-08-16 起的验证缺口。
+4. 把 fork Actions 的双 OS × Node 18/20/22 矩阵平移到内网 CI（外网取证见二·C，已恢复运转）。

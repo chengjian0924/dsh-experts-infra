@@ -596,7 +596,11 @@ window.__ModuleLoader__.load({
       // 13-expert roster and persona cards breathe; max-height:100% keeps the
       // card inside the root padding box per the host sizing contract.
       '.dsh-experts-modal{width:min(920px,100%);max-height:100%}',
-      '.dsh-experts-modal-body{max-height:74vh;overflow:auto;min-height:0}',
+      // Scroll contract: inside the host .content (edit dialogs) and inside the
+      // headless wrapper's content stand-in (detail dialog) the body is the
+      // flexed middle child — flex sizing beats the old 74vh cap so tall
+      // rosters never outgrow the card shell.
+      '.dsh-experts-modal-body{flex:1 1 auto;overflow:auto;min-height:0}',
       // M12.2 headless detail dialog: the host close button (28px rounded
       // square, transparent, secondary label, hover bg) mirrored exactly from
       // Modal.module.css .UClBqW_close — headless mode drops the host chrome,
@@ -1089,20 +1093,14 @@ window.__ModuleLoader__.load({
       return h(Modal, {
         open: true,
         onClose: opts.onClose,
-        // Host Modal renders `title` as a node in the header row, so the team
-        // mark can sit inline with the name; the column is pinned to the
-        // badge's 44px height (2026-12-19, GUI verification pending).
-        title: h('div', { style: { display: 'flex', alignItems: 'center', gap: 12 } },
-          h(TeamBadgeMark, { size: 44 }),
-          h('div', { style: { display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4, height: 44, minWidth: 0 } },
-            h('span', { style: { fontSize: 16, fontWeight: 600, lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-              teamLabel(team)),
-            h('span', { style: { ...MUTED, fontSize: 12.5, lineHeight: 1.25 } }, countLine),
-          ),
-        ),
-        closeLabel: t('modal.close'),
+        // Host Modal declares `title: string` and feeds it straight to the
+        // dialog's aria-label (ModalBaseProps JSDoc, asar 2026-12-21 — the old
+        // JSX title leaked "[object Object]" there). The badge header below is
+        // self-drawn in headless mode instead; headless keeps mask, Escape and
+        // footer, drops only the host header/close chrome (closeLabel must go).
+        title: `${teamLabel(team)} · ${countLine}`,
+        headless: true,
         className: 'dsh-experts-modal',
-        contentClassName: 'dsh-experts-modal-body',
         footer: h('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
           opts.writable
             ? h(Button, { variant: 'primary', onClick: opts.onEdit }, t('team.edit'))
@@ -1110,6 +1108,23 @@ window.__ModuleLoader__.load({
           h(Button, { variant: 'ghost', onClick: opts.onClose }, t('modal.close')),
         ),
       },
+        // .content stand-in: the host renders header+body inside one column
+        // (no gap between them; the .dialog gap:20 only spaces footer), so the
+        // self-drawn header and the scrolling body share this wrapper.
+        h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0, flex: '1 1 auto', minHeight: 0 } },
+        h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '22px 24px 12px' } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 } },
+            h(TeamBadgeMark, { size: 44 }),
+            h('div', { style: { display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 4, height: 44, minWidth: 0 } },
+              h('span', { style: { fontSize: 16, fontWeight: 600, lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                teamLabel(team)),
+              h('span', { style: { ...MUTED, fontSize: 12.5, lineHeight: 1.25 } }, countLine),
+            ),
+          ),
+          h('button', { type: 'button', className: 'dsh-experts-modal-close', onClick: opts.onClose, 'aria-label': t('modal.close') },
+            h(IconCloseOutlineRegular, { size: 14 })),
+        ),
+        h('div', { className: 'dsh-experts-modal-body', style: { padding: '0 24px', display: 'flex', flexDirection: 'column', minWidth: 0 } },
         team.description === undefined || team.description === '' ? null
           : h('p', { style: { margin: 0, fontSize: 13.5, lineHeight: 1.7, wordBreak: 'break-word' } },
             team.description),
@@ -1153,6 +1168,8 @@ window.__ModuleLoader__.load({
         ),
         team.skillName === undefined ? null
           : h('p', { style: { ...MUTED, fontSize: 12, margin: '18px 0 0' } }, tfmt('detail.invoke', { skill: team.skillName })),
+        ),
+        ),
       )
     }
 

@@ -975,18 +975,29 @@ test('detail modal: hero badge + footer is edit/close only (reset retired)', asy
   // the body keeps description / chips / italic whenToUse in their original
   // order with no badge and no count paragraph left in it.
   assert.equal(modal.props.description, undefined, 'description stays a body paragraph')
-  const titleTexts = collectTexts(modal.props.title).join('\n')
-  assert.equal(findNodes(modal.props.title, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 1,
-    'team badge sits on the title line')
-  assert.ok(titleTexts.includes('panel.expertCount'), 'count line moved under the title')
-  assert.ok(titleTexts.includes('数字银行管理部'), 'title line carries the team name')
-  assert.equal(findNodes(modal.children, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 0,
-    'no badge left in the body')
-  const [descP, chipRow] = modal.children
+  // Headless rework (2026-12-21): the host Modal contract types `title` as the
+  // aria-label STRING, so the badge header is self-drawn in children instead —
+  // assert the contract hold: string title, headless mode, no closeLabel.
+  assert.equal(typeof modal.props.title, 'string', 'title is the aria-label string')
+  assert.equal(modal.props.headless, true, 'detail dialog runs headless')
+  assert.equal(modal.props.closeLabel, undefined, 'headless mode drops closeLabel')
+  assert.ok(modal.props.title.includes('数字银行管理部'), 'aria-label carries the team name')
+  assert.ok(modal.props.title.includes('panel.expertCount'), 'aria-label carries the count line')
+  const wrap = Array.isArray(modal.children) ? modal.children[0] : modal.children
+  const [headerRow, bodyDiv] = wrap.children
+  assert.equal(findNodes(headerRow, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 1,
+    'team badge sits on the self-drawn header row')
+  const closeBtn = findNodes(headerRow, (n) => n.type === 'button' && n.props.className === 'dsh-experts-modal-close')[0]
+  assert.ok(closeBtn !== undefined, 'header row carries the mirrored close button')
+  assert.equal(closeBtn.props['aria-label'], 'modal.close')
+  const headerTexts = collectTexts(headerRow).join('\n')
+  assert.ok(headerTexts.includes('panel.expertCount'), 'count line sits under the name')
+  assert.ok(headerTexts.includes('数字银行管理部'), 'header row carries the team name')
+  const [descP, chipRow] = bodyDiv.children
   assert.ok(collectTexts(descP).join('') === 'Demo team for panel tests', 'description paragraph leads the body')
   assert.equal(findNodes(chipRow, (n) => typeof n.type === 'function' && n.type.name === 'TeamBadgeMark').length, 0,
     'chips row carries no badge')
-  const bodyTexts = collectTexts(modal.children).join('\n')
+  const bodyTexts = collectTexts(bodyDiv).join('\n')
   assert.ok(bodyTexts.includes('Use for demos'), 'whenToUse line stays under the chips')
   assert.equal(bodyTexts.includes('panel.expertCount'), false, 'count line no longer duplicated in the body')
 

@@ -36,7 +36,7 @@
  *   `source.kind === 'agent-inject'` (same channel as harness's own injects)
  */
 
-import { readTeamState, resolveConfig } from './config.js'
+import { liveCollectorEnabled, readTeamState, resolveConfig } from './config.js'
 import { createMentionInjector } from './mention.js'
 import { pluginError } from './errors.js'
 import { discoverTeams, loadTeam, teamRoots } from './teams.js'
@@ -74,19 +74,25 @@ export function apply(ctx, config = {}) {
       liveSettings = null
     }
   })
-  const teamState = () => {
+  const currentRawSettings = () => {
     if (liveSettings !== null) {
       try {
         const descriptor = liveSettings.describe().find((row) => row.ns === 'dsh-experts')
         if (descriptor !== undefined && descriptor.value !== null && typeof descriptor.value === 'object') {
-          return readTeamState(descriptor.value)
+          return descriptor.value
         }
       } catch (error) {
         ctx.logger?.warn?.(`dsh-experts: live settings read failed, falling back to startup config: ${String(error)}`)
       }
     }
-    return readTeamState(config)
+    return config
   }
+  const teamState = () => readTeamState(currentRawSettings())
+  // M12: same live channel for the collector switch. wikiSink stays the
+  // apply-time value (it is not volatile): it is what the collector would
+  // actually write through. An invalid pair (switch on + non-mnemon sink)
+  // throws INVALID_CONFIG at compose time instead of degrading silently.
+  const collectorState = () => liveCollectorEnabled(currentRawSettings(), resolved.wikiSink)
 
   // ---------- M5-1 team hot reload ----------
   // The harness caches completed skill catalogs, so an edit stays invisible
@@ -111,7 +117,7 @@ export function apply(ctx, config = {}) {
     injector = createMentionInjector({
       resolved,
       discover: (options) => discoverTeams(resolved, { ...options, teamState }),
-      load: (candidate) => loadTeam(resolved, candidate, { teamState }),
+      load: (candidate) => loadTeam(resolved, candidate, { teamState, collectorState }),
       logger: ctx.logger,
       now: () => Date.now(),
       randomId: () => randomUuid(),
@@ -157,7 +163,7 @@ export function apply(ctx, config = {}) {
       list: async (options = {}) => {
         return discoverTeams(resolved, { ...options, teamState })
       },
-      get: async (candidate, options = {}) => loadTeam(resolved, candidate, { ...options, teamState }),
+      get: async (candidate, options = {}) => loadTeam(resolved, candidate, { ...options, teamState, collectorState }),
     }
   })
   // M3/M4 share one session/event dispatcher: wiki needs turn facts, egress

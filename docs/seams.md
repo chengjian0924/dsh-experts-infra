@@ -502,6 +502,12 @@ onSelect/onClose 行为、side/portal/align 常量；原语以 marker 桩替换�
 自行失效缓存。三个活键（disabledTeams/disabledExperts/teamEdits）由此获得
 「面板写 → 下一次发现即生效」的闭环，无需重启会话。**
 
+M12（2026-12-21）沿用同一通道补了第四个活键：`collectorEnabled` 标量
+（`z.boolean().default(false).volatile()`），面板运维行开关写它，引擎在每次
+装配（teams.js loadTeam 经 index.js collectorState）惰性重读，并在
+liveCollectorEnabled 里复检 wikiSink=mnemon 前置——启动后晚开也 fail loud，
+不经重启。
+
 **settings 服务（client 侧，`@deepseek-ai/dsh-client-ui-settings`）**
 
 - package.json：`dsh.client.inject` 追加 `@deepseek-ai/dsh-client-ui-settings`；
@@ -523,8 +529,9 @@ onSelect/onClose 行为、side/portal/align 常量；原语以 marker 桩替换�
 **volatile 语义（`@deepseek-ai/schemastery` + fiber，装机实码）**
 
 - 只有 schema 标记 `volatile()` 的字段可经 settings 表单写；未标记的字段写
-  路径抛 `Config field ... is not volatile`。本插件三个活键全部标记
-  `z.array(...).default([]).volatile()`。
+  路径抛 `Config field ... is not volatile`。本插件三个数组活键标记
+  `z.array(...).default([]).volatile()`，M12 起的 collectorEnabled 标记
+  `z.boolean().default(false).volatile()`。
 - 写完成路径：configEditor.edit() → replaceConfig() 中
   `if (fiber?.state === FiberState.ACTIVE) fiber.resolveConfig(next)` —— 对
   运行中插件原重解析配置，fiber 状态非 ACTIVE 时退化为下次加载生效。

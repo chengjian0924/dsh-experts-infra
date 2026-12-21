@@ -22,7 +22,8 @@
  * replica: stacked team rows, a host-Modal team detail, and per-team /
  * per-expert enable switches plus an edit dialog writing back through
  * ctx.configForms (seam S13: whole-array writes of disabledTeams /
- * disabledExperts / teamEdits; snapshot status 'unavailable' or a missing
+ * disabledExperts / teamEdits, plus the M12 scalar write of collectorEnabled;
+ * snapshot status 'unavailable' or a missing
  * configForms service degrades the panel to read-only). The engine folds
  * writes back into GET /api/dsh-experts/teams (disabled / edited /
  * disabledExperts fields); the form subscription refetches on every fold.
@@ -88,6 +89,9 @@ window.__ModuleLoader__.load({
       'panel.tabExperts': '专家',
       'panel.tabTeams': '专家团',
       'panel.tabEnabled': '已启用',
+      'ops.collector': '知识库缓存采集（kb-digest）',
+      'ops.collectorOn': '开启后：专家调用结束由负责人惰性派遣 collector 子会话，把知识库摘要缓存进 kb-digest 空间，后续调用先读缓存；关闭则一切直查源知识库',
+      'ops.collectorNeedsSink': '需 wikiSink=mnemon（缓存写入依赖记忆空间）后才可开启',
       'panel.viewTeam': '查看所属团队',
       'panel.workflow': '工作流',
       'panel.source': '来源',
@@ -186,6 +190,9 @@ window.__ModuleLoader__.load({
       'panel.tabExperts': 'Experts',
       'panel.tabTeams': 'Teams',
       'panel.tabEnabled': 'enabled',
+      'ops.collector': 'KB cache collector (kb-digest)',
+      'ops.collectorOn': 'When on: after an expert call the director lazily dispatches a collector sub-session that caches knowledge-base summaries into the kb-digest space; later calls read the cache first. When off, every query goes to the source library',
+      'ops.collectorNeedsSink': 'Requires wikiSink=mnemon (the cache writes through the memory-space sink)',
       'panel.viewTeam': 'View team',
       'panel.workflow': 'workflow',
       'panel.source': 'source',
@@ -737,6 +744,35 @@ window.__ModuleLoader__.load({
       return h('div', { style: TABS_CARD, role: 'group', 'aria-label': t('panel.title') },
         tabButton('experts', t('panel.tabExperts'), counts.expertTotal, counts.expertEnabled),
         tabButton('teams', t('panel.tabTeams'), counts.teamTotal, counts.teamEnabled),
+      )
+    }
+
+    /** M12 ops row: the kb-digest collector master switch (live volatile key,
+     *  src/schema.js Config). Read value comes from the settings snapshot —
+     *  after a write the form subscription refetches and the switch follows.
+     *  Gated on wikiSink=mnemon: the engine would fail loud at compose time
+     *  (config.js liveCollectorEnabled), but the panel never offers a write it
+     *  knows the engine will reject (宪法红线 2 surfaces as a clear tooltip). */
+    function OpsBar({ writable, busy, collectorOn, sinkReady, onToggle }) {
+      // Read-only deployments show no write affordances anywhere (same rule as
+      // the row switches); the readonly notice line covers the why.
+      if (!writable) return null
+      return h('div', {
+        style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', margin: '2px 2px 10px' },
+      },
+        h(Switch, {
+          checked: collectorOn === true,
+          // Belt on top of the host's disabled guard: a write the engine would
+          // reject (config.js liveCollectorEnabled) never leaves the panel.
+          onChange: (next) => {
+            if (sinkReady) onToggle(next)
+          },
+          label: t('ops.collector'),
+          title: sinkReady ? t('ops.collectorOn') : t('ops.collectorNeedsSink'),
+          disabled: busy === true || !sinkReady,
+        }),
+        h('span', { style: { ...MUTED, fontSize: 12 } },
+          sinkReady ? t('ops.collectorOn') : t('ops.collectorNeedsSink')),
       )
     }
 
@@ -1537,6 +1573,10 @@ window.__ModuleLoader__.load({
         await writeField('disabledExperts', nextDisabledList(snapshot?.value?.disabledExperts, key, !nextEnabled))
       }
 
+      async function toggleCollector(nextEnabled) {
+        await writeField('collectorEnabled', nextEnabled === true)
+      }
+
       function openEdit(team) {
         setSelectedTeamId(null)
         setExpertDraft(null)
@@ -1726,6 +1766,12 @@ window.__ModuleLoader__.load({
         h('div', { style: SHELL },
           HeaderCard(),
           TabsCard({ tab, onTab: setTab, counts }),
+          OpsBar({
+            writable, busy,
+            collectorOn: snapshot?.value?.collectorEnabled === true,
+            sinkReady: snapshot?.value?.wikiSink === 'mnemon',
+            onToggle: (next) => { void toggleCollector(next) },
+          }),
           FilterRow({
             query, onQuery, onReload: reload, inputRef, busy,
             statusFilter, statusOpen,

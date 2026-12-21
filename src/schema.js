@@ -1,5 +1,8 @@
 /**
- * Host config-schema bridge for the three live team-state keys.
+ * Host config-schema bridge for the live keys: the three team-state arrays
+ * (disabledTeams / disabledExperts / teamEdits) plus the M12 collector toggle
+ * (collectorEnabled). Only fields declared here as volatile are writable from
+ * the settings panel (seam S13).
  *
  * The settings forms service only renders fields whose schema node is marked
  * volatile (`@deepseek-ai/dsh-settings/src/schema.ts` volatileForm), and
@@ -136,8 +139,8 @@ async function loadHostSchemastery() {
 const z = await loadHostSchemastery()
 
 /**
- * Live team-state schema. Only the three new keys are declared: schemastery
- * keeps undeclared keys verbatim (verified 2026-12-18), so the 28 legacy
+ * Live schema. Only these keys are declared: schemastery keeps undeclared
+ * keys verbatim (verified 2026-12-18), so the 28 legacy
  * config keys pass through untouched. Volatile + default([]) means `get()`
  * returns `[]` while the value is unset. Nested fields are optional by
  * omission (no `.required()`), matching the overlay validator in config.js.
@@ -145,6 +148,12 @@ const z = await loadHostSchemastery()
 export const Config = z === undefined ? undefined : z.object({
   disabledTeams: z.array(z.string()).default([]).volatile(),
   disabledExperts: z.array(z.string()).default([]).volatile(),
+  // M12: the kb-digest collector master switch lives in the panel ops bar.
+  // Volatile so the panel can flip it without a restart; config.js re-reads
+  // the live ref at every compose (teams.js liveCollectorEnabled), including
+  // the wikiSink=mnemon precondition check that apply-time validation cannot
+  // cover for a later flip.
+  collectorEnabled: z.boolean().default(false).volatile(),
   teamEdits: z.array(z.object({
     team: z.string(),
     description: z.string(),

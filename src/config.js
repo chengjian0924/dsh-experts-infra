@@ -8,6 +8,10 @@
  * result — they are volatile on the host (settings-form editable) and arrive
  * as cosmokit live refs after `Config()` runs, so a apply-time snapshot would
  * go stale. Live consumers read them through readTeamState() instead.
+ * M12 (2026-12-21) added a fourth live key, the collectorEnabled scalar:
+ * resolveConfig keeps an apply-time boolean plus the raw handle, and every
+ * compose re-reads it through liveCollectorEnabled() — wikiSink precondition
+ * included, fail loud on an invalid late flip.
  */
 
 import { join } from 'node:path'
@@ -28,6 +32,39 @@ export const EMPTY_TEAM_STATE = Object.freeze({
   disabledExperts: Object.freeze([]),
   teamEdits: Object.freeze([]),
 })
+
+/**
+ * M12: live read of the collector master switch, mirroring readTeamState()'s
+ * channel (raw current settings object → unwrapLive). The volatile schema
+ * field lets the panel flip collectorEnabled without a restart, so the
+ * apply-time validation in resolveConfig cannot be the last word: the
+ * wikiSink=mnemon precondition (宪法红线 2) is re-checked here at every
+ * compose and fails loud when the collector is enabled against a sink that
+ * cannot carry kb digests.
+ * @param {object} config raw (possibly volatile-ref-bearing) settings values
+ * @param {string} [wikiSink] effective sink the collector would write through
+ * @returns {boolean}
+ */
+export function liveCollectorEnabled(config = {}, wikiSink = undefined) {
+  const value = unwrapLive(config.collectorEnabled)
+  if (value === undefined || value === null || value === false) return false
+  if (value !== true) {
+    throw pluginError(
+      'dsh-experts: collectorEnabled must be a boolean',
+      'INVALID_CONFIG',
+      { got: String(value) },
+    )
+  }
+  const sink = wikiSink !== undefined ? wikiSink : unwrapLive(config.wikiSink)
+  if (sink !== 'mnemon') {
+    throw pluginError(
+      `dsh-experts: collectorEnabled was switched on but wikiSink is "${String(sink)}" — the kb-digest collector requires the mnemon sink; set wikiSink first or disable the collector`,
+      'INVALID_CONFIG',
+      { wikiSink: sink },
+    )
+  }
+  return true
+}
 
 /**
  * Unwrap a cosmokit volatile live reference to its current value. Values
@@ -170,7 +207,10 @@ export function resolveConfig(config = {}) {
   // meaningful in memory-space mode: the collector writes kb digests into a
   // dsh-mnemon store via the mnemon tool surface. Enabling it otherwise is a
   // config mistake — fail loud instead of rendering a dead policy (红线 2).
-  const collectorEnabled = strictBoolean(config.collectorEnabled, false, 'collectorEnabled')
+  // Accept a volatile live ref (panel seam S13) as well as a plain value;
+  // apply-time validation uses the current value only — teams.js re-checks
+  // the wikiSink precondition when the live ref later flips.
+  const collectorEnabled = strictBoolean(unwrapLive(config.collectorEnabled), false, 'collectorEnabled')
   if (collectorEnabled && wikiSink !== 'mnemon') {
     throw pluginError(
       'dsh-experts: collectorEnabled requires wikiSink "mnemon" (the collector caches knowledge-base summaries into a memory space)',
@@ -205,6 +245,9 @@ export function resolveConfig(config = {}) {
     wikiMemoryBin,
     wikiReadEnabled: strictBoolean(config.wikiReadEnabled, true, 'wikiReadEnabled'),
     collectorEnabled,
+    // M12: raw handle for live re-reads (a volatile ref updates in place;
+    // plain values stay plain). liveCollectorEnabled() is the only consumer.
+    collectorEnabledLive: config.collectorEnabled,
     kbMemoryStore,
     collectorStatePath,
     collectorMinProbeHours,

@@ -16,7 +16,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pluginError } from './errors.js'
-import { EMPTY_TEAM_STATE } from './config.js'
+import { EMPTY_TEAM_STATE, liveCollectorEnabled } from './config.js'
 import { bundledTeamsDir, templatesDir } from './paths.js'
 import { validateTeam } from './manifest.js'
 import { applyTeamOverlay } from './overlay.js'
@@ -253,6 +253,16 @@ export async function loadTeam(resolved, candidate, options = {}) {
   }
   const availableWorkflows = await listWorkflows()
   const state = teamState()
+  // M12: the collector switch is live (volatile). Callers pass the same raw
+  // settings accessor channel as teamState (index.js collectorState); without
+  // one (CLI/tests) the resolved snapshot answers, still through
+  // liveCollectorEnabled so the wikiSink precondition holds either way.
+  const collectorEnabled = typeof options.collectorState === 'function'
+    ? options.collectorState()
+    : liveCollectorEnabled(
+      { collectorEnabled: resolved.collectorEnabledLive ?? resolved.collectorEnabled },
+      resolved.wikiSink,
+    )
   const manifest = await validateTeam(locator.teamDir, { availableWorkflows })
   if (state.disabledTeams.includes(manifest.name)) return undefined
   const overlay = state.teamEdits.find((edit) => edit.team === manifest.name) ?? null
@@ -262,7 +272,7 @@ export async function loadTeam(resolved, candidate, options = {}) {
     wikiReadEnabled: resolved.wikiReadEnabled,
     wikiSink: resolved.wikiSink,
     wikiMemoryStore: resolved.wikiMemoryStore,
-    collectorEnabled: resolved.collectorEnabled,
+    collectorEnabled,
     kbMemoryStore: resolved.kbMemoryStore,
     collectorStatePath: resolved.collectorStatePath,
     collectorMinProbeHours: resolved.collectorMinProbeHours,

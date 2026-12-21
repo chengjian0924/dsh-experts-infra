@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { resolveConfig } from '../src/config.js'
+import { liveCollectorEnabled, resolveConfig } from '../src/config.js'
 
 describe('resolveConfig', () => {
   it('applies documented defaults', () => {
@@ -164,6 +164,28 @@ describe('resolveConfig: M10 collector keys', () => {
       (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorEnabled requires wikiSink'),
     )
     assert.equal(resolveConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'chat-digest', collectorEnabled: true }).collectorEnabled, true)
+  })
+
+  it('accepts a volatile live ref at apply time and keeps the raw handle (M12)', () => {
+    const ref = { get: () => true }
+    const resolved = resolveConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'chat-digest', collectorEnabled: ref })
+    assert.equal(resolved.collectorEnabled, true)
+    assert.equal(resolved.collectorEnabledLive, ref)
+    assert.throws(() => resolveConfig({ collectorEnabled: { get: () => 'yes' } }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorEnabled'))
+  })
+
+  it('liveCollectorEnabled: refs, non-boolean loud, sink re-check on late flips', () => {
+    assert.equal(liveCollectorEnabled({}, 'mnemon'), false)
+    assert.equal(liveCollectorEnabled({ collectorEnabled: undefined }, 'file'), false)
+    assert.equal(liveCollectorEnabled({ collectorEnabled: { get: () => true } }, 'mnemon'), true)
+    // panel flip after startup: sink was fixed at apply, a late enable must not pass
+    assert.throws(
+      () => liveCollectorEnabled({ collectorEnabled: true }, 'file'),
+      (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorEnabled was switched on but wikiSink is "file"'),
+    )
+    assert.throws(() => liveCollectorEnabled({ collectorEnabled: 'yes' }, 'mnemon'), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('must be a boolean'))
+    // wikiSink falls back to the raw config value when not passed
+    assert.equal(liveCollectorEnabled({ collectorEnabled: true, wikiSink: { get: () => 'mnemon' } }), true)
   })
 
   it('collectorStatePath is inline-safe (single-line markdown-safe text)', () => {

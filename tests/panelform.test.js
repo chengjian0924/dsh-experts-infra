@@ -433,7 +433,7 @@ test('readonly degradation: no probe detail when liveConfig reports available', 
 test('writable rows: enable switches, view buttons, status chips', async (t) => {
   const panel = await readyPanel(t)
   const tree = panel.tree
-  const rowSwitches = switches(tree)
+  const rowSwitches = switches(tree).filter((n) => n.props.label !== 'ops.collector')
   assert.equal(rowSwitches.length, 2)
   const demo = rowSwitches.find((n) => n.props.checked === true)
   const legacy = rowSwitches.find((n) => n.props.checked === false)
@@ -573,6 +573,33 @@ test('M9 experts tab: toggling coder off appends the qualified disabledExperts k
   panel.tree
   assert.deepEqual(fake.sets.map((s) => s.field), ['disabledExperts'])
   assert.deepEqual(fake.sets[0].next, ['legacy-team/lead', 'demo-team/coder'])
+})
+
+test('M12 ops bar: collector switch reads snapshot and writes collectorEnabled (mnemon sink)', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const panel = await readyPanel(t, { form: fake.form })
+  const sw = switches(panel.tree).find((n) => n.props.label === 'ops.collector')
+  assert.ok(sw, 'ops.collector switch missing')
+  assert.equal(sw.props.checked, false)
+  assert.equal(sw.props.disabled, false, 'mnemon sink must leave the switch writable')
+  sw.props.onChange(true)
+  await tick()
+  assert.deepEqual(fake.sets.map((s) => s.field), ['collectorEnabled'])
+  assert.equal(fake.sets[0].next, true)
+  const texts = collectTexts(panel.tree).join('\n')
+  assert.ok(texts.includes('ops.collectorOn'))
+})
+
+test('M12 ops bar: collector switch disabled and gated with a reason when sink is not mnemon', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'file' } })
+  const panel = await readyPanel(t, { form: fake.form })
+  const sw = switches(panel.tree).find((n) => n.props.label === 'ops.collector')
+  assert.ok(sw, 'ops.collector switch missing')
+  assert.equal(sw.props.disabled, true)
+  assert.equal(sw.props.title, 'ops.collectorNeedsSink')
+  sw.props.onChange(true)
+  await tick()
+  assert.deepEqual(fake.sets, [], 'no write may escape a gated switch')
 })
 
 test('M9 experts tab: disabled expert renders its persona title (card travels in payload)', async (t) => {
@@ -729,7 +756,7 @@ test('disabling a team writes the whole disabledTeams array', async (t) => {
 test('re-enabling a disabled team removes it from disabledTeams', async (t) => {
   const fake = fakeForm({ value: BASE_VALUE })
   const panel = await readyPanel(t, { form: fake.form })
-  const legacy = switches(panel.tree).find((n) => n.props.checked === false)
+  const legacy = switches(panel.tree).find((n) => n.props.label === 'team.enabled' && n.props.checked === false)
   legacy.props.onChange(true)
   await tick()
   panel.tree

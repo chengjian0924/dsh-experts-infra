@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { validateTeam } from '../src/manifest.js'
 import { ERROR_CODES } from '../src/errors.js'
 import { bundledTeamsDir, templatesDir } from '../src/paths.js'
+import { LEAD_LABEL } from '../src/wiki.js'
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -169,5 +170,64 @@ describe('guard: bundled teams', () => {
     for (const doc of ['CLAUDE.md', 'README.md', 'SECURITY.md', 'CHANGELOG.md', 'LICENSE']) {
       await stat(join(PACKAGE_ROOT, doc))
     }
+  })
+})
+
+// HANDOVER §二 D/E — degrade-and-don't-reintroduce line. These pins turn the
+// "明确不做 / 已按设计降级" list from prose into machine-enforced regressions, so
+// continuing on the intranet cannot silently re-open a settled boundary.
+describe('guard: settled product boundaries', () => {
+  it('engine does no network I/O itself (M6 does not enumerate host MCP; only the client panel fetches)', async () => {
+    const files = await listFiles(join(PACKAGE_ROOT, 'src'), (f) => f.endsWith('.js'))
+    for (const file of files) {
+      const text = await readFile(file, 'utf8')
+      assert.ok(!/\bfetch\s*\(/.test(text), `${relative(PACKAGE_ROOT, file)} must not call fetch — the engine is read-only, no network (红线 4)`)
+      assert.ok(!/\b(import|require)\s*\(?\s*['"]node:(http|https|net|dns)['"]/.test(text),
+        `${relative(PACKAGE_ROOT, file)} must not import a networking node: module`)
+    }
+  })
+
+  it('M4 egress blocks by tool name and does not pretend to sandbox shell', async () => {
+    const egress = await readFile(join(PACKAGE_ROOT, 'src', 'egress.js'), 'utf8')
+    // The gate matches tool names; it never claims to intercept `bash curl`.
+    // If someone adds command-arg parsing that looks like a network sandbox,
+    // this is the cue to revisit SECURITY.md's "v1 边界" wording — do not let
+    // the code outrun the documented boundary.
+    assert.ok(!/child_process/.test(egress), 'egress must not spawn processes; it is a tool-name gate (docs: M4 v1 边界)')
+  })
+
+  it('modelHint stays an advisory field, never a forced model route', async () => {
+    // seams S6: subagent provider/model only enters the schema when the host
+    // enables modelSelection (default false); pre-execute may not rewrite tool
+    // args. The plugin's contract is audit-only — no code path may build a
+    // forced `model:` argument for subagent.
+    const files = await listFiles(join(PACKAGE_ROOT, 'src'), (f) => f.endsWith('.js'))
+    for (const file of files) {
+      const text = await readFile(file, 'utf8')
+      assert.ok(!/subagent[^)]*model\s*:/.test(text),
+        `${relative(PACKAGE_ROOT, file)} appears to force a subagent model — S6 makes hard routing impossible, keep it advisory/audit only`)
+    }
+  })
+
+  it('collector label stays out of the M3 lead-label matcher', async () => {
+    // seams §M10: collector description is `<team> collector` and must NOT match
+    // LEAD_LABEL, else the collector session would get its own wiki summary.
+    assert.equal(LEAD_LABEL.test('njcb-digital-banking collector'), false,
+      'collector must not match LEAD_LABEL — adding it means M3 summarizes collection runs (seams §18)')
+    assert.equal(LEAD_LABEL.test('njcb-digital-banking lead'), true, 'sanity: real lead still matches')
+  })
+
+  it('removed user-team discovery channels do not reappear in config vocabulary', async () => {
+    const configSrc = await readFile(join(PACKAGE_ROOT, 'src', 'config.js'), 'utf8')
+    for (const removed of ['teamDirs', 'includeDefaultRoots', 'includeBundledTeams']) {
+      assert.ok(!new RegExp(`'${removed}'`).test(configSrc),
+        `config still references removed channel key '${removed}' — user team channels were retired 2026-12-17 (HANDOVER §二)`)
+    }
+  })
+
+  it('HANDOVER doc is present and cross-referenced from README', async () => {
+    await stat(join(PACKAGE_ROOT, 'docs', 'HANDOVER.md'))
+    const readme = await readFile(join(PACKAGE_ROOT, 'README.md'), 'utf8')
+    assert.ok(readme.includes('HANDOVER.md'), 'README must link the intranet handover doc')
   })
 })

@@ -100,6 +100,7 @@ function applyClient(mod) {
     },
     get(name) {
       if (name === 'inputTriggers') return inputTriggers
+      if (name === 'pluginNavigation') return undefined
       throw new Error(`unexpected ctx.get: ${name}`)
     },
   }
@@ -148,7 +149,7 @@ function menuPayload() {
 
 test('client module declares the inputTriggers inject and registers an @ source', async (t) => {
   const mod = await freshClientModule()
-  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms'])
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms', 'remote'])
 
   const { registered, disposers } = applyClient(mod)
   assert.equal(registered.length, 1)

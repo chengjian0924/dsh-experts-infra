@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- collector 门控弹框「前往插件管理」跳转入口（M12.2，2026-12-21 用户拍板**跳转式**：不在本插件
+  复刻安装，复用插件管理自己的安装/启用流程）：missing / disabled / unknown 三种门控弹框的
+  footer 各加一个主按钮，点击关闭弹框并 `pluginNavigation.openBundle('dsh-mnemon')` 跳到插件
+  管理的 bundle 页（已装直达详情=启用开关所在，未装宿主回落安装列表，其 Discover 页即插件市场
+  安装入口——市场的 install 走的就是管理页的 installBundle 全家桶：检查/进度/构建审批/装后同步，
+  本插件零安装调用）。`pluginNavigation` 是插件管理页 `ctx.reflect.provide` 的**客户端服务**
+  （接点 S16），本模块用 `ctx.get('pluginNavigation')` 惰性探测、**不进 inject 声明**——旧宿主
+  没有该服务时按钮整段缺席（如实降级，绝不渲染点了没反应的死控件）。回归：tests/panelform.test.js
+  新增 2 例（点击=openBundle('dsh-mnemon')+关弹框+零写入；无服务=无 footer）。
+- collectorEnabled 面板开启门控（M12.1，2026-12-21 用户「运维行的缓存采集开关，要开启需要
+  wikiSink=mnemon；还要检测 dsh-mnemon 插件——没有安装就弹框提示先安装」）：面板 OpsBar 打开采集开关前，
+  经 `remote.pluginInventory.list()` 实查 Loader 插件清单（接点 S15，与插件管理页同源）——
+  `dsh-mnemon` 条目缺失 → 弹框「需要 dsh-mnemon 插件」提示先到插件管理安装；已装未启用 → 提示启用；
+  清单不可查（无 remote/无命名空间/list 抛错）→ 如实弹「无法确认」，三种拒绝路径都**不写入任何配置**
+  （fail loud 红线 2：面板绝不伪装检测通过）。关闭方向不依赖插件，直写不探测。探测在途开关置灰
+  （probing），防连点。package.json `dsh.client.inject` 新增 `@deepseek-ai/dsh-api-remotes`；
+  模块 inject 声明 `'remote'`（顶层服务），pluginInventory 子命名空间保持**惰性读**——旧宿主无该
+  gateway 时面板照常渲染，只是开启会被「无法确认」挡下，不会整个面板失联。回归：
+  tests/panelform.test.js「M12.1 collector-on plugin gate」6 例（ready 放行 / 未装 / 停用 /
+  无命名空间 / list 抛错 / 关闭直写 / 在途置灰 / 路径安装）。README 运维行段同步。
+
 - collectorEnabled 随包默认关闭（2026-12-21 用户「collectorEnabled 随包默认关闭」）：`cordis.patch.yml`
   由 `process.env.DSH_EXPERTS_COLLECTOR !== '0'`（随包默认开、`=0` 回滚）改为 `=== '1'`——随包默认关，
   与 schema 默认 `false` 对齐；开启通道为环境变量 `DSH_EXPERTS_COLLECTOR=1` 或面板运维行活键（M12）。

@@ -56,7 +56,7 @@ window.__ModuleLoader__.load({
     // (seam S12); icons inherit currentColor from the ui-theme sprite.
     const {
       Menu, IconAgentsOutlineMedium, IconChevronDownOutlineRegular,
-      Button, Switch, Input, Modal,
+      Button, Switch, Input, Modal, IconCloseOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives/client')
 
     const NS = 'dsh-experts'
@@ -91,6 +91,12 @@ window.__ModuleLoader__.load({
       'ops.collector': '知识库缓存采集（kb-digest）',
       'ops.collectorOn': '开启后：专家调用结束由负责人惰性派遣 collector 子会话，把知识库摘要缓存进 kb-digest 空间，后续调用先读缓存；关闭则一切直查源知识库',
       'ops.collectorNeedsSink': '需 wikiSink=mnemon（缓存写入依赖记忆空间）后才可开启',
+      'ops.gateTitle': '需要 dsh-mnemon 插件',
+      'ops.gateMissing': '知识库缓存采集要把摘要写入 dsh-mnemon 的记忆空间，但当前环境未安装 dsh-mnemon 插件。请先在「插件管理」安装 dsh-mnemon，再开启本开关；本次未写入任何配置。',
+      'ops.gateDisabled': 'dsh-mnemon 插件已安装，但在当前环境中未启用。请先在「插件管理」启用 dsh-mnemon，再开启本开关；本次未写入任何配置。',
+      'ops.gateUnknown': '无法查询插件清单（remote.pluginInventory 不可用），不能确认 dsh-mnemon 是否已安装并启用。为避免写入引擎必然拒绝的配置，本次未开启；请在「插件管理」确认 dsh-mnemon 后重试。',
+      'ops.gateClose': '知道了',
+      'ops.gateGo': '前往插件管理',
       'panel.viewTeam': '查看所属团队',
       'panel.workflow': '工作流',
       'panel.source': '来源',
@@ -188,6 +194,12 @@ window.__ModuleLoader__.load({
       'ops.collector': 'KB cache collector (kb-digest)',
       'ops.collectorOn': 'When on: after an expert call the director lazily dispatches a collector sub-session that caches knowledge-base summaries into the kb-digest space; later calls read the cache first. When off, every query goes to the source library',
       'ops.collectorNeedsSink': 'Requires wikiSink=mnemon (the cache writes through the memory-space sink)',
+      'ops.gateTitle': 'dsh-mnemon plugin required',
+      'ops.gateMissing': 'The KB collector caches summaries into the dsh-mnemon memory spaces, but the dsh-mnemon plugin is not installed here. Install dsh-mnemon in the Plugin Manager first, then turn this switch on — no configuration was written.',
+      'ops.gateDisabled': 'The dsh-mnemon plugin is installed but not enabled in this environment. Enable dsh-mnemon in the Plugin Manager first, then turn this switch on — no configuration was written.',
+      'ops.gateUnknown': 'The plugin inventory could not be queried (remote.pluginInventory unavailable), so dsh-mnemon cannot be confirmed installed and enabled. The switch stayed off to avoid a write the engine would reject — verify dsh-mnemon in the Plugin Manager and retry.',
+      'ops.gateClose': 'Got it',
+      'ops.gateGo': 'Open Plugin Manager',
       'panel.viewTeam': 'View team',
       'panel.workflow': 'workflow',
       'panel.source': 'source',
@@ -260,6 +272,16 @@ window.__ModuleLoader__.load({
 
     // Live-bound translate; replaced by ctx.locale.bind(NS) in apply().
     let t = (key) => ZH[key] ?? key
+    // npm identity of the memory-space plugin the collector writes through
+    // (verified on this machine: ~/.dsh/profiles/desktop/node_modules/dsh-mnemon).
+    const MNEMON_PLUGIN_ID = 'dsh-mnemon'
+    // M12 plugin-gate probe; replaced in apply() with the ctx-bound version.
+    let probeMnemonPlugin = async () => 'unknown'
+    // M12.2 jump entry (2026-12-21 user ruling: navigate, never re-install):
+    // bound in apply() only when the host provides the pluginNavigation
+    // service; stays null otherwise and the gate modal renders without the
+    // button — an honest degrade, never a dead control.
+    let openMnemonPage = null
 
     /** t() with {placeholder} interpolation. */
     function tfmt(key, vars) {
@@ -575,6 +597,12 @@ window.__ModuleLoader__.load({
       // card inside the root padding box per the host sizing contract.
       '.dsh-experts-modal{width:min(920px,100%);max-height:100%}',
       '.dsh-experts-modal-body{max-height:74vh;overflow:auto;min-height:0}',
+      // M12.2 headless detail dialog: the host close button (28px rounded
+      // square, transparent, secondary label, hover bg) mirrored exactly from
+      // Modal.module.css .UClBqW_close — headless mode drops the host chrome,
+      // the owner draws its own (asar evidence 2026-12-21).
+      '.dsh-experts-modal-close{border-radius:var(--dsw-radius-sm);cursor:pointer;width:28px;height:28px;color:var(--dsw-alias-label-secondary);background:0 0;border:none;justify-content:center;align-items:center;padding:0;flex:none;display:inline-flex}',
+      '@media (hover:hover){.dsh-experts-modal-close:hover{background:var(--dsw-alias-interactive-bg-hover)}}',
     ].join('\n')
 
     // ---------- glyphs ----------
@@ -743,8 +771,11 @@ window.__ModuleLoader__.load({
      *  after a write the form subscription refetches and the switch follows.
      *  Gated on wikiSink=mnemon: the engine would fail loud at compose time
      *  (config.js liveCollectorEnabled), but the panel never offers a write it
-     *  knows the engine will reject (宪法红线 2 surfaces as a clear tooltip). */
-    function OpsBar({ writable, busy, collectorOn, sinkReady, onToggle }) {
+     *  knows the engine will reject (宪法红线 2 surfaces as a clear tooltip).
+     *  M12.1 (2026-12-21): turning it on additionally probes the plugin
+     *  inventory — a missing/disabled dsh-mnemon opens the gate modal instead
+     *  of writing, and `probing` keeps the switch from double-firing mid-probe. */
+    function OpsBar({ writable, busy, collectorOn, sinkReady, probing, onToggle }) {
       // Read-only deployments show no write affordances anywhere (same rule as
       // the row switches); the readonly notice line covers the why.
       if (!writable) return null
@@ -760,7 +791,7 @@ window.__ModuleLoader__.load({
           },
           label: t('ops.collector'),
           title: sinkReady ? t('ops.collectorOn') : t('ops.collectorNeedsSink'),
-          disabled: busy === true || !sinkReady,
+          disabled: busy === true || !sinkReady || probing === true,
         }),
         h('span', { style: { ...MUTED, fontSize: 12 } },
           sinkReady ? t('ops.collectorOn') : t('ops.collectorNeedsSink')),
@@ -1444,6 +1475,37 @@ window.__ModuleLoader__.load({
       return { matched: teamHit || expertHits.length > 0, expertNames: expertHits.map((expert) => expert.name) }
     }
 
+    /** M12 plugin-gate modal (2026-12-21): explains why turning the collector
+     *  on was refused — kind is the probe verdict ('missing' | 'disabled' |
+     *  'unknown'). Nothing was written; the panel stays as the user found it. */
+    function renderCollectorGateModal(kind, opts) {
+      const body = kind === 'disabled' ? t('ops.gateDisabled')
+        : kind === 'unknown' ? t('ops.gateUnknown')
+          : t('ops.gateMissing')
+      return h(Modal, {
+        open: true,
+        onClose: opts.onClose,
+        title: t('ops.gateTitle'),
+        description: body,
+        closeLabel: t('ops.gateClose'),
+        className: 'dsh-experts-modal',
+        // M12.2: one generic jump button for all three states — openBundle
+        // lands on the bundle detail when installed (enable switch there) and
+        // falls back to the plugin list otherwise, whose Discover tab is the
+        // market install entry (same host flow, never a copy of it). Close
+        // first so no stale overlay survives the panel switch.
+        footer: openMnemonPage === null ? null
+          : h('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
+            h(Button, {
+              variant: 'primary',
+              onClick: () => {
+                opts.onClose()
+                openMnemonPage()
+              },
+            }, t('ops.gateGo'))),
+      })
+    }
+
     // ---------- root ----------
     function ExpertsPanel({ form } = {}) {
       const [state, setState] = useState({ phase: 'loading' })
@@ -1452,6 +1514,8 @@ window.__ModuleLoader__.load({
       const [tab, setTab] = useState('experts')
       const [statusFilter, setStatusFilter] = useState('all')
       const [statusOpen, setStatusOpen] = useState(false)
+      const [collectorGate, setCollectorGate] = useState(null)
+      const [probingCollector, setProbingCollector] = useState(false)
       const [formTick, setFormTick] = useState(0)
       const [selectedTeamId, setSelectedTeamId] = useState(null)
       const [editDraft, setEditDraft] = useState(null)
@@ -1567,7 +1631,25 @@ window.__ModuleLoader__.load({
       }
 
       async function toggleCollector(nextEnabled) {
-        await writeField('collectorEnabled', nextEnabled === true)
+        if (nextEnabled !== true) {
+          await writeField('collectorEnabled', false)
+          return
+        }
+        // Turning the collector on is refused — loudly, with the exact next
+        // step — unless the Loader inventory shows dsh-mnemon installed and
+        // enabled (seam S15). Turning it off never needs the plugin.
+        setProbingCollector(true)
+        let verdict = 'unknown'
+        try {
+          verdict = await probeMnemonPlugin()
+        } finally {
+          setProbingCollector(false)
+        }
+        if (verdict === 'ready') {
+          await writeField('collectorEnabled', true)
+          return
+        }
+        setCollectorGate(verdict)
       }
 
       function openEdit(team) {
@@ -1763,6 +1845,7 @@ window.__ModuleLoader__.load({
             writable, busy,
             collectorOn: snapshot?.value?.collectorEnabled === true,
             sinkReady: snapshot?.value?.wikiSink === 'mnemon',
+            probing: probingCollector,
             onToggle: (next) => { void toggleCollector(next) },
           }),
           FilterRow({
@@ -1824,6 +1907,9 @@ window.__ModuleLoader__.load({
             onCancel: () => { setExpertDraft(null); setExpertError(null) },
             saving: busy,
           })
+          : null,
+        collectorGate !== null
+          ? renderCollectorGateModal(collectorGate, { onClose: () => setCollectorGate(null) })
           : null,
       )
     }
@@ -2341,7 +2427,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'inputTriggers', 'configForms'],
+      inject: ['slots', 'locale', 'inputTriggers', 'configForms', 'remote'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), 'dsh-experts: dictionaries')
         t = ctx.locale.bind(NS)
@@ -2352,6 +2438,39 @@ window.__ModuleLoader__.load({
         const settingsForm = ctx.configForms !== null && ctx.configForms !== undefined
           && typeof ctx.configForms.get === 'function'
           ? ctx.configForms.get(NS)
+          : null
+        // M12 plugin gate (2026-12-21, seam S15): live Loader-entry snapshot via
+        // the remote.pluginInventory namespace — the same source the plugin
+        // manager page reads. The namespace is read lazily (NOT declared as a
+        // path inject) so hosts that carry `remote` but no inventory gateway
+        // keep rendering the panel; a refused collector-on then honestly says
+        // "cannot verify" instead of pretending (fail loud, never silent).
+        probeMnemonPlugin = async () => {
+          const inventory = ctx.remote === null || ctx.remote === undefined
+            ? undefined
+            : ctx.remote.pluginInventory
+          if (inventory === null || inventory === undefined || typeof inventory.list !== 'function') return 'unknown'
+          let snap
+          try {
+            snap = await inventory.list()
+          } catch {
+            return 'unknown'
+          }
+          if (!Array.isArray(snap?.entries)) return 'unknown'
+          const hit = snap.entries.find((entry) => typeof entry?.moduleName === 'string'
+            && (entry.moduleName === MNEMON_PLUGIN_ID || entry.moduleName.endsWith(`/${MNEMON_PLUGIN_ID}`)))
+          if (hit === undefined) return 'missing'
+          return hit.enabled === true ? 'ready' : 'disabled'
+        }
+        // M12.2: optional service probe via ctx.get — pluginNavigation ships
+        // with the host's Plugin Manager client module (seam ledger S16), but
+        // declaring it in `inject` would block this module's wiring on hosts
+        // that lack it. Absent service ⇒ openMnemonPage stays null ⇒ no jump
+        // button. Never guess the shape: openBundle is verified before bind.
+        const pluginNav = ctx.get('pluginNavigation')
+        openMnemonPage = pluginNav !== null && pluginNav !== undefined
+          && typeof pluginNav.openBundle === 'function'
+          ? () => { pluginNav.openBundle(MNEMON_PLUGIN_ID) }
           : null
         // Sidebar entry id and main panel key are both `dsh-experts`, matching
         // the panellist→main addressing convention. `locale: NS` keeps the

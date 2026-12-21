@@ -188,7 +188,7 @@ async function loadButton({ translate } = {}) {
     if (name === PRIMITIVES_ID) return primitivesStub
     throw new Error(`unexpected require: ${name}`)
   })
-  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms'])
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms', 'remote'])
 
   const registrations = []
   const injectOffs = []
@@ -220,6 +220,7 @@ async function loadButton({ translate } = {}) {
     },
     get(name) {
       if (name === 'inputTriggers') return { registerSource: () => () => {} }
+      if (name === 'pluginNavigation') return undefined
       throw new Error(`unexpected ctx.get: ${name}`)
     },
   }

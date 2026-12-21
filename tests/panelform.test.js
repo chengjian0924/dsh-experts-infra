@@ -190,11 +190,36 @@ function fakeForm({ value, result = true, fail = null, status = 'ready', writabl
 }
 
 /**
+ * Fake `remote.pluginInventory` namespace (M12.1, seam S15). `entries` is the
+ * Loader snapshot the gate reads (PluginInventoryEntry grammar: entryId /
+ * moduleName / enabled / fiberPhase); `fail` makes list() reject; `hang` keeps
+ * the probe pending so the in-flight-disabled assertion can see it.
+ */
+function fakeInventory({ entries = [], fail = null, hang = false } = {}) {
+  const calls = []
+  return {
+    calls,
+    remote: {
+      pluginInventory: {
+        list: () => {
+          calls.push(1)
+          if (hang) return new Promise(() => {})
+          if (fail !== null) return Promise.reject(fail)
+          return Promise.resolve({ entries })
+        },
+      },
+    },
+  }
+}
+
+/**
  * Fresh module instance with a fake host context. `configForms` is the
  * property the panel's apply() reads (seam S13: service delivered via
- * dsh.client.inject, not via ctx.get).
+ * dsh.client.inject, not via ctx.get). `remote` (M12.1, seam S15) is the
+ * host remote facade carrying the pluginInventory namespace the collector
+ * gate probes; absent → the gate must surface "cannot verify", never pass.
  */
-async function loadPanel({ configForms, translate } = {}) {
+async function loadPanel({ configForms, translate, remote, pluginNav } = {}) {
   const { ReactShim, render } = createReact()
   capturedEntry = null
   const requireNames = []
@@ -209,7 +234,7 @@ async function loadPanel({ configForms, translate } = {}) {
     if (name === PRIMITIVES_ID) return primitivesStub
     throw new Error(`unexpected require: ${name}`)
   })
-  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms'])
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms', 'remote'])
 
   const registrations = []
   const configFormsCalls = []
@@ -238,6 +263,7 @@ async function loadPanel({ configForms, translate } = {}) {
     },
     get(name) {
       if (name === 'inputTriggers') return { registerSource: () => () => {} }
+      if (name === 'pluginNavigation') return pluginNav
       throw new Error(`unexpected ctx.get: ${name}`)
     },
     configForms: configForms === undefined ? undefined : {
@@ -246,6 +272,7 @@ async function loadPanel({ configForms, translate } = {}) {
         return configForms
       },
     },
+    ...(remote === undefined ? {} : { remote }),
   }
   // Cordis client-runtime semantics: reading a service property the module
   // did not declare in `inject` throws `cannot get property "X" without
@@ -291,6 +318,9 @@ const BASE_VALUE = {
   disabledExperts: ['legacy-team/lead'],
   teamEdits: [{ team: 'legacy-team', description: '改过的描述' }],
 }
+
+/** The inventory answer that lets collector-on through. */
+const MNEMON_READY = [{ entryId: 'm', moduleName: 'dsh-mnemon', enabled: true, fiberPhase: 'active' }]
 
 function basePayload() {
   return {
@@ -338,10 +368,12 @@ function basePayload() {
  * (M9 keeps old assertions on the teams view; new tests pass 'experts').
  * Returns tree + helpers.
  */
-async function readyPanel(t, { form, payload, translate, tab = 'teams' } = {}) {
+async function readyPanel(t, { form, payload, translate, tab = 'teams', remote, pluginNav } = {}) {
   const harness = await loadPanel({
     configForms: form === null ? undefined : (form ?? fakeForm({ value: BASE_VALUE }).form),
     translate,
+    remote,
+    pluginNav,
   })
   const calls = stubFetch(t, payload ?? basePayload())
   const props = harness.entry.options.inject()
@@ -589,7 +621,8 @@ test('M9 experts tab: toggling coder off appends the qualified disabledExperts k
 
 test('M12 ops bar: collector switch reads snapshot and writes collectorEnabled (mnemon sink)', async (t) => {
   const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
-  const panel = await readyPanel(t, { form: fake.form })
+  const inv = fakeInventory({ entries: MNEMON_READY })
+  const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
   const sw = switches(panel.tree).find((n) => n.props.label === 'ops.collector')
   assert.ok(sw, 'ops.collector switch missing')
   assert.equal(sw.props.checked, false)
@@ -598,6 +631,8 @@ test('M12 ops bar: collector switch reads snapshot and writes collectorEnabled (
   await tick()
   assert.deepEqual(fake.sets.map((s) => s.field), ['collectorEnabled'])
   assert.equal(fake.sets[0].next, true)
+  assert.equal(inv.calls.length, 1, 'M12.1: collector-on must consult the plugin inventory first')
+  assert.equal(modals(panel.tree).length, 0, 'an installed+enabled dsh-mnemon must not open the gate modal')
   const texts = collectTexts(panel.tree).join('\n')
   assert.ok(texts.includes('ops.collectorOn'))
 })
@@ -612,6 +647,123 @@ test('M12 ops bar: collector switch disabled and gated with a reason when sink i
   sw.props.onChange(true)
   await tick()
   assert.deepEqual(fake.sets, [], 'no write may escape a gated switch')
+})
+
+// ---------- M12.1 collector-on plugin gate (seam S15: remote.pluginInventory) ----------
+
+test('M12.1 gate: path-installed dsh-mnemon counts as installed', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const inv = fakeInventory({ entries: [{ entryId: 'p', moduleName: '/Users/dev/repos/dsh-mnemon', enabled: true }] })
+  const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
+  switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
+  await tick()
+  assert.deepEqual(fake.sets.map((s) => s.next), [true], 'the endsWith match lets local installs through')
+})
+
+test('M12.1 gate: missing dsh-mnemon opens the install modal and writes nothing', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const inv = fakeInventory({ entries: [{ entryId: 'c', moduleName: 'dsh-context', enabled: true }] })
+  const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
+  switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
+  await tick()
+  assert.deepEqual(fake.sets, [], 'a refused collector-on writes nothing')
+  const modal = modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle')
+  assert.ok(modal, 'gate modal missing')
+  assert.equal(modal.props.description, 'ops.gateMissing')
+  assert.equal(modal.props.closeLabel, 'ops.gateClose')
+  modal.props.onClose()
+  assert.equal(modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle'), undefined, 'close clears the gate')
+})
+
+test('M12.1 gate: installed-but-disabled dsh-mnemon asks to enable it', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const inv = fakeInventory({ entries: [{ entryId: 'm', moduleName: 'dsh-mnemon', enabled: false }] })
+  const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
+  switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
+  await tick()
+  assert.deepEqual(fake.sets, [], 'a disabled plugin is not a pass')
+  const modal = modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle')
+  assert.ok(modal, 'gate modal missing')
+  assert.equal(modal.props.description, 'ops.gateDisabled')
+})
+
+test('M12.1 gate: absent remote namespace surfaces as unknown, never as ready', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const panel = await readyPanel(t, { form: fake.form })
+  switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
+  await tick()
+  assert.deepEqual(fake.sets, [], 'cannot verify → cannot write')
+  const modal = modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle')
+  assert.ok(modal, 'gate modal missing')
+  assert.equal(modal.props.description, 'ops.gateUnknown')
+})
+
+test('M12.1 gate: a rejecting inventory list is unknown, not missing', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const inv = fakeInventory({ fail: new Error('rpc down') })
+  const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
+  switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
+  await tick()
+  assert.deepEqual(fake.sets, [], 'an RPC failure must not be laundered into a verdict')
+  const modal = modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle')
+  assert.ok(modal, 'gate modal missing')
+  assert.equal(modal.props.description, 'ops.gateUnknown')
+})
+
+test('M12.1 gate: turning the collector off writes directly without probing', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: true } })
+  const inv = fakeInventory({ entries: [] })
+  const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
+  switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(false)
+  await tick()
+  assert.deepEqual(fake.sets.map((s) => s.next), [false])
+  assert.equal(inv.calls.length, 0, 'the off direction never needs the plugin')
+})
+
+test('M12.1 gate: the switch stays disabled while the probe is in flight', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const inv = fakeInventory({ hang: true })
+  const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
+  const sw = switches(panel.tree).find((n) => n.props.label === 'ops.collector')
+  sw.props.onChange(true)
+  const busyTree = panel.tree
+  const busySw = switches(busyTree).find((n) => n.props.label === 'ops.collector')
+  assert.equal(busySw.props.disabled, true, 'an in-flight probe must grey the switch (no double-fire)')
+  assert.deepEqual(fake.sets, [], 'nothing written before the probe answers')
+})
+
+test('M12.2 gate: the go button jumps to the plugin page, closes the modal, writes nothing', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const inv = fakeInventory({ entries: [] })
+  const opened = []
+  const panel = await readyPanel(t, {
+    form: fake.form,
+    remote: inv.remote,
+    pluginNav: { openBundle: (name) => opened.push(name) },
+  })
+  switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
+  await tick()
+  const modal = modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle')
+  assert.ok(modal, 'gate modal missing')
+  const go = findNodes(modal.props.footer, (n) => n.type === ButtonStub)[0]
+  assert.ok(go, 'gate modal missing its jump button')
+  assert.deepEqual(collectTexts(go), ['ops.gateGo'])
+  go.props.onClick()
+  assert.deepEqual(opened, ['dsh-mnemon'], 'the jump is openBundle(dsh-mnemon), nothing else')
+  assert.deepEqual(fake.sets, [], 'jumping is navigating, never writing')
+  assert.equal(modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle'), undefined, 'the modal closes on jump')
+})
+
+test('M12.2 gate: no pluginNavigation service → no jump button, never a dead control', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const inv = fakeInventory({ entries: [] })
+  const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
+  switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
+  await tick()
+  const modal = modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle')
+  assert.ok(modal, 'gate modal missing')
+  assert.ok(modal.props.footer === null || modal.props.footer === undefined, 'absent service must drop the footer entirely')
+  assert.equal(modal.props.closeLabel, 'ops.gateClose', 'the plain-close path still works')
 })
 
 test('M9 experts tab: disabled expert renders its persona title (card travels in payload)', async (t) => {
@@ -1061,12 +1213,21 @@ test('an expert id outside the qualified-key grammar is refused without a write'
 test('package.json wires the settings service into dsh.client.inject', () => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   assert.deepEqual(manifest.dsh.client.inject, [
+    '@deepseek-ai/dsh-api-remotes',
     '@deepseek-ai/dsh-client-locale',
     '@deepseek-ai/dsh-client-ui-input-trigger',
     SETTINGS_ID,
   ])
   // Primitives stay the only factory externals.
   assert.deepEqual(manifest.dsh.client.external, [PRIMITIVES_ID])
+})
+
+test('dsh-mnemon gate fixtures ride the verified entry grammar (S15)', () => {
+  // PluginInventoryEntry: { entryId, moduleName, enabled, fiberPhase } — the
+  // fake inventory in this file and the panel probe must agree on it.
+  const probeSource = readFileSync(MODULE_PATH, 'utf8')
+  assert.ok(probeSource.includes("const MNEMON_PLUGIN_ID = 'dsh-mnemon'"), 'the gate names the verified npm id')
+  assert.ok(probeSource.includes('.endsWith(`/${MNEMON_PLUGIN_ID}`)'), 'path-installed entries match too')
 })
 
 test('client module declares every ctx service it touches', () => {

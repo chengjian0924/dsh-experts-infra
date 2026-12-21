@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- 修复：面板 kb-digest 采集开关在真实宿主上恒灰（M12.1 门控读错源，2026-12-21 用户
+  「这个开关一直都是灰色的，无法开启」）。根因是宿主 settings 快照的 `value` 经
+  `volatileForm` + `projectForm` 双投影（dsh-settings asar 实码，JSDoc 原文 "Project
+  only schema-declared fields, excluding ordinary configuration"）——**只有 volatile 键
+  会进快照**，静态的 `wikiSink` 永远不在 `snapshot.value` 里，而 OpsBar 的
+  `sinkReady` 恰好用 `snapshot?.value?.wikiSink === 'mnemon'` 门控，故恒 false。测试
+  之所以全绿：panelform 假形直接把 wikiSink 塞进快照值，构造了宿主从不发送的形状。
+  修复走「服务端回显有效配置」：`src/web.js` serializeTeams 顶层新增
+  `wikiSink: resolved.wikiSink`（引擎 resolved 是唯一权威，config.js liveCollectorEnabled
+  侧复检不变），client.js 改 `sinkReady: data.wikiSink === 'mnemon'`——载荷缺键按未
+  就绪处理（fail-closed，旧服务端不误开）。`collectorOn` 仍读快照（collectorEnabled 是
+  volatile 活键，写回反馈通道本来就对）。回归防线双向前移：basePayload 携
+  wikiSink=mnemon、假形快照恢复宿主形状（仅四 volatile 键），新增「M12 sink gate reads
+  the payload, never the snapshot」——宿主形快照+载荷 mnemon 必须可写，快照谎报而
+  载荷缺键必须仍置灰。台账/文档同步：CLAUDE.md S13 行 + docs/seams.md §16 新小节 +
+  README 运维行措辞。web 路由载荷形状是插件自家契约（client 与 tests 同仓），加键
+  无兼容负担；mention-menu 载荷不动。
 - CI 新增 `package` job 产离线包（2026-12-21 用户「能用 github 构建 npm 包么」）：零依赖插件的「构建」即
   `npm pack`，故 `needs: test` 后跑 smoke + pack，产 `dsh-experts-<ver>.tgz` + `.sha256`——每次 master push
   挂 Actions artifact（`bundle`，保留 90 天），打 `v*` tag 额外挂到 GitHub Release 资产（`gh release

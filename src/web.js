@@ -11,16 +11,22 @@
  * Route contract (both routes: GET/HEAD only, 405 otherwise with an Allow
  * header, 400 on any query string, 500 {"error":{code,message}} failing loud
  * with the engine's precise path — 宪法红线 2):
- *   GET  /api/dsh-experts/teams
- *     200 {"provider", "teams":[{skillName, team, displayName?, description,
- *          whenToUse?, workflow, coordinator, source, rank, experts:[{id, role,
- *          modelHint?, card}], disabledExperts?:[{id, role, modelHint?, card}],
- *          escalations:[{from,to,when,priority}],
- *          reportLanguage, knowledge:{mcp:{server}}?, teamProse?}]} —
- *          `complete:false` is appended when an abort raced the scan
- *          (SkillCandidate observation semantics). M7-1b detail fields
- *          (escalations/reportLanguage/knowledge/teamProse) mirror the
- *          manifest exactly; teamProse is bounded by MAX_TEAM_PROSE_BYTES.
+  *   GET  /api/dsh-experts/teams
+  *     200 {"provider", "wikiSink", "teams":[{skillName, team, displayName?,
+  *          description,
+  *          whenToUse?, workflow, coordinator, source, rank, experts:[{id, role,
+  *          modelHint?, card}], disabledExperts?:[{id, role, modelHint?, card}],
+  *          escalations:[{from,to,when,priority}],
+  *          reportLanguage, knowledge:{mcp:{server}}?, teamProse?}]} —
+  *          `complete:false` is appended when an abort raced the scan
+  *          (SkillCandidate observation semantics). M7-1b detail fields
+  *          (escalations/reportLanguage/knowledge/teamProse) mirror the
+  *          manifest exactly; teamProse is bounded by MAX_TEAM_PROSE_BYTES.
+  *          `wikiSink` is the engine's effective config value: the settings
+  *          form snapshot only projects volatile fields (host
+  *          volatileForm/projectForm — docs/seams.md S13), so the panel must
+  *          read this key, never a snapshot copy, to gate the collector
+  *          switch (M12.1 sink precondition, wikiSink=mnemon).
  *   GET  /api/dsh-experts/mention-menu
  *     200 {"provider", "teams":[{name, label?, displayName?, description, search}],
  *          "lexicon":[term, …]} — the composer '@' dropdown payload (P3).
@@ -248,6 +254,11 @@ function serializeTeams(resolved, candidates, complete) {
   return {
     provider: resolved.providerName,
     teams,
+    // Sink gate source of truth (M12.1): the effective config, echoed so the
+    // panel can grey the collector switch on wikiSink !== 'mnemon'. The
+    // settings snapshot cannot carry this key — non-volatile fields are
+    // stripped by the host's volatileForm projection.
+    wikiSink: resolved.wikiSink,
     // Host diagnostics (M8): why live settings forms are or are not
     // available — the schemastery probe from src/schema.js, so a host where
     // `Config` resolved to undefined says so precisely on the payload.

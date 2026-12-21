@@ -837,9 +837,15 @@ window.__ModuleLoader__.load({
     /** M12 ops row: the kb-digest collector master switch (live volatile key,
      *  src/schema.js Config). Read value comes from the settings snapshot —
      *  after a write the form subscription refetches and the switch follows.
-     *  Gated on wikiSink=mnemon: the engine would fail loud at compose time
-     *  (config.js liveCollectorEnabled), but the panel never offers a write it
-     *  knows the engine will reject (宪法红线 2 surfaces as a clear tooltip).
+     *  Gated on wikiSink=mnemon, read from the TEAMS PAYLOAD, never the
+     *  snapshot: the host projects only volatile fields into a settings-form
+     *  snapshot (volatileForm/projectForm, seam S13), so snapshot.value.wikiSink
+     *  is structurally undefined and the switch would stay grey forever — the
+     *  server echoes its effective config as `wikiSink` instead (src/web.js).
+     *  A payload without the key (old server) fails closed: not ready. The
+     *  engine would fail loud at compose time (config.js liveCollectorEnabled)
+     *  anyway, but the panel never offers a write it knows the engine will
+     *  reject (宪法红线 2 surfaces as a clear tooltip).
      *  M12.1 (2026-12-21): turning it on additionally probes the plugin
      *  inventory — a missing/disabled dsh-mnemon opens the gate modal instead
      *  of writing, and `probing` keeps the switch from double-firing mid-probe. */
@@ -1925,7 +1931,7 @@ window.__ModuleLoader__.load({
           OpsBar({
             writable, busy,
             collectorOn: snapshot?.value?.collectorEnabled === true,
-            sinkReady: snapshot?.value?.wikiSink === 'mnemon',
+            sinkReady: data.wikiSink === 'mnemon',
             probing: probingCollector,
             onToggle: (next) => { void toggleCollector(next) },
           }),

@@ -563,6 +563,23 @@ liveCollectorEnabled 里复检 wikiSink=mnemon 前置——启动后晚开也 fa
   ELECTRON_RUN_AS_NODE 实机验证）、`.cjs` 仅对无 mjs 构建的宿主兜底；
   ESM import 与宿主共享模块图，加载器等待在途依赖完成，无桥竞态。
 
+**快照 value 只是 volatile 投影（2026-12-21 采集开关恒灰事故根因）**
+
+- describe() 的 `value = projectForm(volatileForm(schema), plainConfig(effectiveConfig))`
+  （dsh-settings/lib/index.js asar 实码）。`volatileForm` 递归只保留最近祖先带
+  `.volatile()` 的字段；`projectForm` JSDoc 原文 "Project only schema-declared
+  fields, excluding ordinary configuration"。**结论：settings 表单快照里永远只会
+  出现 volatile 键**——静态配置键（如 `wikiSink`）不可能出现在
+  `snapshot.value`，拿快照门控静态键在真实宿主上恒为 false。M12 首版
+  `sinkReady: snapshot?.value?.wikiSink === 'mnemon'` 因此让运维行开关恒灰
+  （测试假形把 wikiSink 塞进快照值，掩盖了缺陷——假形必须按宿主投影语义构造）。
+- 面板若要门控静态配置：由插件自己的 web 路由载荷回显引擎有效值。本插件
+  `serializeTeams` 顶层新增 `wikiSink: resolved.wikiSink`（src/web.js），面板
+  `sinkReady: data.wikiSink === 'mnemon'`（client.js），载荷缺键按未就绪处理
+  （fail-closed）。回归防线：tests/panelform.test.js「M12 sink gate reads the
+  payload, never the snapshot」——宿主形快照（仅四 volatile 键）+ 载荷 mnemon
+  必须可写；快照谎报 wikiSink 而载荷缺键必须仍置灰。
+
 **引擎侧活状态读取（红线 1 的「不猜 API」边界）**
 
 - 插件进程内 `ctx.inject(['settings'])`（宿主 settings 服务，服务名已验证）

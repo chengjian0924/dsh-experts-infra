@@ -325,6 +325,10 @@ const MNEMON_READY = [{ entryId: 'm', moduleName: 'dsh-mnemon', enabled: true, f
 function basePayload() {
   return {
     complete: true,
+    // M12.1 sink gate reads THIS key (src/web.js echoes resolved.wikiSink);
+    // a settings-form snapshot can never carry it — the host projects only
+    // volatile fields (seam S13), so fixtures must not pretend otherwise.
+    wikiSink: 'mnemon',
     teams: [
       {
         skillName: 'experts-demo-team',
@@ -620,7 +624,7 @@ test('M9 experts tab: toggling coder off appends the qualified disabledExperts k
 })
 
 test('M12 ops bar: collector switch reads snapshot and writes collectorEnabled (mnemon sink)', async (t) => {
-  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
   const inv = fakeInventory({ entries: MNEMON_READY })
   const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
   const sw = switches(panel.tree).find((n) => n.props.label === 'ops.collector')
@@ -638,8 +642,8 @@ test('M12 ops bar: collector switch reads snapshot and writes collectorEnabled (
 })
 
 test('M12 ops bar: collector switch disabled and gated with a reason when sink is not mnemon', async (t) => {
-  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'file' } })
-  const panel = await readyPanel(t, { form: fake.form })
+  const fake = fakeForm({ value: BASE_VALUE })
+  const panel = await readyPanel(t, { form: fake.form, payload: { ...basePayload(), wikiSink: 'file' } })
   const sw = switches(panel.tree).find((n) => n.props.label === 'ops.collector')
   assert.ok(sw, 'ops.collector switch missing')
   assert.equal(sw.props.disabled, true)
@@ -649,10 +653,33 @@ test('M12 ops bar: collector switch disabled and gated with a reason when sink i
   assert.deepEqual(fake.sets, [], 'no write may escape a gated switch')
 })
 
+test('M12 sink gate reads the payload, never the snapshot (host-shape regression)', async (t) => {
+  // The production bug: describe().value is projected through volatileForm,
+  // so a real host snapshot only ever holds the four volatile keys. With the
+  // sink ready on the payload, that host-shaped snapshot must leave the
+  // switch writable.
+  const host = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
+  const inv = fakeInventory({ entries: MNEMON_READY })
+  const panel = await readyPanel(t, { form: host.form, remote: inv.remote })
+  const sw = switches(panel.tree).find((n) => n.props.label === 'ops.collector')
+  assert.ok(sw, 'ops.collector switch missing')
+  assert.equal(sw.props.disabled, false, 'payload wikiSink=mnemon must open the gate without a snapshot key')
+  sw.props.onChange(true)
+  await tick()
+  assert.deepEqual(host.sets.map((s) => s.field), ['collectorEnabled'])
+  // And the reverse: a snapshot that wrongly advertises wikiSink (no real
+  // host sends this shape) must NOT open the gate once the payload stops
+  // declaring it — the payload is the single source, fail-closed.
+  const lying = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const stale = await readyPanel(t, { form: lying.form, remote: inv.remote, payload: { ...basePayload(), wikiSink: undefined } })
+  const sw2 = switches(stale.tree).find((n) => n.props.label === 'ops.collector')
+  assert.equal(sw2.props.disabled, true, 'a payload without wikiSink fails closed even if the snapshot lies')
+})
+
 // ---------- M12.1 collector-on plugin gate (seam S15: remote.pluginInventory) ----------
 
 test('M12.1 gate: path-installed dsh-mnemon counts as installed', async (t) => {
-  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
   const inv = fakeInventory({ entries: [{ entryId: 'p', moduleName: '/Users/dev/repos/dsh-mnemon', enabled: true }] })
   const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
   switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
@@ -661,7 +688,7 @@ test('M12.1 gate: path-installed dsh-mnemon counts as installed', async (t) => {
 })
 
 test('M12.1 gate: missing dsh-mnemon opens the install modal and writes nothing', async (t) => {
-  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
   const inv = fakeInventory({ entries: [{ entryId: 'c', moduleName: 'dsh-context', enabled: true }] })
   const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
   switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
@@ -676,7 +703,7 @@ test('M12.1 gate: missing dsh-mnemon opens the install modal and writes nothing'
 })
 
 test('M12.1 gate: installed-but-disabled dsh-mnemon asks to enable it', async (t) => {
-  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
   const inv = fakeInventory({ entries: [{ entryId: 'm', moduleName: 'dsh-mnemon', enabled: false }] })
   const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
   switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
@@ -688,7 +715,7 @@ test('M12.1 gate: installed-but-disabled dsh-mnemon asks to enable it', async (t
 })
 
 test('M12.1 gate: absent remote namespace surfaces as unknown, never as ready', async (t) => {
-  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
   const panel = await readyPanel(t, { form: fake.form })
   switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
   await tick()
@@ -699,7 +726,7 @@ test('M12.1 gate: absent remote namespace surfaces as unknown, never as ready', 
 })
 
 test('M12.1 gate: a rejecting inventory list is unknown, not missing', async (t) => {
-  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
   const inv = fakeInventory({ fail: new Error('rpc down') })
   const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
   switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
@@ -711,7 +738,7 @@ test('M12.1 gate: a rejecting inventory list is unknown, not missing', async (t)
 })
 
 test('M12.1 gate: turning the collector off writes directly without probing', async (t) => {
-  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: true } })
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: true } })
   const inv = fakeInventory({ entries: [] })
   const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
   switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(false)
@@ -721,7 +748,7 @@ test('M12.1 gate: turning the collector off writes directly without probing', as
 })
 
 test('M12.1 gate: the switch stays disabled while the probe is in flight', async (t) => {
-  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
   const inv = fakeInventory({ hang: true })
   const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
   const sw = switches(panel.tree).find((n) => n.props.label === 'ops.collector')
@@ -733,7 +760,7 @@ test('M12.1 gate: the switch stays disabled while the probe is in flight', async
 })
 
 test('M12.2 gate: the go button jumps to the plugin page, closes the modal, writes nothing', async (t) => {
-  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
   const inv = fakeInventory({ entries: [] })
   const opened = []
   const panel = await readyPanel(t, {
@@ -755,7 +782,7 @@ test('M12.2 gate: the go button jumps to the plugin page, closes the modal, writ
 })
 
 test('M12.2 gate: no pluginNavigation service → no jump button, never a dead control', async (t) => {
-  const fake = fakeForm({ value: { ...BASE_VALUE, wikiSink: 'mnemon', collectorEnabled: false } })
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
   const inv = fakeInventory({ entries: [] })
   const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
   switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)

@@ -98,6 +98,10 @@ test('GET answers the roster JSON with cards and coordinator', async (t) => {
 
   const payload = await bodyOf(response)
   assert.equal(payload.provider, 'dsh-experts')
+  // M12.1 sink gate: the payload is the panel's only source for wikiSink —
+  // a settings snapshot can never carry it (host volatileForm projection).
+  // Default resolved config is the file sink.
+  assert.equal(payload.wikiSink, 'file')
   assert.equal('complete' in payload, false, 'complete is appended only when false')
   // M8 diagnostics: the live-config surface always answers with a boolean
   // `available` and the schemastery probe report (schema.js records one row
@@ -133,6 +137,18 @@ test('GET answers the roster JSON with cards and coordinator', async (t) => {
   assert.equal(team.reportLanguage, 'zh')
   assert.deepEqual(team.knowledge, { mcp: { server: 'demo-kb' } })
   assert.equal(team.teamProse, '# 团队约定\n\n测试团队约定正文。\n')
+})
+
+test('payload echoes the effective wikiSink so the panel gate reads truth', async (t) => {
+  const root = await tempDir()
+  t.after(() => cleanup(root))
+  const { hostCtx, routes } = fakeWebServer()
+  registerTeamsRoute(hostCtx, {
+    resolved: testConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'chat-digest' }),
+    discover: async () => [],
+  })
+  const payload = await bodyOf(await routes[0].resource(request({ method: 'GET' })))
+  assert.equal(payload.wikiSink, 'mnemon')
 })
 
 test('GET omits optional detail keys the manifest did not declare', async (t) => {

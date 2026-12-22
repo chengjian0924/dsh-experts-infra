@@ -696,3 +696,74 @@ liveCollectorEnabled 里复检 wikiSink=mnemon 前置——启动后晚开也 fa
   不删行不动 seq）。注意会话日志是**多帧拼接的 zstd 文件**，Node `zlib.zstdDecompressSync`
   只解第一帧，必须用 zstd CLI。
 - 本会话自身的 seq 53 无法在自己运行时装修：关应用后跑一次 `--apply`。
+
+## 20. S18 接点核查（会话文件沙箱 × dsh-mnemon 记忆工具，2026-12-22 内网事故取证）
+
+**接点**：技能文本可以指挥子会话调用 dsh-mnemon 的记忆写入工具；**不能**依赖子会话的文件工具
+（`bash` / `write` / `edit`）去写宿主 HOME——建 mnemon 库目录、写 `<dshHome>` 下的状态文件都属此类。
+
+**本机实证（dev-box，DSH file policy = workspace-write）**：
+
+1. 沙箱可写根只有会话工作区 + 平台临时区。`printf x > ~/.dsh/.probe2`、
+   `~/.dsh/experts/.probe`、`~/.mnemon/probe3` 三者均 `Operation not permitted`；
+   `$TMPDIR/probe.json` 与工作区 `./.probe` 可写。
+2. 沙箱内的 CLI 同样受限：会话里 `mnemon store create zz-sbx-probe` →
+   `Error: create store: create data dir: mkdir /Users/kong/.mnemon/data/zz-sbx-probe: operation not permitted`
+   （exit 0 的 shell 包装下真实错误在 stderr，脚本须读 stderr）。
+3. 记忆工具**不受**该沙箱约束（对照实验）：subagent 会话内
+   `mnemon_memory_body_create(name:"zz-agent-probe")` → `action:"created",
+   memoryBodyId:"8cc96585-e436-4d95-b60b-6d0f379c02e7"`；随后 `mnemon_remember` →
+   `action:"added"`。落盘目录 `~/.mnemon/data/8cc96585-…/`，`.dsh-memory-bodies.json` 里
+   该条目 `active:true`——与「磁盘扫描登记默认 `active:false`」（面板三道门）是两条不同路径。
+   **工具/面板建的空间 id 与目录名都是 UUID；CLI/脚本建的库目录名是 slug（宿主扫描后以 slug
+   为 id 登记）。两条通道互不可见，配置里的 store slug 只对应 CLI 那条。**
+
+**源码形状（装机版实码，2026-12-22 读）**：
+
+- `dsh-mnemon/lib/index.js:20893` 一带：五个记忆写工具的 execute 同形按
+  `isSubagent(exec.agent)`（`:13020`，判据 `agent?.session.header?.origin === "subagent"`）分流——
+  子会话走 `sourceAction(exec, "memory-spaces", "manage-spaces", …)`（View action，需要 ReadGrant），
+  非子会话走 `coordinator.write(requireAgent(exec), "create-memory-body", …)`。
+- `coordinator.write`（`dsh-mnemon/lib/index.js:13652`）**恒** `delegate()` 起一个 Mnemon 写子代理
+  （工具名单 `EXPLICIT_WRITE_TOOLS` / `AUTONOMOUS_WRITE_TOOLS`，`:12900-12918`；终态工具映射
+  `WRITE_OPERATION_RESULT_TOOL`）。即任何空间写最终都落在某个子会话里执行——「主会话调就行」不成立。
+- `dsh-mnemon-source-memory-spaces/lib/index.js:4383` `mutate`：先查 `service.config.writeEnabled`
+  （否则 `Memory Spaces is configured read-only`），再要求 `request.grant`
+  （否则 `Memory Spaces action has no View ReadGrant`）；`manage-spaces` 只在
+  `providerReady` 时进 offered actions（`:4239`）。
+
+**内网实况（用户 2026-12-22 报障）**：容器化 + `~/.dsh` 只读挂载的部署里，`mnemon_memory_body_create`
+的子代理按 dsh sandbox 策略运行，**不继承** `cua_run_code` 单次申请到的 `danger-full-access`，
+建目录被拒 → 面板报「权限问题」。旧手册（2026-12-18 起）的「无工具则 bash 跑 `mnemon` CLI」回退
+在同一沙箱下必然同样失败，是这次报错的直接来源。
+
+**插件侧结论（已落地，2026-12-22）**：空间预建移出运行期——`scripts/provision-mnemon-space.mjs`
+（终端执行，属宪法允许的 `scripts/` 显式 CLI 例外；引擎仍不建库不注册）；
+`collectorPolicy()` 手册改为只用 `mnemon_remember`/`mnemon_forget` 工具、显式禁止建空间与 bash CLI，
+缺失/未启用/只读上报 `KB_SPACE_MISSING` 收工。同一处设计缺陷的第二个落点（状态文件默认路径）
+同日拍板落地：`DEFAULT_COLLECTOR_STATE_PATH = '.dsh/experts/collector/kb-state.json'`
+（出 `src/paths.js:47`，`src/config.js:227` 取默认、`src/compose.js:258` 渲染进手册）——
+**工作区相对**，DSH 文件工具按子会话工作目录解析相对路径，故天然落在 workspace-write 可写区内。
+代价如实记录：水位线随项目走（换工作目录 = 重新全量初始化），跨项目共享要显式配一个子会话可写的
+绝对路径；只读挂载等工作区也不可写的部署仍走 `KB_STATE_UNWRITABLE` 上报（附完整 JSON，不静默）。
+回归防线：`tests/compose.test.js` 断言手册不含 bash CLI 回退、含两个新错误码、缺配置时渲染相对默认值；
+`tests/config.test.js` 断言默认值不带 `/` 或 `~` 前缀（防回潮）。
+
+**同轮钉死 View 的写侧后果（2026-12-22 顺带取证）**：清理探测空间时 `mnemon_forget` 返回
+`action:"failed"`，summary 原文 `Forget not executed: the target Memory Space "zz-agent-probe"
+was switched on after this turn began, so this turn's View does not read it … re-dispatching
+this same forget in a fresh run/turn should succeed`——印证 README「不自动激活、也不进当前会话」
+那条对**写**同样成立：新建/新启用的空间在开席那一轮之外才可达。部署含义：预建 + 启用后，
+必须**新开一个会话**再触发采集，否则 collector 的 `mnemon_remember` 会被同一个 pinned-Source 拒绝。
+下一轮重发同一条 `mnemon_forget` → `action:"forgotten"`，summary `Soft-deleted insight 2f1d5032-…
+…（Mnemon Native, forget=true, already active）；provider receipt reports status deleted / committed`
+——证明上一轮的拒绝确实是**轮次钉死**，不是空间损坏或权限缺失。
+
+**删库后宿主 registry 里的幽灵条目（2026-12-22 清理时取证）**：`mnemon store remove
+8cc96585-e436-4d95-b60b-6d0f379c02e7 --data-dir /Users/kong/.mnemon` → stdout
+`Removed store "8cc96585-…"`、exit 0，`~/.mnemon/data/` 下该目录**已消失**，但
+`~/.mnemon/data/.dsh-memory-bodies.json` 在随后 15s 内仍列着
+`('8cc96585-…','zz-agent-probe','active=True')`——CLI 剪的是它自己的注册表，
+`.dsh-memory-bodies.json` 是宿主镜像，等宿主下次 rescan 才收敛（面板里可能短暂显示一个
+打不开的空空间；勿手改该文件，那是宿主所有物）。运维含义：删库后要么等 rescan/重启宿主，
+要么先在面板停用再删。

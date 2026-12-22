@@ -224,7 +224,31 @@ describe('M10 collector policy ({{COLLECTOR_POLICY}} + kb read layering)', () =>
     assert.match(body, /\/root\/\.dsh\/experts\/collector\/kb-state\.json/)
     assert.match(body, /skipped 时其 id 是幽灵 id/)
     assert.match(body, /最多处理 15 个文件/)
+    // Sandbox contract (2026-12-22 intranet): a collector sub-session's file
+    // tools run under the host sandbox (workspace-write by default), so the old
+    // "bash mnemon CLI" fallback could only ever fail with EPERM. The handbook
+    // must be tool-only and must forbid agent-side space creation outright.
+    assert.match(body, /mnemon_remember` 显式带 `memoryBodyId/)
+    assert.match(body, /禁止在子会话里新建记忆空间/)
+    assert.match(body, /KB_SPACE_MISSING/)
+    assert.match(body, /KB_STATE_UNWRITABLE/)
+    assert.ok(!/无则 bash 执行/.test(body), 'handbook must not route the collector to the CLI fallback')
     assert.ok(!body.includes('schedule_create')) // plan C must never leak into bodies
+  })
+
+  it('keeps the default collector state path inside the sandbox-writable workspace', async () => {
+    // 2026-12-22（内网权限事故）：状态文件写不进去 = 水位线与自限流形同虚设，
+    // 所以默认值本身必须落在子会话可写区，手册文本还要讲清相对语义与降级码。
+    const manifest = await bundledNjcbTeamManifest()
+    const template = await readWorkflowTemplate('advice')
+    const { collectorStatePath, ...withoutPath } = collectorOpts
+    assert.ok(collectorStatePath) // 上一条用例用显式绝对路径证明配置项原样渲染
+    const body = composeTeamSkill(manifest, template, withoutPath)
+    assert.match(body, /`\.dsh\/experts\/collector\/kb-state\.json`/)
+    assert.match(body, /相对路径按本采集子会话的工作目录解析/)
+    assert.match(body, /默认值是\*\*相对路径\*\*/)
+    assert.match(body, /KB_STATE_UNWRITABLE/)
+    assert.ok(!body.includes('~/.dsh/experts/collector'), '默认文案不得再把状态文件指到 HOME 下')
   })
 
   it('appends the kb read layering only when enabled; off state keeps P2 wording', async () => {

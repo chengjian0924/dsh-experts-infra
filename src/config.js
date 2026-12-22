@@ -14,9 +14,8 @@
  * included, fail loud on an invalid late flip.
  */
 
-import { join } from 'node:path'
 import { pluginError } from './errors.js'
-import { dshHome as resolveDshHome } from './paths.js'
+import { DEFAULT_COLLECTOR_STATE_PATH } from './paths.js'
 import { MCP_SERVER_NAME } from './mcp.js'
 import { CARD_FENCE_PATTERN, MAX_CARD_BYTES } from './manifest.js'
 
@@ -220,8 +219,13 @@ export function resolveConfig(config = {}) {
   const kbMemoryStore = nonEmptyString(config.kbMemoryStore, 'kb-digest', 'kbMemoryStore')
   const collectorMinProbeHours = positiveInt(config.collectorMinProbeHours, 6, 'collectorMinProbeHours')
   const collectorRecollectWeeks = positiveInt(config.collectorRecollectWeeks, 4, 'collectorRecollectWeeks')
+  // 2026-12-22 拍板（内网取证）：默认值改为**会话工作区相对路径**，理由见
+  // paths.js DEFAULT_COLLECTOR_STATE_PATH 注释与 docs/seams.md §20 S18——旧默认
+  // 落在 <dshHome>/experts/ 下，采集子会话的文件工具在 workspace-write 沙箱内
+  // 恒 `Operation not permitted`，自限流与水位线形同虚设。显式配置仍走
+  // inlineSafePath（绝对路径合法，前提是部署把该路径放进子会话可写区）。
   const collectorStatePath = config.collectorStatePath === undefined
-    ? join(resolveDshHome(dshHome), 'experts', 'collector', 'kb-state.json')
+    ? DEFAULT_COLLECTOR_STATE_PATH
     : inlineSafePath(config.collectorStatePath, 'collectorStatePath')
   return Object.freeze({
     providerName: nonEmptyString(config.providerName, 'dsh-experts', 'providerName'),

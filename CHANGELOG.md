@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- 修复：内网部署 collector 报「记忆空间新建目录权限问题」（2026-12-22 内网报障 + 本机取证）。
+  根因两条，都出在把「写宿主文件」当成子会话能做的事：①旧采集手册在 mnemon 工具缺席时回退
+  「bash 跑 `mnemon` CLI」，而子会话文件工具受 DSH file policy（默认 workspace-write）约束，
+  写 `~/.mnemon`、`~/.dsh` 恒 `Operation not permitted`（本机同型复现：
+  `mnemon store create zz-sbx-probe` → `create data dir: mkdir …: operation not permitted`）；
+  ②状态文件默认路径 `<dshHome>/experts/collector/kb-state.json` 同样在沙箱外，水位线与自限流失效。
+  对照实验证明记忆工具**不受**该沙箱约束（subagent 内 `mnemon_memory_body_create` → created、
+  `mnemon_remember` → added），但它走的是宿主插件进程的 CLI 委派，且 `dsh-mnemon/lib/index.js:13652`
+  的 `coordinator.write()` 恒 `delegate()` 起自己的写子代理——单次申请的 danger-full-access
+  既不转交记忆工具、也不转交它的子代理。落地：空间**预建移出运行期**
+  （新 `scripts/provision-mnemon-space.mjs`，终端执行，`--check/--dry-run/--json`，ASCII slug 硬校验）；
+  `collectorPolicy()` 手册改工具专用并显式禁建空间/禁 bash 写 HOME，缺失上报 `KB_SPACE_MISSING`，
+  写不进上报 `KB_STATE_UNWRITABLE`（附完整 JSON）；`collectorStatePath` 默认改工作区相对路径
+  `.dsh/experts/collector/kb-state.json`（`src/paths.js:47`）。另取证一条部署硬约束：同轮新建/新启用的
+  空间在开席那一轮不可写（`mnemon_forget` 原文 `…was switched on after this turn began, so this
+  turn's View does not read it`）→ 预建启用后必须**新开会话**再触发采集。
+  文档：CLAUDE.md 接点台账新增「会话文件沙箱 × mnemon 记忆工具」、docs/seams.md §20 S18、
+  README 新小节与两条运维码、COLLECTOR-DESIGN 拍板补行。全套 406 例绿（compose +1 例、config 断言改写）。
 - 修复：`wikiSink=mnemon` 两处静默缺陷（2026-12-21 本地端到端实测取证，mnemon v0.2.15）。
   ①**字节上限**：`mnemon remember` 的 "max 8000" 实测计的是 **UTF-8 字节**不是字符
   （边界 7983B 通过 / 8103B 被拒；8100 个汉字报 `content too long (24300 chars, max 8000)`），

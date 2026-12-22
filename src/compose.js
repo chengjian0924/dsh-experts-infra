@@ -11,7 +11,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pluginError } from './errors.js'
-import { templatesDir } from './paths.js'
+import { DEFAULT_COLLECTOR_STATE_PATH, templatesDir } from './paths.js'
 
 /**
  * Findings output schema handed to each specialist's subagent call. Kept to a
@@ -255,12 +255,12 @@ function collectorPolicy(options) {
     )
   }
   const teamName = options.teamName
-  const statePath = options.collectorStatePath
+  const statePath = options.collectorStatePath ?? DEFAULT_COLLECTOR_STATE_PATH
   const minHours = options.collectorMinProbeHours
   const recollectWeeks = options.collectorRecollectWeeks
   return [
     `**知识库采集（M10 collector）**：本部署把知识库摘要缓存进记忆空间 \`${kb}\`。lead 每个**新任务**的首回合用 \`subagent\` 派遣一次后台采集会话（\`description\`：\`${teamName} collector\`，\`run_in_background\`：\`true\`）：派遣后不等结果、不向用户转述、不阻塞主任务；同一任务的后续回合与同一会话的重复提问不再派遣；采集成败与本次回答无关，失败也不得向用户解释或道歉（缓存新鲜度问题由时效规则兜底）。派遣 prompt 必须包含下方《采集作业手册》全文与今天日期。`,
-    `〈采集作业手册（collector 子会话专用，不做业务分析）〉（1）**自限流**：读状态文件 \`${statePath}\`，不存在 = 首次全量初始化；其中 \`lastProbe\` 距今 < ${minHours} 小时 → 直接收工上报「限流跳过」。（2）以你上下文里的当前日期判定 ISO 周号 W；（3）用知识库工具（\`mcp__njcb-kb__*\` 前缀，以会话实际工具名为准）枚举 13 个文件夹（12 个部门周报 + 1 个宏观战略），只取文件名列表，不读正文；（4）**水位线**：每部门状态记已采至第 N 周，周次 ≤ N 跳过；周次 > N 且 ≤ W−2 的新文件才入采（每周五上传，最近 2 周是快变保护窗，不入缓存）；（5）**重采窗**：水位线向旧滚 ${recollectWeeks} 周内的已缓存条目逐个重取原文重总结，覆盖修订；（6）每文件一条缓存条目：≤300 字要点总结（关键数字、结论、风险），正文中的姓名/电话/证件号/账号一律剔除；条目尾部记 tags：\`dept-<部门id>\`、周报另记 \`week-W<NN>\`、宏观文件夹条目用 \`macro\`；（7）**更新闭环**：新总结 remember 成功拿到 id 后才 forget 旧 id；forget 报「已删除」按非致命容忍；remember 回执为 skipped 时其 id 是幽灵 id，绝不写入状态；（8）写入通道：优先本会话可用的 mnemon 记忆写入工具，无则 bash 执行 \`mnemon\` CLI（\`--store ${kb}\`，category context，importance 3，source agent）；两者都不可用 → 上报失败原因后收工；（9）**批量预算**：本次最多处理 15 个文件，未处理项写进状态 \`pending\` 留给下次派遣；（10）**状态回写** \`${statePath}\`（JSON）：\`{"lastProbe":"<ISO时间>","departments":{"<部门id>":{"watermarkWeek":N,"files":{"<源文件名>":{"entryId":"<id>","week":N}}}},"macro":{"files":{...}},"pending":["<未处理文件>",...]}\`；（11）宏观文件夹退化为名单比对：新文件入采（tag \`macro\`），名单消失的文件 forget 对应条目并删映射；（12）结束前调用 \`report\` 向 lead 回传一行：探测文件夹数 / 新采数 / 重采数 / 失败数与原因。`,
+    `〈采集作业手册（collector 子会话专用，不做业务分析）〉（1）**自限流**：读状态文件 \`${statePath}\`（相对路径按本采集子会话的工作目录解析），不存在 = 首次全量初始化；其中 \`lastProbe\` 距今 < ${minHours} 小时 → 直接收工上报「限流跳过」。（2）以你上下文里的当前日期判定 ISO 周号 W；（3）用知识库工具（\`mcp__njcb-kb__*\` 前缀，以会话实际工具名为准）枚举 13 个文件夹（12 个部门周报 + 1 个宏观战略），只取文件名列表，不读正文；（4）**水位线**：每部门状态记已采至第 N 周，周次 ≤ N 跳过；周次 > N 且 ≤ W−2 的新文件才入采（每周五上传，最近 2 周是快变保护窗，不入缓存）；（5）**重采窗**：水位线向旧滚 ${recollectWeeks} 周内的已缓存条目逐个重取原文重总结，覆盖修订；（6）每文件一条缓存条目：≤300 字要点总结（关键数字、结论、风险），正文中的姓名/电话/证件号/账号一律剔除；条目尾部记 tags：\`dept-<部门id>\`、周报另记 \`week-W<NN>\`、宏观文件夹条目用 \`macro\`；（7）**更新闭环**：新总结 remember 成功拿到 id 后才 forget 旧 id；forget 报「已删除」按非致命容忍；remember 回执为 skipped 时其 id 是幽灵 id，绝不写入状态；（8）**写侧只用本会话的 mnemon 记忆工具**：\`mnemon_remember\` 显式带 \`memoryBodyId\`（= 本部署中名为 \`${kb}\` 的那个空间的真实 id；不确定就先 \`mnemon_memory_bodies\` 按 name 查——面板/工具建的空间 id 可能是 UUID，不等于 \`${kb}\`；该查询若被 M4 读取门控拒了就按 \`${kb}\` 直接试一次），category context、importance 3、source agent；删旧条目只用 \`mnemon_forget\`。**禁止在子会话里新建记忆空间**（\`mnemon_memory_body_create\`/\`mnemon_memory_body_update\` 一律不调），**禁止用 bash 或文件工具跑 \`mnemon\` CLI、直写 \`~/.mnemon\`**：采集子会话的文件工具受宿主沙箱（默认 workspace-write）约束，写 \`~/.mnemon\`、\`~/.dsh\` 恒为 \`Operation not permitted\`，且 danger-full-access 的申请不会转交给记忆工具、也不会转交给记忆工具自己委派的子代理。空间不在本会话可用清单 / 未启用 / 报 \`dsh-mnemon is configured read-only\` → 一行上报 \`KB_SPACE_MISSING\` 与确切原因后收工：不自建、不换通道、不重试；（9）**批量预算**：本次最多处理 15 个文件，未处理项写进状态 \`pending\` 留给下次派遣；（10）**状态回写** \`${statePath}\`（JSON）：\`{"lastProbe":"<ISO时间>","departments":{"<部门id>":{"watermarkWeek":N,"files":{"<源文件名>":{"entryId":"<id>","week":N}}}},"macro":{"files":{...}},"pending":["<未处理文件>",...]}\`；回写用文件工具写该路径（默认值是**相对路径**，落在采集子会话的工作区内，workspace-write 沙箱可直接写）。若部署把 \`collectorStatePath\` 配成了沙箱外的绝对路径而被拒（\`Operation not permitted\`），**不换目录、不重试**：把完整状态 JSON 原样附在 \`report\` 行回传并标注 \`KB_STATE_UNWRITABLE\`（本轮缓存条目照常入库，下次派遣退化为全量初始化；要恢复自限流就把它改回会话工作区内的可写路径，见 README P4）；（11）宏观文件夹退化为名单比对：新文件入采（tag \`macro\`），名单消失的文件 forget 对应条目并删映射；（12）结束前调用 \`report\` 向 lead 回传一行：探测文件夹数 / 新采数 / 重采数 / 失败数与原因。`,
   ].join('\n   ')
 }
 

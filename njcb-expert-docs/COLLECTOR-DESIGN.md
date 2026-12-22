@@ -96,3 +96,4 @@ lead 开场用原生 `subagent`（`run_in_background`）派遣一个**专职 col
 | 会话空间迁移 | 代码默认与部署文档改用 `chat-digest`；`wikiMemoryStore` 本就用户可配，旧 `llmwiki` 数据不强制迁移 | config.js 无硬编码默认 |
 | 周报节奏 | 每周五统一上传（用户确认）→ 保护窗 2 周、重采窗 4 周、自限流 6h | 参数写进 collector 纪律默认值 |
 | 不含 C | schedule_create 相关文本一律不进模板/文档（含"部署建议加定时"也不写） | 用户 m00100 |
+| 写通道收敛（2026-12-22 内网取证） | collector 只用 `mnemon_remember`/`mnemon_forget` 工具；**建空间移出运行期**，改由 `scripts/provision-mnemon-space.mjs` 在终端预建；旧「bash 跑 mnemon CLI」回退删除；`collectorStatePath` 默认改**工作区相对**路径 `.dsh/experts/collector/kb-state.json`（拍板取方案 a：改动最小、状态仍可用 `cat` 核对；代价=水位线随项目走，跨项目共享需显式配可写绝对路径。曾考虑方案 b 把状态写进 kb 空间条目——记忆工具确实不过沙箱，但读-改-写要过 search/forget 与去重语义，运维可见性反而更差；方案 c 引擎侧持久化触宪法红线 4，未采纳） | 子会话文件工具在宿主沙箱（workspace-write）下写 `~/.mnemon`/`~/.dsh` 恒 `Operation not permitted`，danger-full-access 不转交记忆工具及其委派子代理；详见 docs/seams.md §20 S18 |

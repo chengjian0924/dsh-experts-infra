@@ -41,7 +41,7 @@
   `kb-digest` 记忆空间；水位线 + 保护窗 2 周（周报每周五上传节奏，新鲜材料直查源库）+ 重采窗 4 周兜修订。
 - 双空间隔离：`kb-digest`（KB 缓存）/ `chat-digest`（会话纪要），互不污染召回；store id 必须 ASCII slug
   （mnemon CLI 拒中文名）。
-- 状态文件 `<dshHome>/experts/collector/kb-state.json`（引擎只渲染路径，读写在采集子会话）；
+- 状态文件默认 `.dsh/experts/collector/kb-state.json`（**相对路径**，2026-12-22 起；引擎只渲染路径，读写在采集子会话的文件工具里发生——绝对路径会被 workspace-write 沙箱拒写，见 docs/seams.md §20）；
   自限流 `collectorMinProbeHours=6`。
 - 单条 remember 上限 8000 字符，超限引擎侧分片（seams 台账）。
 - **2026-12-21 拍板：随包默认关闭**（`collectorEnabled` 仅 `DSH_EXPERTS_COLLECTOR=1` 或面板活键开启）。

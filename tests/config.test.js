@@ -142,8 +142,11 @@ describe('resolveConfig: M10 collector keys', () => {
     assert.equal(resolved.kbMemoryStore, 'kb-digest')
     assert.equal(resolved.collectorMinProbeHours, 6)
     assert.equal(resolved.collectorRecollectWeeks, 4)
-    // 默认值经 path.join 生成：Windows 上是反斜杠，分隔符必须双向匹配（CI 矩阵教训）。
-    assert.match(resolved.collectorStatePath, /experts[\\/]collector[\\/]kb-state\.json$/)
+    // 2026-12-22 内网取证后拍板：默认必须是**会话工作区相对路径**。旧默认经
+    // path.join 落在 <dshHome>/experts/ 下，采集子会话的文件工具在 workspace-write
+    // 沙箱内恒 `Operation not permitted`（docs/seams.md §20 S18），自限流随之失效。
+    assert.equal(resolved.collectorStatePath, '.dsh/experts/collector/kb-state.json')
+    assert.doesNotMatch(resolved.collectorStatePath, /^[/~]/) // 防回潮：默认不得指向沙箱外
   })
 
   it('strict boolean and positive ints', () => {

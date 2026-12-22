@@ -27,7 +27,7 @@ const ALLOWED_KEYS = ['providerName', 'dshHome', 'mentionEnabled', 'mentionMatch
  * would tie the watermark to the project directory. A memory-space entry is
  * global and writable from inside the sandbox by the mnemon tools themselves.
  */
-export const DEFAULT_COLLECTOR_STATE_STORE = 'kb-state'
+export const DEFAULT_COLLECTOR_STATE_STORE = 'experts-kb-state'
 
 const TEAM_EDIT_KEYS = ['team', 'description', 'whenToUse', 'experts']
 const EXPERT_EDIT_KEYS = ['id', 'card']
@@ -65,7 +65,7 @@ export function liveCollectorEnabled(config = {}, wikiSink = undefined) {
   const sink = wikiSink !== undefined ? wikiSink : unwrapLive(config.wikiSink)
   if (sink !== 'mnemon') {
     throw pluginError(
-      `dsh-experts: collectorEnabled was switched on but wikiSink is "${String(sink)}" — the kb-digest collector requires the mnemon sink; set wikiSink first or disable the collector`,
+      `dsh-experts: collectorEnabled was switched on but wikiSink is "${String(sink)}" — the experts-kb collector requires the mnemon sink; set wikiSink first or disable the collector`,
       'INVALID_CONFIG',
       { wikiSink: sink },
     )
@@ -218,7 +218,7 @@ export function resolveConfig(config = {}) {
       'INVALID_CONFIG',
     )
   }
-  const kbMemoryStore = nonEmptyString(config.kbMemoryStore, 'kb-digest', 'kbMemoryStore')
+  const kbMemoryStore = nonEmptyString(config.kbMemoryStore, 'experts-kb', 'kbMemoryStore')
   const collectorMinProbeHours = positiveInt(config.collectorMinProbeHours, 6, 'collectorMinProbeHours')
   const collectorRecollectWeeks = positiveInt(config.collectorRecollectWeeks, 4, 'collectorRecollectWeeks')
   // 2026-12-22 拍板（内网取证，docs/seams.md §20 S18）：采集状态不再是文件——旧默认

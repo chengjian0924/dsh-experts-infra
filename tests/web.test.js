@@ -144,7 +144,7 @@ test('payload echoes the effective wikiSink so the panel gate reads truth', asyn
   t.after(() => cleanup(root))
   const { hostCtx, routes } = fakeWebServer()
   registerTeamsRoute(hostCtx, {
-    resolved: testConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'chat-digest' }),
+    resolved: testConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'experts-wiki' }),
     discover: async () => [],
   })
   const payload = await bodyOf(await routes[0].resource(request({ method: 'GET' })))

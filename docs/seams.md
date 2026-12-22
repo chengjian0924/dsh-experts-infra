@@ -866,7 +866,49 @@ carrier-probe（子会话 agent-2）与判别探针（agent-3）合起来把 §2
 （探活文案、`一条都不写`、处置指引三组断言 + 禁止出现「下一轮重发」话术）。部署文档同口径改写：
 README「mnemon 记忆空间接入的实测边界」+ 收尾三步、`scripts/provision-mnemon-space.mjs` 尾部提示、
 docs/HANDOVER.md 部署清单第 5/6 步。
+**↑ 本段当天三次取证后再修正**：「新开一个会话」只对委派链是必然的，对根会话不必要——同会话隔轮即可
+（见下文 §20c）；手册与 README 的处置话术已改为「隔轮重派」，`tests/compose.test.js` 的防回潮断言
+同时反转（现在禁止出现「新开一个会话再派遣」）。
 
 **仍未取证（诚实记下）**：①内网/重启宿主后**新开的根会话**能否读写 `kb-state`（按 `beginTurn` 代码读来应通）；
 ②UUID 空间（工具/面板建的）是否同样受这道门控——agent-3 因每轮 recall 预算只有 2 次未测出。
 这两条由内网复采验证收口（timeline `deploy-verify`）。
+② 当天即由 §20c 的根会话探针收口（受同一道门控，隔轮追认）；① 仍待内网实况。
+
+## 20c. S18 第三次取证：门是**按轮**不是按会话；空间首用改由模型自建（2026-12-22 当日收口）
+
+**探针（根会话，工具建的 UUID 空间，非 CLI 建的 slug 空间）**：
+
+1. 轮 N：`mnemon_memory_body_create(name:"zz-view-rearm-probe")` → `action:"created"`，
+   id `7bb59090-de77-461b-b7ea-a2c62edcbe56`（**UUID，库目录同名**）；同轮 `mnemon_remember` 首次被拒
+   `… is switched off, and a write would switch it back on … switch it on first with
+   mnemon_memory_body_update (active: true)` → 补 `mnemon_memory_body_update(active:true)`（同轮
+   `updated`）后 `mnemon_remember` → `action:"added"`，id `5dfcaf1d-8923-4fd9-8c78-b04cc7746bb6`。
+   同轮 scoped `mnemon_recall(memoryBodyIds:[该 UUID])` → 仍拒 `outside pinned Source view:23e5882a…`。
+2. 轮 N+1（**同一根会话，用户再发一句**）：同参数 `mnemon_recall` → **命中该条目**；
+   `mnemon_forget(该 id, memoryBodyId:该 UUID)` → `action:"forgotten"`。空间本身仍在（记忆工具面无
+   删除空间的动作，只留一个空壳，可 `mnemon store remove` 或面板删除）。
+3. 结论修正：那道门是**每轮**的（根会话每轮 `beginTurn` 重组 View ⇒ 隔轮自动追认已启用空间），
+   §20b 里「会话内启用永不生效、必须新开会话/重启宿主」是把**委派子会话**（每轮 `pinTurn(delegation.viewId)`，
+   恒不重组，实测连推 3 个新轮仍拒）的行为误外推到了根会话。`mnemon_memory_bodies` 与
+   `mnemon_status` **不过这道门**（本轮就能列出新建空间与其 `active` 态），故它是首用自检的唯一身份权威。
+
+**部署侧新事实（回答「面板显示存储异常 / 数据库不存在」）**：
+
+- 「存储异常」是空间卡片健康徽标（`dsh-mnemon-source-memory-spaces` 词典
+  `overview.storageUnhealthy`，同族 `storageHealthy`/`storageChecking`），判据来自探针
+  `dsh-mnemon-provider-mnemon-native/lib/index.js` 的 `status(body)` → `runJson(["status"], {store: body.id})`
+  抛错即 `healthy:false`。
+- 空间发现**跳过没有库的目录**：`dsh-mnemon-source-memory-spaces/lib/index.js`
+  `if (!existsSync(join(storeDir, "mnemon.db"))) { pendingStoreDirs.push(storeDir); continue; }`。
+- 本机对照：`mnemon store create zz-dbprobe --data-dir "$B"`（v0.2.15，隔离目录）→ `Created store`，
+  **`$B/data/zz-dbprobe/mnemon.db` 同批产出 94208 字节**（含建表）。⇒ 内网「目录在、库不在」不是
+  中间态，是 `mkdir` 成而 sqlite 打开失败（网络盘锁语义 / 卷 uid / 满盘 / CLI 版本吞参数，见 README 排查表）。
+  插件侧因此把「可用」定义成**哨兵条目写得进**，不看 create 回执。
+
+**命名拍板（用户 2026-12-22）**：三个默认空间加插件前缀，避免与内网既有同名空间被首用自检误认领：
+`kb-digest`→`experts-kb`、`chat-digest`→`experts-wiki`、`kb-state`→`experts-kb-state`（旧文档与
+CHANGELOG 保留旧名作为历史记录）。全局性另需宿主 dsh-mnemon 配 `memorySpacesScope:"global"`——
+实码 `memorySpacesScope = config.memorySpacesScope ?? "storage"`、
+`… === "global" ? globalDirectory : directory`（默认跟随存储范围，切到工作区即随目录走）。
+

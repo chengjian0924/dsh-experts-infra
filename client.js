@@ -140,8 +140,8 @@ window.__ModuleLoader__.load({
       'panel.tabExperts': '专家',
       'panel.tabTeams': '专家团',
       'panel.tabEnabled': '已启用',
-      'ops.collector': '知识库缓存采集（kb-digest）',
-      'ops.collectorOn': '开启后：专家调用结束由负责人惰性派遣 collector 子会话，把知识库摘要缓存进 kb-digest 空间，后续调用先读缓存；关闭则一切直查源知识库',
+      'ops.collector': '知识库缓存采集（experts-kb）',
+      'ops.collectorOn': '开启后：专家调用结束由负责人惰性派遣 collector 子会话，把知识库摘要缓存进 experts-kb 空间，后续调用先读缓存；关闭则一切直查源知识库。三个空间（experts-kb / experts-wiki / experts-kb-state）由模型首用自动创建，无需手动预建；新建当轮只建不采，下一条消息起开始缓存',
       'ops.collectorNeedsSink': '需 wikiSink=mnemon（缓存写入依赖记忆空间）后才可开启',
       'ops.gateTitle': '需要 dsh-mnemon 插件',
       'ops.gateMissing': '知识库缓存采集要把摘要写入 dsh-mnemon 的记忆空间，但当前环境未安装 dsh-mnemon 插件。请先在「插件管理」安装 dsh-mnemon，再开启本开关；本次未写入任何配置。',
@@ -249,8 +249,8 @@ window.__ModuleLoader__.load({
       'panel.tabExperts': 'Experts',
       'panel.tabTeams': 'Teams',
       'panel.tabEnabled': 'enabled',
-      'ops.collector': 'KB cache collector (kb-digest)',
-      'ops.collectorOn': 'When on: after an expert call the director lazily dispatches a collector sub-session that caches knowledge-base summaries into the kb-digest space; later calls read the cache first. When off, every query goes to the source library',
+      'ops.collector': 'KB cache collector (experts-kb)',
+      'ops.collectorOn': 'When on: after an expert call the director lazily dispatches a collector sub-session that caches knowledge-base summaries into the experts-kb space; later calls read the cache first. When off, every query goes to the source library. The three spaces (experts-kb / experts-wiki / experts-kb-state) are auto-created by the model on first use — no manual provisioning; the first-use turn only provisions, caching starts on the next message',
       'ops.collectorNeedsSink': 'Requires wikiSink=mnemon (the cache writes through the memory-space sink)',
       'ops.gateTitle': 'dsh-mnemon plugin required',
       'ops.gateMissing': 'The KB collector caches summaries into the dsh-mnemon memory spaces, but the dsh-mnemon plugin is not installed here. Install dsh-mnemon in the Plugin Manager first, then turn this switch on — no configuration was written.',
@@ -840,7 +840,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** M12 ops row: the kb-digest collector master switch (live volatile key,
+    /** M12 ops row: the experts-kb collector master switch (live volatile key,
      *  src/schema.js Config). Read value comes from the settings snapshot —
      *  after a write the form subscription refetches and the switch follows.
      *  Gated on wikiSink=mnemon, read from the TEAMS PAYLOAD, never the

@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- 变更：三个记忆空间统一加插件前缀 —— `chat-digest` → `experts-wiki`、`kb-digest` → `experts-kb`、
+  `kb-state` → `experts-kb-state`（`src/config.js` 三常量、`cordis.patch.yml` 默认值、`client.js`、
+  `tests/*`、README/HANDOVER/TEAM.md/director.md 同步）。旧名是通用词，内网记忆面板里人人可见，撞名即误认领别人的库。
+  旧库数据的迁移办法写在 README P4（`mnemon store export` → 建新空间 → `import`）；`CHANGELOG.md`、
+  `docs/seams.md`、`njcb-expert-docs/` 属历史现场，保留旧名不改。
+- 变更：**空间从"部署期人工预建"改为"运行期·主会话首用自建"**（取代同日早先的部署期方案，起因是内网实况：
+  预建后部署人仍反复踩"面板里找不到/子会话报不在可用清单"）。技能文本在采集步骤之前插入 `空间就绪自检`：
+  `mnemon_memory_bodies` 按 name 查（该工具不受固定源限制，是唯一身份权威）→ 命中即复用其真实 id、`active:false`
+  就补 `mnemon_memory_body_update(..., active:true)` → 目录里没有才 `mnemon_memory_body_create`（provider 取回执
+  `persistenceStrategy` 钉定者）→ **创建回执不等于可用**，再写一条 `空间就绪：<name>：<ISO>` 哨兵验库，写不进上报
+  `KB_SPACE_PROVISION_FAILED` 并本轮终止。根因：工具建的库目录名是 UUID、CLI 建的是 slug，两套库互不可见，
+  让部署人猜哪条通道只会批量制造残废空间。`scripts/provision-mnemon-space.mjs` 降级为离线兜底与体检（`--check`）。
+- 修复/更正：**固定源（Memory View）是按轮钉住，不是按会话**（同日早先台账记成"本会话内启用永不生效"，系把
+  委派子会话的行为误外推，已撤回）。探针取证：同轮 create+remember 成功、同轮 recall/forget 被拒
+  （`outside pinned Source view`），**同会话再发一句**即 recall 命中 + forget `forgotten`（无需新开会话或重启宿主）；
+  而委派子会话沿用父会话建委派时的 pin，同会话连推 3 轮仍拒 ⇒ 新增文本约束 `本轮新建即本轮不采`。collector 手册
+  第（10）步的处置指引随之从"新开一个会话"改为"主会话隔轮重派即可（修复发生在主会话侧）"，手册里"禁止在子会话
+  新建空间"的理由改写为门控本身（此前给的是错误的会话级解释）。
+- 新增：面板运维行提示、README P4 症状表补两条内网实况判据 —— 面板「存储异常」徽标 = 探针 `mnemon status` 失败
+  （`dsh-mnemon-source-memory-spaces` 词典 `overview.storageUnhealthy`），且宿主发现逻辑跳过没有 `mnemon.db` 的目录
+  （`existsSync(join(storeDir, "mnemon.db"))`）⇒「有目录无库文件」不是中间态；内网嵌入模型常不可用（`remember`
+  回执带 `unembedded`）⇒ 手册全部 `mnemon_recall` 加 `mode:"keyword"` 兜底。
 - 新增：面板专家提示词覆盖**可见且可逆**（2026-12-22 用户报障：改过卡片后再编辑 `experts/*.md` 文件，面板与派遣仍永远是面板版且无任何提示）。
   遮蔽本身是有意设计（随包文件升级会冲掉定制，teamEdits 是唯一定制通道），坏在①无恢复入口②静默。现在
   `src/overlay.js` 把被覆盖的专家记入生效清单 `overriddenExperts`，经 `src/teams.js` 的 expertRoster 与
@@ -11,8 +33,11 @@
   旗标被空条目永久点亮）。恢复即写 `teamEdits`，经 fiber.resolveConfig 热生效，无需重启。
 - 修复：collector 在子会话里「写得进、读不到、删不掉」的残废态（2026-12-22 内网报障的第二层根因，本机端到端取证）。
   文件通道那条（子会话沙箱写不了 `~/.dsh`/`~/.mnemon`，danger-full-access 不转交记忆工具）已由同日早先提交改为
-  部署期 `scripts/provision-mnemon-space.mjs` 预建；本轮探测新空间 `kb-state` 时暴露出**第二道门**：宿主的
-  Memory View 在**根会话**开席时钉死，委派子会话逐轮继承父 pin（`dsh-mnemon/lib/index.js:16813/16822/16831/7781`，
+  部署期 `scripts/provision-mnemon-space.mjs` 预建（**同日再推翻**：改为运行期·主会话首用自建，见上面「变更」条）；
+  本轮探测新空间 `kb-state` 时暴露出**第二道门**：宿主的 Memory View 钉住读侧。当日先误记为"在根会话开席时钉死、
+  本会话内启用永不生效"，同日三次取证更正为**按轮**：根会话每轮 `beginTurn` 重组（隔轮即追认），委派子会话每轮
+  `pinTurn(delegation.viewId)` 继承父建委派时的 pin（跨轮恒不追认）——子会话继承父 pin 那半从一开始就是对的
+  （`dsh-mnemon/lib/index.js:16813/16822/16831/7781`，
   `installChild`→`delegatedMemoryFor`→`pinTurn(delegation.viewId)`；只有 `:7440 beginTurn` 重组），故子会话自己
   `mnemon_memory_body_update(active:true)` 即使回执 `committed` 也**对本会话及其全部子会话永不生效**——实测跨
   3 个真新轮、5 次调用同错 `Recall requested a Memory Space outside pinned Source view:5c96b26b…`，且根会话与

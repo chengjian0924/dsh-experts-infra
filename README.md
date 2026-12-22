@@ -126,15 +126,16 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
 - **目录必须对齐**：dsh-mnemon 只扫它自己配置的 `dataDir`。不设置 `wikiMemoryDataDir`
   时走 CLI 默认 `~/.mnemon`（与 GUI 默认一致）；把引擎指向别处，写出来的空间就永远不会
   出现在记忆系统面板里。
-- **不自动激活、也不进当前会话（还有第二道门）**：扫描登记的新空间默认 `active:false`；且会话的
-  Memory View 在**根会话**开席时钉死，此后逐轮复用，中途激活进不了当前 View（`mnemon_recall` 带
-  `memoryBodyIds` 被拒 `Recall requested a Memory Space outside pinned Source view:<64位hash>`）。
-  子会话不自己组 View——它继承父会话的 pin（实测：本会话与它派出的子会话看到的是**同一个 hash**，
-  会话内 `mnemon_memory_body_update(active:true)` 成功后重发三轮仍被拒），所以**「新开会话」指新开一个
-  根会话，在本会话里再派子会话毫无用处**。这道门只管读删不管写：同一子会话 `mnemon_remember` 当场
-  `added` 成功、`mnemon_recall`/`mnemon_forget` 恒被拒（`mnemon_forget` 那句
+- **不自动激活，且固定源按轮钉住**：扫描登记的新空间默认 `active:false`（`mnemon_memory_body_create`
+  建的空间会登记成 `active:true`，但 id 是 UUID）；而会话的 Memory View **每轮**重新组一次，本轮激活或
+  新建的空间进不了本轮 View（`mnemon_recall` 带 `memoryBodyIds` 被拒
+  `Recall requested a Memory Space outside pinned Source view:<64位hash>`），子会话沿用父会话当轮的 pin
+  （实测父子看到同一个 hash）。**但同一会话的下一轮就追认**（实测：轮 N create+remember 成功而 recall
+  被拒；轮 N+1 同会话 recall 命中、forget 成功）——所以正确处置是「再发一条消息/隔轮重派」，
+  **不需要新开会话，也不需要重启宿主**。这道门只管读删不管写：`mnemon_remember` 当场 `added`、
+  `mnemon_recall`/`mnemon_forget` 本轮恒被拒（`mnemon_forget` 那句
   `…was switched on after this turn began…` 是排除法兜底文案，不是诊断）——即「写得进、读不到、删不掉」，
-  所以 collector 手册要求**先探活再写**，读不通整轮不写。要用新空间：面板手动开启+激活 → **新开会话**。
+  所以 collector 手册要求**先探活再写**，读不通整轮不写；首用那一轮只建空间、不派遣采集。
 - **单条上限 = UTF-8 字节 8000，不是字符**（实测 7983B 通过 / 8103B 被拒；8100 个汉字被
   报成 `content too long (24300 chars, max 8000)`）→ 中文真实容量 ≈2600 字。超限内容引擎
   先分片再逐片写入：整行贪心装箱、超长行按码点硬切（不切断代理对）、续片加 `[续 i/n]`
@@ -148,42 +149,76 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   写入回执 `embedded:false` 属常态；检索退化为词法命中（`mnemon search --brief` 实测可用），
   内网部署按无向量规划，别指望语义召回。
 
-### 记忆空间预建与子会话文件沙箱（2026-12-22 内网取证）
+### 记忆空间首用自动创建、固定源与「存储异常」排查（2026-12-22 内网 + 本机取证）
 
-- **agent 会话建不出空间目录**：会话的文件工具跑在宿主文件沙箱里（本机默认
-  `workspace-write`），写 `~/.mnemon`、`~/.dsh` 恒为 `Operation not permitted`（实测：
+**三个空间（`experts-kb` 缓存 / `experts-wiki` 会话纪要 / `experts-kb-state` 采集状态）由模型首用自建，不需要用户手建、不需要跑脚本。**
+
+- **空间归记忆工具建，不归文件工具**：会话的文件工具跑在宿主文件沙箱里（默认
+  `workspace-write`），写 `~/.mnemon`、`~/.dsh` 恒为 `Operation not permitted`（实测
   `mnemon store create zz-sbx-probe` → `create data dir: mkdir ~/.mnemon/data/zz-sbx-probe:
-  operation not permitted`）。能申请 `danger-full-access` 的工具（内网的 `cua_run_code`）
-  只放大**它自己**那次执行；授权不会转交给 dsh-mnemon 的记忆工具，也不会转交给 dsh-mnemon
-  为写操作自己委派的子代理（`dsh-mnemon/lib/index.js:13652` `coordinator.write()` 恒
-  `delegate()` 起子会话，`:20893` `isSubagent` 分流到 View action）。结论：**建库不属于
-  运行期，属于部署期**，插件不再试图在记忆系统里新建目录。
-- **部署期一条命令预建**（终端里执行，宿主会话之外；属 `scripts/` 显式 CLI 例外，引擎本身
-  仍不建库不注册）：
+  operation not permitted`）；能申请 `danger-full-access` 的工具（内网的 `cua_run_code`）只放大
+  **它自己**那次执行，授权不会转交给 dsh-mnemon 的记忆工具，也不会转交给它为写操作委派的子代理
+  （`dsh-mnemon/lib/index.js:13652` `coordinator.write()` 恒 `delegate()` 起子会话，`:20893`
+  `isSubagent` 分流）。反向上记忆工具**能**建空间——它经宿主插件进程跑 `mnemon` CLI，不过会话沙箱
+  （本机实测 `mnemon_memory_body_create` → `action:"created"`、随后 `mnemon_remember` → `added`）。
+  2026-12-22 早先「建库属部署期」的结论**已否**：错在把文件沙箱的限制套到了记忆工具上。
+- **首用自检流程**（`src/compose.js` 采集槽位首段，主会话执行，早于任何派遣）：
+  按 name 幂等——① `mnemon_memory_bodies` 查目录（不受固定源限制，唯一身份权威）→ 命中即复用其
+  真实 id，`active:false` 就补 `mnemon_memory_body_update(active:true)`；② 目录里没有该 name 才
+  `mnemon_memory_body_create`（provider 由回执 `persistenceStrategy` 钉定，不要自选），建完立即补启用
+  （新建空间默认停用，直接写会被拒：`… is switched off, and a write would switch it back on`）；
+  ③ **创建回执不等于可用**：紧接写一条 `空间就绪：<name>：<ISO时间>` 哨兵条目（tag `space-probe`），
+  写得进才算可用，写不进上报 `KB_SPACE_PROVISION_FAILED` + 原文并本轮终止采集。
+- **固定源（Memory View）按轮钉住，不是按会话**：每轮根会话重新组 View（委派子会话沿用当轮 pin，
+  `dsh-mnemon/lib/index.js:7781`），所以**本轮新建/刚启用的空间，本轮读不到、也 forget 不掉，但同
+  一会话的下一轮就恢复**（本机实测：轮 N `created`+`added` 而 `recall` 被拒 `outside pinned Source
+  view`；轮 N+1 同会话 `recall` 命中、`forget` 成功）。因此首用那一轮只建不采、回一句提示用户再发
+  一条消息即可，**不需要新开会话，也不需要重启宿主**（README 与手册旧版这条写错了，已改）。
+  门只拦读删：`mnemon_remember` 不受这道门控，「写得进、读不到、删不掉」的残废态只能靠先探活避免。
+- **全局性要显式配置**：`dsh-mnemon/lib/index.js` 实码 `memorySpacesScope = config.memorySpacesScope
+  ?? "storage"`，且 `=== "global" ? globalDirectory : directory`——**空间库默认跟随「存储范围」**，
+  存储范围切到工作区时换目录即看不见旧数据。要做到「与工作目录无关」，在 dsh-mnemon 面板把
+  `memorySpacesScope` 设成 `global`（存储范围保持 global 更稳）。这是宿主插件配置，本插件只负责在
+  自检时按 name 复用、绝不另建一套。
+- **内网实况：目录建了、库没建出来（面板显示「存储异常」）**。「存储异常」= 空间卡片健康徽标
+  （`dsh-mnemon-source-memory-spaces` 词典 `overview.storageUnhealthy`，判据是探针
+  `mnemon status` 失败），而空间发现逻辑会**跳过没有 `mnemon.db` 的目录**
+  （`if (!existsSync(join(storeDir, "mnemon.db"))) { pendingStoreDirs.push(storeDir); continue; }`）。
+  本机对照实测 `mnemon store create` 成功时 `mnemon.db` 是同批产出的（94KB，含建表）——所以「有
+  目录无库」不是正常中间态，是 `store create` 走到「`mkdir` 成、sqlite 打开失败」。容器化部署四个
+  常见成因，按概率排（终端一次跑完即可定位）：
 
   ```
-  node scripts/provision-mnemon-space.mjs kb-digest chat-digest
+  D=<dsh-mnemon 的 dataDir>   # mnemon_status 回执里的 dataDir，或面板 Advanced 区
+  mnemon store create zz-probe --data-dir "$D"; echo "exit=$?"
+  ls -ld "$D/data/zz-probe" "$D/data/zz-probe/mnemon.db"; id
+  df -T "$D"; mount | grep -F "$(df -P "$D" | tail -1 | awk '{print $1}')"
   ```
 
-  幂等（库已在即跳过）、`--check` 只体检（缺失退出码 3，供巡检）、`--dry-run` 预演、
-  `--json` 出机器可读结果。建完按脚本尾部提示走「刷新面板 → 打开启用开关 → 新开会话」
-  三步（面板发现新空间只发生在读路径上，新登记默认 `active:false`，已开席的会话不追认——而且该会话
-  后续派出的**子会话也沿用同一 View**，所以顺序不能反：先预建、再面板启用、**最后新开一个会话**去派遣）。
-- **两条通道的空间 id 不同源**：记忆工具/面板建的空间 id 是 UUID，库目录也叫 UUID
-  （实测 `zz-agent-probe` → id `8cc96585-e436-4d95-b60b-6d0f379c02e7`）；CLI/本脚本建的库目录名
-  是 slug，宿主扫描后以 slug 为 id 登记。本插件的 `wikiMemoryStore`/`kbMemoryStore` 是 **store
-  slug**，只对得上 CLI 那条通道——两套并存时彼此看不见数据。部署请统一走预建（slug 可读、
-  可配置、可离线核对）；collector 手册则要求先 `mnemon_memory_bodies` 按 name 取真实 id 再写，
-  避免拿 `${kb}` 当 id 硬试。
+  | 现象 | 根因 | 处置 |
+  |---|---|---|
+  | `mount` 出 `nfs` / `cifs` / `fuse.*` | sqlite 的 POSIX 锁与 WAL 在网络盘上不可用（典型报 `unable to open database file (14)`） | `dataDir` 指到本地块存储卷（ext4/xfs 的 PVC / `emptyDir`），别把 `~/.mnemon` 挂 NAS |
+  | 目录属主 root、进程 uid 不同，或目录 `drwxr-xr-x` | 卷按固定 uid 挂载，写不进自己刚建的子目录 | 挂载侧配 `fsGroup`/`securityContext` 或 `chown` |
+  | `df` 满 / 配额报错 | `mkdir` 廉价成功、写页失败 | 清理或扩卷 |
+  | `mnemon --version` 不是 v0.2.15 或不认 `--data-dir` | 镜像里的 CLI 与宿主预期版本不符，参数被吞 | 对齐版本并把 `cliPath` 指准 |
+
+- **两条通道并存即数据分裂**：记忆工具/面板建的空间 id 是 UUID（库目录同名，实测
+  `zz-agent-probe` → id `7bb59090-…` 形态），CLI/脚本建的库目录名是 slug（宿主扫描以 slug 登记、
+  且 `active:false`）。所以 [scripts/provision-mnemon-space.mjs](scripts/provision-mnemon-space.mjs)
+  自本日起**降级为离线兜底与体检工具**（`--check` 退出码 3 供巡检、迁移核对、CI 里验库可读），
+  **不再是部署必选步骤**；同一个 name 下两边都建 = 两套互不可见的库。已用旧名（`kb-digest` /
+  `chat-digest` / `kb-state`）建过库的机器：新默认名换成了带插件前缀的 `experts-*`（避免与内网已有
+  同名空间被自检误认领），旧库不会自动迁移，按新名重采一轮即可（旧空间可在面板里查看或删除）。
 - **手册契约（`src/compose.js` collectorPolicy）**：写侧（缓存条目**与采集状态**）只用
-  `mnemon_remember` / `mnemon_forget` / `mnemon_recall` 工具，**禁止**子会话调
-  `mnemon_memory_body_create`、**禁止** bash 跑 `mnemon` CLI 或直写 `~/.mnemon`（旧手册的
-  「无工具则 bash CLI」回退正是内网报错的来源，已删）；空间缺失/未启用/只读 → 一行上报
-  `KB_SPACE_MISSING` 后收工，不自建不重试。
+  `mnemon_remember` / `mnemon_forget` / `mnemon_recall` 工具；采集**子会话**一律不调
+  `mnemon_memory_body_create` / `mnemon_memory_body_update`（建了本轮自己也读不到，纯属留双库），
+  **禁止** bash 跑 `mnemon` CLI 或直写 `~/.mnemon`；空间缺失/未启用/只读 → 一行上报
+  `KB_SPACE_MISSING` 后收工，不自建不重试。召回一律带 `mode:"keyword"` 兜底——嵌入模型不可用时
+  条目无向量（`remember` 回执会带 `unembedded`），semantic 档漏检。
 - **采集状态是一条全局记忆，不是文件**（2026-12-22 二次拍板，见 `docs/seams.md` §20）：旧默认
   `<dshHome>/experts/collector/kb-state.json` 在采集子会话的 workspace-write 沙箱内恒
   `Operation not permitted`（缓存写了、状态没记 = 每轮重新全量）；改成工作区相对路径虽可写，
-  却把水位线绑死在单个项目目录上。现落在 `collectorStateStore`（默认 `kb-state`）空间的
+  却把水位线绑死在单个项目目录上。现落在 `collectorStateStore`（默认 `experts-kb-state`）空间的
   **一条记忆**里，与会话工作目录无关；状态条目带 tag `state:kb-collector`，与业务缓存分空间
   存放，读侧纪律明确它**不是知识源**（不得被当部门业绩召回引用）。条目身份靠正文首行
   `源：<源文件名>` 反查，状态里不再存「文件→id」映射（既压住 8000 字节单条上限，也让状态
@@ -297,7 +332,7 @@ v0.1 之前改团队必须重载插件。现在插件监听内置 `teams/` 根�
 
 - **数据桥**：插件在可选 `webServer` 服务上注册 `GET /api/dsh-experts/teams`，每次请求重跑团队发现（与 M5-1 热更新联动，改阵容刷新即见）；headless/CLI profile 无该服务时自动缺席，不影响其余功能。路由不接受任何查询参数（带参请求返回 400，防止调用方旧参数被静默吞掉）。
 - **面板**（M7-1b 重设计）：团队卡片网格 → 团队详情页两级结构（卡片主体不可点，底栏「查看团队」开详情，编辑入口在详情弹窗内——2026-12-18 定稿）；搜索框按团队名/描述/专家命中过滤（`/` 聚焦、`Esc` 逐级返回、命中词以徽片高亮）；详情页含花名册（主持/专家徽章、modelHint 徽片、人设卡摘要与全文展开）、升级矩阵表（P0/P1/P2 分色）、知识通道与团队约定；来源与工作流徽片、显式错误态（HTTP 错误与数据形状异常均带重试按钮）、扫描中断 incomplete 横幅。
-- **运维行**（M12 2026-12-21）：tab 卡下方一条 kb-digest 缓存采集开关（collectorEnabled 活键，S13 通道面板写、下一次装配即生效）；`wikiSink≠mnemon` 时置灰并说明原因——该判定读 teams 载荷回显的引擎有效 `wikiSink`，**不是** settings 快照（宿主快照只投影 volatile 键，静态的 wikiSink 永不进快照，据此门控会恒灰——2026-12-21 修复，seams §16）；引擎侧 liveCollectorEnabled 同规则复检，面板绝不放行必被拒的写；只读部署整行缺席（与其余写控件同规则）。开启（M12.1）还要经 `remote.pluginInventory` 实查 `dsh-mnemon` 已安装且已启用（接点 S15，与插件管理页同源），否则弹框给出「去插件管理安装/启用」的明确指引且不写配置；清单查不到同样拒写并如实说明。关闭方向直写不探测。弹框带「前往插件管理」跳转（M12.2，接点 S16 `pluginNavigation.openBundle`；用户拍板跳转式——安装/启用全程复用宿主插件管理自己的流程，面板零安装调用；宿主无该服务时按钮如实缺席）。
+- **运维行**（M12 2026-12-21）：tab 卡下方一条 experts-kb 缓存采集开关（collectorEnabled 活键，S13 通道面板写、下一次装配即生效）；`wikiSink≠mnemon` 时置灰并说明原因——该判定读 teams 载荷回显的引擎有效 `wikiSink`，**不是** settings 快照（宿主快照只投影 volatile 键，静态的 wikiSink 永不进快照，据此门控会恒灰——2026-12-21 修复，seams §16）；引擎侧 liveCollectorEnabled 同规则复检，面板绝不放行必被拒的写；只读部署整行缺席（与其余写控件同规则）。开启（M12.1）还要经 `remote.pluginInventory` 实查 `dsh-mnemon` 已安装且已启用（接点 S15，与插件管理页同源），否则弹框给出「去插件管理安装/启用」的明确指引且不写配置；清单查不到同样拒写并如实说明。关闭方向直写不探测。弹框带「前往插件管理」跳转（M12.2，接点 S16 `pluginNavigation.openBundle`；用户拍板跳转式——安装/启用全程复用宿主插件管理自己的流程，面板零安装调用；宿主无该服务时按钮如实缺席）。
 - **本地化与主题**：zh/en 词典走宿主 Client locale 服务（语言切换即时生效）；样式只用 `--dsw-alias-*` 主题 token，暗色自动跟随。
 - **fail loud**：路由层非 GET/HEAD 答 405 带 `Allow`；团队数据非法答 500 且透出引擎错误码与精确路径；请求中断透出 incomplete 观察值。
 - **接点实证与已知上限**：见 docs/seams.md §10 S8（v1 客户端不传 `cwd`，项目层团队暂不上面板；人设卡摘要为纯文本切分）。
@@ -375,8 +410,8 @@ my-team/
 | `wikiMemoryDataDir` | （不设置） | P1：mnemon 基础数据目录（注意 CLI 自行追加 `data/`；不设置走 CLI 默认 `~/.mnemon`）。指向别处时新空间不会出现在 dsh-mnemon 面板——它只扫自己的 dataDir |
 | `wikiReadEnabled` | `true` | 读取端开关：false 时模板指示模型忽略 wiki，且 M4 闸门硬拦截专家树内的读路径——file sink 拦 wiki 文件读取，`wikiSink=mnemon` 拦五个 mnemon 召回类工具（见 M3 节 P2 条） |
 | `collectorEnabled` | `false` | M10：知识库采集开关（要求 `wikiSink=mnemon`，否则 fail loud）。true 时技能 body 注入 COLLECTOR_POLICY——lead 每个新任务首回合惰性派遣一个后台 collector 子会话，把知识库 13 文件夹的总结缓存进 kb 空间（水位线+保护窗 2 周+重采窗兜修订；周报每周五上传节奏）。M12 起为 volatile 活键：专家团面板运维行可直接开关，写后下一次装配即生效，无需重启。**随包部署默认关**（2026-12-21 拍板由默认开改为默认关）：cordis.patch.yml 仅在环境变量 `DSH_EXPERTS_COLLECTOR=1` 时注入 true（与 schema 默认 `false` 对齐；开启也可走面板运维行活键） |
-| `kbMemoryStore` | `kb-digest` | M10：知识库缓存记忆空间的 store id（ASCII slug；与 `wikiMemoryStore` 会话纪要空间分开存放，两类内容互不污染召回）。**空间本身在部署期预建**：`node scripts/provision-mnemon-space.mjs <该 id> <wikiMemoryStore> <collectorStateStore>`，采集子会话不再试图建库建空间（沙箱必败，见上节） |
-| `collectorStateStore` | `kb-state` | M10：collector **采集状态所在记忆空间** 的 store id（ASCII slug；2026-12-22 二次拍板，取代同日退役的文件键 `collectorStatePath`——残留该键 fail loud 报迁移）。状态是这个空间里带 tag `state:kb-collector` 的**一条全局记忆**（lastProbe + 每部门水位线 + pending），读写走 `mnemon_*` 工具：既不受会话文件沙箱限制，也不随工作目录变化（换项目不再重新全量）。**空间需部署期预建并在面板启用**：`node scripts/provision-mnemon-space.mjs <wikiMemoryStore> <kbMemoryStore> <该 id>`；通道不可用时上报 `KB_STATE_UNWRITABLE`（读侧不通＝本会话 Memory View 不含该空间，整轮**不写**；写侧失败才缓存照常入库，见「已知问题」），下次写侧失败的派遣按库内条目重建水位线，不静默 |
+| `kbMemoryStore` | `experts-kb` | M10：知识库缓存记忆空间的 store id（ASCII slug；与 `wikiMemoryStore` 会话纪要空间分开存放，两类内容互不污染召回）。**空间无需手建**：主会话首用时按 name 自检自动创建（`mnemon_memory_bodies` 查目录 → 缺失才 `mnemon_memory_body_create` → 补 `active:true` → 哨兵验库，见上节）；`scripts/provision-mnemon-space.mjs` 自 2026-12-22 起降级为离线兜底/体检工具，与工具建的 UUID 空间**互斥**，同名两边都建＝两套库 |
+| `collectorStateStore` | `experts-kb-state` | M10：collector **采集状态所在记忆空间** 的 store id（ASCII slug；2026-12-22 二次拍板，取代同日退役的文件键 `collectorStatePath`——残留该键 fail loud 报迁移）。状态是这个空间里带 tag `state:kb-collector` 的**一条全局记忆**（lastProbe + 每部门水位线 + pending），读写走 `mnemon_*` 工具：既不受会话文件沙箱限制，也不随工作目录变化（换项目不再重新全量）。**空间同样由主会话首用自检创建**（按 name 复用，缺失才建；旧默认名 `kb-state` 已改 `experts-kb-state`，避免与内网同名空间被误认领）；离线核对可用 `node scripts/provision-mnemon-space.mjs --check <该 id>`；通道不可用时上报 `KB_STATE_UNWRITABLE`（读侧不通＝本会话 Memory View 不含该空间，整轮**不写**；写侧失败才缓存照常入库，见「已知问题」），下次写侧失败的派遣按库内条目重建水位线，不静默 |
 | `collectorMinProbeHours` | `6` | M10：collector 自限流阈值（状态 `lastProbe` 距今不足该小时数则秒退，压掉重复派遣的成本） |
 | `collectorRecollectWeeks` | `4` | M10：重采窗（水位线向旧滚 N 周内已缓存条目重取原文重总结，覆盖行内修订；最近 2 周保护窗不入缓存，直查源库） |
 | `egressEnabled` | `true` | M4：专家子会话外发门控开关 |
@@ -413,8 +448,9 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - **确定性排查**：`list()`/`get()` 的行为由 `src/teams.js` 覆盖测试锁定（层级、rank、契约形状）。
 - **wiki 没写**：确认该回合确实派遣了专家（`subagent` 的 `description` 以 `<团队名> lead`/`expert:` 开头）；再查会话事件 `plugin:dsh-experts/wiki` 的 outcome（`skipped-no-model` / `rejected-redaction` / `failed` / `written`）。
 - **知识通道不可用**：专家报告 blockers 出现「知识库通道不可用」时，检查 `team.json` 的 `knowledge.mcp.server` 与宿主 MCP 配置的服务器名一致；MCP deny 查会话事件 `plugin:dsh-experts/egress`（detail 含 `MCP server`）。
-- **collector 上报 `KB_SPACE_MISSING`**：kb 空间没预建、没在面板启用，或该会话开席时没钉进 Memory View（`dsh-mnemon is configured read-only` 另查 dsh-mnemon 的 `writeEnabled`）。处置顺序：终端跑 `node scripts/provision-mnemon-space.mjs --check <kb 空间>` 看库在不在 → 刷新记忆面板看登记了没 → 面板打开启用开关 → **新开一个会话**再触发采集。绝不在会话里让 agent 自建空间。
-- **collector 上报 `KB_STATE_UNWRITABLE`**（2026-12-22 起分两种，别混）：**(a) 读侧不通**——手册第（1）步的 scoped `mnemon_recall` 探活被拒，回执含 `outside pinned Source view` 或 `switched on after this turn began`。这说明空间已预建甚至已启用，但**本会话的 Memory View 不含它**（View 在根会话开席时钉死，子会话继承，会话内启用无效）。此时 collector **一条都不写**（写通道不受这道门控，只写不读会造成状态与缓存条目堆积且再也更新不了），处置只有顺序问题：面板打开启用开关 → **新开一个会话**再派遣（在本会话里新派子会话无用），必要时重启宿主。**(b) 写侧失败**——`kb-state` 没预建 / 未启用 / `remember` 本身报错（含 `dsh-mnemon is configured read-only`）。此时缓存条目照常入库，只是下次派遣要按库内条目重建水位线（首轮近似全量枚举）。两种情形都先 `node scripts/provision-mnemon-space.mjs --check kb-state` 看库在不在；改空间名则配 `collectorStateStore` 后同样预建启用。
+- **collector 上报 `KB_SPACE_MISSING`**：kb 空间不在该子会话的固定源里——通常是**首用轮**（主会话本轮才建好，本轮读不到，属正常），或空间停用 / 宿主 `writeEnabled=false`（报 `dsh-mnemon is configured read-only`）。处置顺序：让用户再发一条消息、下一轮重派 → 仍不通就在记忆面板确认该空间已启用且「存储正常」→ 显示「存储异常」按上节排查表查 `dataDir`（网络盘 / uid / 满盘 / CLI 版本）。绝不在采集子会话里自建空间。
+- **主会话自检上报 `KB_SPACE_PROVISION_FAILED`**（2026-12-22 新增）：空间 create 回执成功但哨兵写不进，多半是「目录建了、`mnemon.db` 没建出来」（面板显示「存储异常」）或 `dataDir` 不可写。本轮终止采集派遣，按上节排查表定位；不 fallback 到 bash、不直写 `~/.mnemon`。
+- **collector 上报 `KB_STATE_UNWRITABLE`**（2026-12-22 起分两种，别混）：**(a) 读侧不通**——手册第（1）步的 scoped `mnemon_recall` 探活被拒，回执含 `outside pinned Source view` 或 `switched on after this turn began`。这说明空间存在（甚至已启用）但**本轮的 Memory View 不含它**——固定源按轮钉住，本轮新建/刚启用的空间本轮读不到，子会话沿用父会话当轮 pin。此时 collector **一条都不写**（写通道不受这道门控，只写不读会造成状态与缓存条目堆积且再也更新不了）。处置：让用户再发一条消息、**下一轮重派即可**（同会话隔轮实测 recall/forget 恢复，无需新会话、无需重启宿主）；隔轮仍不通才在面板确认空间已启用且「存储正常」，最后才考虑重启宿主。**(b) 写侧失败**——`experts-kb-state` 未启用 / `remember` 本身报错（含 `dsh-mnemon is configured read-only`）。此时缓存条目照常入库，只是下次派遣要按库内条目重建水位线（首轮近似全量枚举）。两种情形都可先 `node scripts/provision-mnemon-space.mjs --check experts-kb-state` 离线核对库在不在；改空间名则配 `collectorStateStore` 后由主会话自检重建。
 
 ## 已知问题（v0.1）
 

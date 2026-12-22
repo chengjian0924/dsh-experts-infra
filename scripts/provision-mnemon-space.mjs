@@ -1,22 +1,27 @@
 #!/usr/bin/env node
 /**
- * 部署期预建 mnemon 记忆空间库（P4 采集 / M3 纪要的写侧前置）。
+ * 离线预建 / 体检 mnemon 记忆空间库（2026-12-22 起为**兜底工具**，非部署必选步骤）。
  *
- * 为什么需要这个脚本：采集子会话的文件工具跑在宿主沙箱里（默认 workspace-write），
- * 写 ~/.mnemon、~/.dsh 恒为 `Operation not permitted`，而且 danger-full-access 的申请
- * 不会转交给 dsh-mnemon 的记忆工具、也不会转交给它自己委派的写子代理——所以「让专家
- * 插件自己在记忆空间里新建目录」在任何沙箱策略下都走不通（2026-12-22 内网复现取证）。
- * 空间的建库动作必须在宿主会话之外做一次：终端里跑本脚本（或给该会话 full-access 后
- * 由脚本调用），空间本身则只需在面板里启用。
+ * 现状：三个空间默认由主会话首用时经 dsh-mnemon 记忆工具自建（`mnemon_memory_bodies` 按 name
+ * 查目录 → 缺失才 `mnemon_memory_body_create` → 补启用 → 哨兵条目验库），用户不需要跑本脚本。
+ * 本脚本保留用于：① `--check` 离线巡检库在不在（缺失退出码 3，供部署校验/CI）；② 内网想把库
+ * 目录名固定成 slug 时的预建；③ 迁移核对。
+ *
+ * 两条真实边界（同日取证，docs/seams.md §20c）：
+ * - 会话的**文件工具**受宿主沙箱（默认 workspace-write）约束，写 ~/.mnemon、~/.dsh 恒为
+ *   `Operation not permitted`，danger-full-access 也不转交给记忆工具或它委派的子代理——所以
+ *   会话里只能靠记忆工具建库，不能靠 bash；本脚本正是「在宿主会话之外的终端里跑」的那条通道。
+ * - **id 不同源**：记忆工具/面板建的空间 id 是 UUID（库目录同名），本脚本建的库目录名是 slug。
+ *   同一个 name 两边都建＝两套互不可见的库，只能选一条通道。
  *
  * 用法：
  *   node scripts/provision-mnemon-space.mjs            # 不带参数 = 预建随包默认三空间
- *   node scripts/provision-mnemon-space.mjs kb-digest chat-digest kb-state
+ *   node scripts/provision-mnemon-space.mjs experts-kb experts-wiki experts-kb-state
  *   node scripts/provision-mnemon-space.mjs <store...> [--data-dir <base>] [--bin mnemon]
  *                                          [--check | --dry-run] [--json]
  *
- * 默认三空间对应随包配置默认值：`wikiMemoryStore`=chat-digest（M3 纪要）、
- * `kbMemoryStore`=kb-digest（M10 业务缓存）、`collectorStateStore`=kb-state
+ * 默认三空间对应随包配置默认值：`wikiMemoryStore`=experts-wiki（M3 纪要）、
+ * `kbMemoryStore`=experts-kb（M10 业务缓存）、`collectorStateStore`=experts-kb-state
  * （2026-12-22 起采集状态是这里的一条全局记忆，不再是文件）。改了配置就把
  * 实际 slug 作为参数传进来。
  *
@@ -35,7 +40,7 @@ import { join, resolve } from 'node:path'
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const CLI_TIMEOUT_MS = 30000
 /** 与 src/config.js 的三个 store 默认值同源（改默认必须同步这里）。 */
-const DEFAULT_STORES = ['chat-digest', 'kb-digest', 'kb-state']
+const DEFAULT_STORES = ['experts-wiki', 'experts-kb', 'experts-kb-state']
 
 function usage(code = 2) {
   process.stdout.write(
@@ -77,7 +82,7 @@ function parseArgs(argv) {
     if (!SLUG.test(store)) {
       process.stderr.write(
         `非法 store id：${JSON.stringify(store)}。mnemon 只接受 ASCII slug（^[A-Za-z0-9][A-Za-z0-9_-]*$）；` +
-          '中文名请留在面板的空间 name 上，库 id 用 kb-digest / chat-digest / kb-state 这类短横线名。\n',
+          '中文名请留在面板的空间 name 上，库 id 用 experts-kb / experts-wiki / experts-kb-state 这类短横线名。\n',
       )
       process.exit(2)
     }
@@ -165,11 +170,13 @@ if (opts.json) {
   }
   if (!opts.check && !failed) {
     process.stdout.write(
-      '\n收尾三步（缺一步面板就看不到或写不进）：\n' +
-        '  1. 打开/刷新记忆面板一次，触发宿主扫描 <base>/data 自动登记新空间；\n' +
-        '  2. 新登记的空间默认 active:false，在面板里把开关打开（自动启用只能由用户点）；\n' +
-        '  3. 新开一个**会话**再派遣——已钉住旧 View 的会话不追认新空间，它派出的子会话也沿用同一 View（无效）；必要时重启宿主；\n' +
-        '     自检：新会话里 mnemon_recall(memoryBodyIds=[该空间 id]) 通了才算可用；\n' +
+      '\n收尾（本脚本是离线兜底：正常部署不必跑，主会话首用会自建空间）：\n' +
+        '  1. 打开/刷新记忆面板一次，触发宿主扫描 <base>/data 自动登记新空间（登记后默认 active:false）；\n' +
+        '  2. 在面板里把开关打开（自动启用只能由用户点）；\n' +
+        '  3. 固定源（Memory View）按轮钉住：当前会话**再发一句**即纳入新启用的空间，隔轮 mnemon_recall 自检通了就算可用；\n' +
+        '     委派子会话沿用父会话当轮的 pin，不会跨轮追认——所以刚建好那一轮别急着派遣采集；\n' +
+        '  注意：记忆工具/面板自建的空间 id 是 UUID（库目录同名），本脚本建的目录名是 slug，\n' +
+        '     同一个 name 两边都建＝两套互不可见的库，只能选一条通道；\n' +
         '  插件侧把 wikiMemoryStore / kbMemoryStore / collectorStateStore 配成这里的 slug，' +
           '并确认 dsh-mnemon 的 writeEnabled 非只读。\n',
     )

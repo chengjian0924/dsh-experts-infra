@@ -38,10 +38,10 @@
 ### 知识库采集（M10，方案 B）
 
 - 惰性 collector：lead 新任务首回合后台派遣 collector 子会话，把知识库 13 文件夹总结缓存进
-  `kb-digest` 记忆空间；水位线 + 保护窗 2 周（周报每周五上传节奏，新鲜材料直查源库）+ 重采窗 4 周兜修订。
-- 双空间隔离：`kb-digest`（KB 缓存）/ `chat-digest`（会话纪要），互不污染召回；store id 必须 ASCII slug
+  `experts-kb` 记忆空间；水位线 + 保护窗 2 周（周报每周五上传节奏，新鲜材料直查源库）+ 重采窗 4 周兜修订。
+- 双空间隔离：`experts-kb`（KB 缓存）/ `experts-wiki`（会话纪要），互不污染召回；store id 必须 ASCII slug
   （mnemon CLI 拒中文名）。
-- 采集状态落在 `collectorStateStore`（默认 `kb-state`）空间里的**一条全局记忆**（tag `state:kb-collector`；2026-12-22 二次拍板，文件形态 `collectorStatePath` 已退役——子会话文件工具受 workspace-write 沙箱限制，且工作区相对路径会把水位线绑死在单个项目上，见 docs/seams.md §20）；读写都在采集子会话的 mnemon 记忆工具里发生，引擎只渲染文本；
+- 采集状态落在 `collectorStateStore`（默认 `experts-kb-state`）空间里的**一条全局记忆**（tag `state:kb-collector`；2026-12-22 二次拍板，文件形态 `collectorStatePath` 已退役——子会话文件工具受 workspace-write 沙箱限制，且工作区相对路径会把水位线绑死在单个项目上，见 docs/seams.md §20）；读写都在采集子会话的 mnemon 记忆工具里发生，引擎只渲染文本；
   自限流 `collectorMinProbeHours=6`。
 - 单条 remember 上限 8000 字符，超限引擎侧分片（seams 台账）。
 - **2026-12-21 拍板：随包默认关闭**（`collectorEnabled` 仅 `DSH_EXPERTS_COLLECTOR=1` 或面板活键开启）。
@@ -83,16 +83,21 @@
 4. **派遣容量**：宿主 `subagent.maxDepth ≥ 2`（默认 1，entry→director→collector/specialist 两级链
    不可达；seams §176-179 + 台账 maxDepth 行。GUI 设置卡「最大递归深度」可改，volatile）。
 5. **mnemon 依赖**：`wikiSink=mnemon` 且内网机器装有 `mnemon` CLI（GUI PATH 不含安装目录时配
-   `wikiMemoryBin` 绝对路径）；三个空间都要在部署期预建并启用（会话沙箱建不了库，见 docs/seams.md §20）：
-   `node scripts/provision-mnemon-space.mjs`（不带参数即建 `chat-digest` `kb-digest` `kb-state`）。
-   **顺序不能反**：预建 → 面板启用 → **新开一个会话**。宿主的 Memory View 在根会话开席时钉死、
-   子会话逐轮继承父会话的 pin，所以在本会话内启用（甚至子会话自己调 `mnemon_memory_body_update`
-   启用成功）对它和它的所有子会话都不生效——症状是 `recall`/`forget` 被拒而 `remember` 成功
-   （写得进读不到，2026-12-22 实测，docs/seams.md §20 第二道门）。
+   `wikiMemoryBin` 绝对路径）。**三个空间不用手建**：主会话首用会按 name 自检自动
+   `mnemon_memory_body_create` + 启用 + 哨兵验库（`experts-wiki` `experts-kb` `experts-kb-state`，
+   2026-12-22 拍板由「部署期预建」改为此路径；`scripts/provision-mnemon-space.mjs` 降级为离线兜底/体检，
+   与工具建的 UUID 空间互斥，同名两边都建＝两套库，见 docs/seams.md §20c）。
+   两条真实约束：① **固定源按轮钉住**——根会话每轮重组 View，本轮新建/刚启用的空间本轮读不到、
+   forget 不掉，**同会话再发一句即恢复**（不需要新会话或重启宿主）；委派子会话沿用父会话当轮的
+   pin，跨轮恒不追认（实测连推 3 轮仍拒），所以首用那一轮插件只建空间、不派遣 collector；
+   ② **全局性要配宿主**——dsh-mnemon 的 `memorySpacesScope` 默认 `"storage"`（跟随存储范围），
+   要做到「换工作目录仍可见」必须设成 `global`。
+   症状对照：`recall`/`forget` 被拒而 `remember` 成功＝本轮固定源未含该空间（正常，隔轮即好）；
+   面板显示「存储异常 / 数据库不存在」＝目录建了而 `mnemon.db` 没建出来（容器卷问题，README 排查表）。
 6. 以上就绪后再开 `DSH_EXPERTS_COLLECTOR=1`（或面板运维行）。
-   验收（在**启用之后新开的会话**里做）：新会话先 `mnemon_recall(memoryBodyIds:["kb-state"])` 探活通了
-   → 新建专家任务 → collector 子会话出现在 `list_agents` → `kb-digest` 有分片条目 →
-   `kb-state` 空间出现 tag `state:kb-collector` 的水位线条目（`mnemon search "lastProbe" --store kb-state`）。
+   验收（在空间就绪后的**下一轮**做）：`mnemon_recall(memoryBodyIds:["experts-kb-state"])` 探活通了
+   → 新建专家任务 → collector 子会话出现在 `list_agents` → `experts-kb` 有分片条目 →
+   `experts-kb-state` 空间出现 tag `state:kb-collector` 的水位线条目（`mnemon search "lastProbe" --store experts-kb-state`）。
    collector 若上报 `KB_STATE_UNWRITABLE` 且回执含 `outside pinned Source view`，就是这一步的顺序错了，
    不是空间没建：手册规定此时整轮不写（防只写不读堆积）。
 

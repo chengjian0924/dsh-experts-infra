@@ -35,22 +35,25 @@
         # P1 写入端目的地：file=追加 wiki.md；mnemon=经外部 mnemon CLI 写入 dsh-mnemon 记忆空间（不落本地文件）
         # 本部署默认 mnemon；回滚设 DSH_EXPERTS_WIKI_SINK=file
         wikiSink: !!js process.env.DSH_EXPERTS_WIKI_SINK?.trim() || 'mnemon'
-        # M10 命名拍板（2026-12-18）：会话纪要空间 kb/chat 语义对称——chat-digest=每次专家交互的会话总结；
-        # 旧 store=default 的历史条目不迁移（留在旧空间自然沉底，需要时人工 import 到 chat-digest）
-        wikiMemoryStore: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_STORE?.trim() || 'chat-digest'
+        # M10 命名拍板（2026-12-18）：会话纪要空间 kb/chat 语义对称——experts-wiki=每次专家交互的会话总结；
+        # 旧 store=default / chat-digest 的历史条目不迁移（留在旧空间自然沉底，需要时人工 import）
+        # 2026-12-22 三个默认空间统一加 experts- 前缀：主会话首用自检按 name 复用/自建空间，
+        # 前缀避免误认领内网已有的同名空间（详见 docs/seams.md §20c 与 README 上节）
+        wikiMemoryStore: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_STORE?.trim() || 'experts-wiki'
         # mnemon 可执行文件（GUI 环境 PATH 不含安装目录时填绝对路径，如 /opt/homebrew/bin/mnemon）
         wikiMemoryBin: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_BIN?.trim() || 'mnemon'
         # 可选：mnemon 基础数据目录（CLI 自行追加 data/；不设置走 CLI 默认 ~/.mnemon）
         wikiMemoryDataDir: !!js process.env.DSH_EXPERTS_WIKI_MEMORY_DATA_DIR?.trim() || undefined
-        # M10 知识库采集：lead 新任务首回合惰性派遣 collector 子会话，把 13 文件夹知识总结缓存进 kb-digest 空间
+        # M10 知识库采集：lead 新任务首回合惰性派遣 collector 子会话，把 13 文件夹知识总结缓存进 experts-kb 空间
         # （周报每周五上传：最近 2 周保护窗不入缓存、直查源库；重采窗 4 周兜修订）。要求 wikiSink=mnemon。
         # 随包默认关闭（2026-12-21 拍板，与 schema 默认 false 对齐）：要开设 DSH_EXPERTS_COLLECTOR=1，或面板运维行打开（M12 活键，下一次装配即生效）
         collectorEnabled: !!js process.env.DSH_EXPERTS_COLLECTOR === '1'
-        kbMemoryStore: !!js process.env.DSH_EXPERTS_KB_STORE?.trim() || 'kb-digest'
+        kbMemoryStore: !!js process.env.DSH_EXPERTS_KB_STORE?.trim() || 'experts-kb'
         # 采集状态所在空间（2026-12-22 二次拍板：状态是**全局记忆条目**不是文件——文件通道受会话
         # 沙箱限制且工作区相对路径把水位线绑死在单个项目上，见 docs/seams.md §20）。
-        # 该空间与 kbMemoryStore 一样要先在终端预建并启用：scripts/provision-mnemon-space.mjs kb-digest kb-state
-        collectorStateStore: !!js process.env.DSH_EXPERTS_COLLECTOR_STORE?.trim() || 'kb-state'
+        # 三个空间都由主会话首用自检自动创建，无需终端预建（同日三次取证，docs/seams.md §20c）；
+        # 离线巡检/兜底才用 scripts/provision-mnemon-space.mjs --check experts-wiki experts-kb experts-kb-state
+        collectorStateStore: !!js process.env.DSH_EXPERTS_COLLECTOR_STORE?.trim() || 'experts-kb-state'
         collectorMinProbeHours: !!js Number(process.env.DSH_EXPERTS_COLLECTOR_PROBE_HOURS || 6)
         collectorRecollectWeeks: !!js Number(process.env.DSH_EXPERTS_COLLECTOR_RECOLLECT_WEEKS || 4)
         # M4 外发门控：专家子会话树（subagent/catalog 血缘）内禁用名单工具

@@ -148,7 +148,7 @@ const z = await loadHostSchemastery()
 export const Config = z === undefined ? undefined : z.object({
   disabledTeams: z.array(z.string()).default([]).volatile(),
   disabledExperts: z.array(z.string()).default([]).volatile(),
-  // M12: the kb-digest collector master switch lives in the panel ops bar.
+  // M12: the experts-kb collector master switch lives in the panel ops bar.
   // Volatile so the panel can flip it without a restart; config.js re-reads
   // the live ref at every compose (teams.js liveCollectorEnabled), including
   // the wikiSink=mnemon precondition check that apply-time validation cannot

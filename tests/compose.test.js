@@ -201,10 +201,10 @@ describe('M10 collector policy ({{COLLECTOR_POLICY}} + kb read layering)', () =>
   const collectorOpts = {
     wikiReadEnabled: true,
     wikiSink: 'mnemon',
-    wikiMemoryStore: 'chat-digest',
+    wikiMemoryStore: 'experts-wiki',
     collectorEnabled: true,
-    kbMemoryStore: 'kb-digest',
-    collectorStateStore: 'kb-state-injected',
+    kbMemoryStore: 'experts-kb',
+    collectorStateStore: 'experts-kb-state-injected',
     collectorMinProbeHours: 6,
     collectorRecollectWeeks: 4,
   }
@@ -223,48 +223,58 @@ describe('M10 collector policy ({{COLLECTOR_POLICY}} + kb read layering)', () =>
     assert.match(body, /距今 < 6 小时/) // self-throttle injected from config
     // 2026-12-22 二次拍板：状态是全局记忆条目不是文件——空间名从配置注入，
     // 条目身份靠 tags 反查，正文里不得再出现任何状态文件路径。
-    assert.match(body, /状态是专用记忆空间 `kb-state-injected`/)
+    assert.match(body, /状态是专用记忆空间 `experts-kb-state-injected`/)
     assert.match(body, /`state:kb-collector`/)
     assert.match(body, /源：<源文件名>/) // 条目自带身份，状态不存 id 映射
     assert.match(body, /8000 个 UTF-8 字节/) // 单条上限写进手册，超限有言在先
-    assert.ok(!/kb-state\.json/.test(body), '状态文件文本必须绝迹')
+    assert.ok(!/experts-kb-state\.json/.test(body), '状态文件文本必须绝迹')
     assert.ok(!/collectorStatePath/.test(body), '手册不得再指挥用户配已退役的文件键')
     assert.match(body, /skipped 时其 id 是幽灵 id/)
     assert.match(body, /最多处理 15 个文件/)
-    // Sandbox contract (2026-12-22 intranet): a collector sub-session's file
-    // tools run under the host sandbox (workspace-write by default), so the old
-    // "bash mnemon CLI" fallback could only ever fail with EPERM. The handbook
-    // must be tool-only and must forbid agent-side space creation outright.
+    // 通道契约（2026-12-22 内网 + 本机实测）：采集子会话只做工具写；文件工具在
+    // 宿主沙箱（默认 workspace-write）下写 ~/.mnemon 恒 EPERM，旧的 bash CLI 兜底
+    // 只能是失败。空间就绪归主会话的首用自检，子会话不建不改（建了本轮自己也读不到）。
     assert.match(body, /mnemon_remember` 显式带 `memoryBodyId/)
-    assert.match(body, /禁止在子会话里新建记忆空间/)
+    assert.match(body, /采集子会话一律不建不改空间/)
     assert.match(body, /KB_SPACE_MISSING/)
     assert.match(body, /KB_STATE_UNWRITABLE/)
-    // Memory View 门控（2026-12-22 本机实测 + 实码）：View 在**根会话**建立时钉住，
-    // 子会话逐轮继承（dsh-mnemon/lib/index.js:16813/7781），会话内启用无效；
-    // remember 不受这道门控、recall/forget 受——只写不读＝残废，故手册必须先探活、
-    // 读不通就整轮不写，并把「面板启用后新开一个会话」作为唯一处置。
+    // 首用自动建空间：按 name 幂等复用 → 缺失才 create → 立即启用 → 哨兵验库；
+    // create 回执不足以判可用（内网实测出现「目录建了、mnemon.db 没建出来」＝面板存储异常）。
+    assert.match(body, /空间就绪自检/)
+    assert.match(body, /mnemon_memory_body_create/)
+    assert.match(body, /mnemon_memory_body_update\(memoryBodyId=该 id, active:true\)/)
+    assert.match(body, /创建回执不等于可用/)
+    assert.match(body, /KB_SPACE_PROVISION_FAILED/)
+    assert.match(body, /本轮新建即本轮不采/)
+    // 固定源门控（本轮内）：remember 不受限、recall/forget 受——只写不读＝残废，
+    // 所以先探活、读不通整轮不写。
     assert.match(body, /读侧探活/)
     assert.match(body, /outside pinned Source view/)
     assert.match(body, /switched on after this turn began/)
     assert.match(body, /一条都不写/)
-    assert.match(body, /新开一个会话再派遣（新建子会话无用）/)
-    assert.ok(!/下一轮重发/.test(body), '不得把手工重试写成能解决 View 门控')
+    // 处置指引必须是「隔轮重派」：同会话下一轮 recall/forget 实测恢复，无需新会话或重启。
+    // 旧的「面板启用后新开一个会话（新建子会话无用）、必要时重启宿主」结论已否，防回潮。
+    assert.match(body, /下一轮重派/)
+    assert.ok(!/新开一个会话再派遣/.test(body), '不得要求用户新开会话绕固定源')
+    assert.ok(!/新建子会话无用/.test(body), '同上')
+    // 嵌入模型不可用时条目无向量、semantic 档漏检 → 召回必须带 keyword 兜底。
+    assert.match(body, /mode` 用 `keyword/)
     assert.ok(!/无则 bash 执行/.test(body), 'handbook must not route the collector to the CLI fallback')
     assert.ok(!body.includes('schedule_create')) // plan C must never leak into bodies
   })
 
-  it('falls back to the kb-state store and keeps it out of the read layering as a knowledge source', async () => {
+  it('falls back to the experts-kb-state store and keeps it out of the read layering as a knowledge source', async () => {
     // 上一条用例用显式空间名证明配置注入；这里省略该键，验默认值与读侧豁免。
     const manifest = await bundledNjcbTeamManifest()
     const template = await readWorkflowTemplate('advice')
     const { collectorStateStore, ...withoutStore } = collectorOpts
-    assert.equal(collectorStateStore, 'kb-state-injected')
+    assert.equal(collectorStateStore, 'experts-kb-state-injected')
     const body = composeTeamSkill(manifest, template, withoutStore)
-    assert.match(body, /状态是专用记忆空间 `kb-state`/)
+    assert.match(body, /状态是专用记忆空间 `experts-kb-state`/)
     assert.match(body, /KB_STATE_UNWRITABLE/)
     // 状态空间与业务缓存同被钉进 Memory View：读侧必须声明它不是知识源，
     // 否则一行水位线可能被当成部门业绩引用出去。
-    assert.match(body, /采集状态空间（本部署名为 `kb-state`[^）]*）是 collector 自己的水位线，\*\*不是知识源\*\*/)
+    assert.match(body, /采集状态空间（本部署名为 `experts-kb-state`[^）]*）是 collector 自己的水位线，\*\*不是知识源\*\*/)
     const off = composeTeamSkill(manifest, template, { ...withoutStore, collectorEnabled: false })
     assert.ok(!/采集状态空间/.test(off), 'collector 关闭时不得出现状态空间读侧文本')
   })
@@ -273,14 +283,14 @@ describe('M10 collector policy ({{COLLECTOR_POLICY}} + kb read layering)', () =>
     const manifest = await bundledNjcbTeamManifest()
     const template = await readWorkflowTemplate('advice')
     const on = composeTeamSkill(manifest, template, collectorOpts)
-    assert.match(on, /知识库缓存（kb 空间 `kb-digest`，由 collector 子会话维护，本会话只读）/)
+    assert.match(on, /知识库缓存（kb 空间 `experts-kb`，由 collector 子会话维护，本会话只读）/)
     assert.match(on, /时效规则优先于缓存便利/)
     assert.match(on, /只注入带该部门 tag 或宏观 tag（macro）的条目/)
-    const plain = composeTeamSkill(manifest, template, { wikiReadEnabled: true, wikiSink: 'mnemon', wikiMemoryStore: 'chat-digest' })
+    const plain = composeTeamSkill(manifest, template, { wikiReadEnabled: true, wikiSink: 'mnemon', wikiMemoryStore: 'experts-wiki' })
     assert.doesNotMatch(plain, /kb 空间/)
     assert.match(plain, /未启用（collectorEnabled=false）/)
     // off state: no template-side layering paragraphs (card/TEAM.md prose may
-    // still name kb-digest as the deployment's intended store — that is data,
+    // still name experts-kb as the deployment's intended store — that is data,
     // the engine-side policy must stay silent)
     assert.doesNotMatch(plain, /时效规则优先于缓存便利/)
     assert.doesNotMatch(plain, /采集作业手册/)
@@ -302,7 +312,8 @@ describe('M10 collector policy ({{COLLECTOR_POLICY}} + kb read layering)', () =>
     const template = await readWorkflowTemplate('review')
     const body = composeTeamSkill(manifest, template, collectorOpts)
     assert.match(body, /知识库采集（M10 collector）/)
-    const line = body.split('\n').find((l) => l.includes('知识库采集（M10 collector）'))
-    assert.ok(line.startsWith('4. ')) // 阶段 2 item slot, review.md
+    // 槽位首段现在是主会话的空间就绪自检；编号必须由槽位的第一行携带（续行是缩进）。
+    const line = body.split('\n').find((l) => l.includes('空间就绪自检'))
+    assert.ok(line.startsWith('4. **空间就绪自检'), `槽位首行未携带列表编号：${line.slice(0, 40)}`)
   })
 })

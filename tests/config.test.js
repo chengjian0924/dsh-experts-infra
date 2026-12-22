@@ -136,17 +136,17 @@ describe('resolveConfig: P1 mnemon sink keys', () => {
 })
 
 describe('resolveConfig: M10 collector keys', () => {
-  it('defaults: off, kb-digest, 6h throttle, 4-week recollect window', () => {
+  it('defaults: off, experts-kb, 6h throttle, 4-week recollect window', () => {
     const resolved = resolveConfig({})
     assert.equal(resolved.collectorEnabled, false)
-    assert.equal(resolved.kbMemoryStore, 'kb-digest')
+    assert.equal(resolved.kbMemoryStore, 'experts-kb')
     assert.equal(resolved.collectorMinProbeHours, 6)
     assert.equal(resolved.collectorRecollectWeeks, 4)
     // 2026-12-22 二次拍板（内网取证，docs/seams.md §20 S18）：状态不是文件——落
     // <dshHome> 采集子会话写不进（workspace-write 沙箱恒 EPERM），落工作区又把
-    // 水位线绑死在单个项目目录上（换目录=重新全量）。默认是专用空间 kb-state
+    // 水位线绑死在单个项目目录上（换目录=重新全量）。默认是专用空间 experts-kb-state
     // 里的一条全局记忆，与会话工作目录无关。
-    assert.equal(resolved.collectorStateStore, 'kb-state')
+    assert.equal(resolved.collectorStateStore, 'experts-kb-state')
   })
 
   it('strict boolean and positive ints', () => {
@@ -166,12 +166,12 @@ describe('resolveConfig: M10 collector keys', () => {
       () => resolveConfig({ wikiSink: 'file', collectorEnabled: true }),
       (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorEnabled requires wikiSink'),
     )
-    assert.equal(resolveConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'chat-digest', collectorEnabled: true }).collectorEnabled, true)
+    assert.equal(resolveConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'experts-wiki', collectorEnabled: true }).collectorEnabled, true)
   })
 
   it('accepts a volatile live ref at apply time and keeps the raw handle (M12)', () => {
     const ref = { get: () => true }
-    const resolved = resolveConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'chat-digest', collectorEnabled: ref })
+    const resolved = resolveConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'experts-wiki', collectorEnabled: ref })
     assert.equal(resolved.collectorEnabled, true)
     assert.equal(resolved.collectorEnabledLive, ref)
     assert.throws(() => resolveConfig({ collectorEnabled: { get: () => 'yes' } }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorEnabled'))

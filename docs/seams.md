@@ -759,6 +759,49 @@ this same forget in a fresh run/turn should succeed`——印证 README「不自
 …（Mnemon Native, forget=true, already active）；provider receipt reports status deleted / committed`
 ——证明上一轮的拒绝确实是**轮次钉死**，不是空间损坏或权限缺失。
 
+**同日二次拍板：采集状态从文件搬进 `kb-state` 空间（2026-12-22）**
+
+上一段「状态文件默认改工作区相对路径」的落地当天被推翻。用户原话（m00336）：「a这种方式也不是很好，
+最好是全局记忆，不然用户换了工作目录，又要重来一轮」。这条批评成立——**沙箱可写≠语义正确**：采集
+水位线记的是「某部门已采至第 N 周」，是跨项目的事实，把它存在某个仓库的 `.dsh/` 下等于每换一个
+工作目录就重新全量一次。
+
+最终形态：状态是 `collectorStateStore`（默认 `kb-state`）空间里带 tag `state:kb-collector` 的**一条
+全局记忆**，读写全走 `mnemon_recall` / `mnemon_remember` / `mnemon_forget`——正是本节第 3 条
+「记忆工具不过会话沙箱」的正面用法。`collectorStatePath` 同日退役，残留该键在泛化 unknown-key 报错
+之前单独 fail loud 给出迁移键名（红线 2）。`KB_STATE_UNWRITABLE` 保留，语义改为「状态通道不可用」
+（空间未预建 / 未启用 / 开席轮未钉住），处置仍是不重试、不静默、缓存照常入库。
+
+当初否掉方案 b 的两条理由，被现在的设计各自解掉一半：
+
+- **读-改-写要过 search/forget 与去重语义** → 缓存条目正文首行强制 `源：<源文件名>`，旧条目 id 一律
+  按该身份从库内反查；状态因此**不存**「文件→id」映射，只剩 lastProbe + 每部门水位线 + pending，
+  体积从 O(文件数×id) 降到 O(部门数)，稳在单条 8000 UTF-8 字节上限内（pending 超量截 200 项并在
+  上报注明，不冒险分片）。附带收益：旧文件态一旦与库内错位就是永久丢账，现在状态丢了只是重建一次。
+- **运维可见性变差** → 如实接受：状态不再能 `cat`，只能 `mnemon search --store kb-state` 或面板查看；
+  用户拍板**不留工作区镜像、单一真相**（m00340 选项「不留，单一真相」）。
+
+副作用一条已在读侧堵上：`kb-state` 与业务缓存同样被钉进每个会话的 Memory View，一行水位线可能被
+`mnemon_recall` 当成部门业绩捞出来——`kbReadPolicy()` 因此新增一段，声明状态空间**不是知识源**，
+命中即忽略、不得向用户转述。合规面不变：写状态的仍是 collector 子会话用记忆工具，引擎只渲染文本，
+`src/` 零写操作（红线 4）。
+
+**载体本身已在实机上跑通（2026-12-22 本机部署实跑）**：
+`node scripts/provision-mnemon-space.mjs`（不带参数）建出 `chat-digest` / `kb-digest` / `kb-state` 三库，
+脚本退出码 0；随后对 `kb-state` 做一次写读删：`mnemon remember … --store kb-state --tags
+state:kb-collector` → `action:"added"`（id `9fb931a1-…`）、`mnemon search "lastProbe 通道验证" --store
+kb-state --brief` → 命中且 score 1、`mnemon forget <id> --store kb-state` → `status:"deleted"` 且再检索
+为空。探针已删，库里不留假水位线。
+
+**顺手取到一条会误导排障的 CLI 寻址坑**：裸 `mnemon forget <id>`（不带 `--store`）**按活动空间解析**，
+跨空间的真实 id 报的是与软删完全同形的 `Error: forget: insight <id> not found or already deleted`——
+即「not found」不等于「已删/不存在」，可能只是寻址错了。这与本节上方「store id 与 CLI `--store` 是两个
+命名空间」是同一条坑的另一半。落地：手册第（7）步已要求工具侧 `mnemon_forget` 一律显式带
+`memoryBodyId`，`CLAUDE.md` 台账「mnemon CLI 变更/删除」行补记该现象与出处。
+
+**仍未验证**：`kb-state` 在面板启用后、collector 子会话经 `mnemon_*` 工具（非 CLI）读写该空间的完整
+一轮——需要面板开关 + 新开会话钉住清单，属部署期动作（README P4）。
+
 **删库后宿主 registry 里的幽灵条目（2026-12-22 清理时取证）**：`mnemon store remove
 8cc96585-e436-4d95-b60b-6d0f379c02e7 --data-dir /Users/kong/.mnemon` → stdout
 `Removed store "8cc96585-…"`、exit 0，`~/.mnemon/data/` 下该目录**已消失**，但

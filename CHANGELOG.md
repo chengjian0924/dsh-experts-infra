@@ -15,6 +15,27 @@
   （ok:false 带码文、裸快照旧形必须拒判）；strictCtx 代理升级为按 `remote.<ns>` 路径放行。
   接点台账 S15 两处错误记述修正（上轮「list() 返回快照本体」即本次事故源头）。
   用户实测开/关正常，`collectorEnabled: true` 已落 cordis.patch.yml。全套 408 例绿。
+- 变更：collector 采集状态从**文件**改为 `kb-state` 空间里的**一条全局记忆**（2026-12-22 同日二次拍板；
+  用户否掉上一条里刚落地的「工作区相对路径」方案：那样水位线随项目走，「用户换了工作目录，又要重来
+  一轮」）。配置面：新增 `collectorStateStore`（默认 `kb-state`，常量 `src/config.js:31`），
+  `collectorStatePath` **退役**——残留该键在 unknown-key 泛化报错之前单独 fail loud 报迁移键名；
+  `src/paths.js` 删 `DEFAULT_COLLECTOR_STATE_PATH`，随之无调用者的 `inlineSafePath` 一并删除。
+  手册面（`src/compose.js` collectorPolicy）：（1）自限流与（10）状态回写改成 `mnemon_recall` 按关键词
+  `state:kb-collector` 读、`mnemon_remember` 写、写完 forget 旧状态条目（记忆工具不过文件沙箱，正是
+  上一条取证里那条通道的正面用法）；（6）缓存条目正文首行强制 `源：<源文件名>`，（7）更新闭环改为
+  按该身份从库内反查 id——状态因此不再存「文件→id」映射，体积压进单条 8000 字节上限，且状态与库内
+  不一致时以库内为准（自愈，旧文件态一旦错位即永久丢账）。`KB_STATE_UNWRITABLE` 语义从「写不进文件」
+  改为「状态通道不可用」，上报仍不静默。读侧 `kbReadPolicy()` 新增一段：状态空间**不是知识源**，
+  召回命中即忽略、不得向用户转述（它与业务缓存同样被钉进 Memory View）。写状态的仍是 collector 子会话，
+  引擎只渲染文本——宪法红线 4「引擎只读」未松动。`scripts/provision-mnemon-space.mjs` 不带参数即预建
+  默认三空间（chat-digest / kb-digest / kb-state）。全套 409 例绿（config 用例改写并拆出「退役键」用例、compose 断言改写加读侧豁免断言）。
+  本机已实跑部署步骤并验证状态载体：`node scripts/provision-mnemon-space.mjs` 建出 chat-digest / kb-digest /
+  kb-state 三库；`mnemon remember --store kb-state --tags state:kb-collector` → `action:"added"`，
+  `mnemon search --store kb-state` 命中（score 1），`mnemon forget --store kb-state` → `status:"deleted"`
+  且检索立即排除（探针 id `9fb931a1-…`，已清理，库里不留假水位线）。顺带取到一条 CLI 寻址坑：
+  **不带 `--store` 的 `mnemon forget` 按活动空间解析**，跨空间 id 假报 `not found or already deleted`
+  ——手册（7）已要求工具侧 forget 显式带 `memoryBodyId`，CLAUDE.md 台账同步。**仍未验证**：kb-state 经
+  面板启用后 collector 子会话用 `mnemon_*` 工具读写该空间的完整一轮（需面板开关 + 新开会话，见 README P4）。
 - 修复：内网部署 collector 报「记忆空间新建目录权限问题」（2026-12-22 内网报障 + 本机取证）。
   根因两条，都出在把「写宿主文件」当成子会话能做的事：①旧采集手册在 mnemon 工具缺席时回退
   「bash 跑 `mnemon` CLI」，而子会话文件工具受 DSH file policy（默认 workspace-write）约束，

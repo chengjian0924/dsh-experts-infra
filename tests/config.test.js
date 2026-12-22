@@ -142,11 +142,11 @@ describe('resolveConfig: M10 collector keys', () => {
     assert.equal(resolved.kbMemoryStore, 'kb-digest')
     assert.equal(resolved.collectorMinProbeHours, 6)
     assert.equal(resolved.collectorRecollectWeeks, 4)
-    // 2026-12-22 内网取证后拍板：默认必须是**会话工作区相对路径**。旧默认经
-    // path.join 落在 <dshHome>/experts/ 下，采集子会话的文件工具在 workspace-write
-    // 沙箱内恒 `Operation not permitted`（docs/seams.md §20 S18），自限流随之失效。
-    assert.equal(resolved.collectorStatePath, '.dsh/experts/collector/kb-state.json')
-    assert.doesNotMatch(resolved.collectorStatePath, /^[/~]/) // 防回潮：默认不得指向沙箱外
+    // 2026-12-22 二次拍板（内网取证，docs/seams.md §20 S18）：状态不是文件——落
+    // <dshHome> 采集子会话写不进（workspace-write 沙箱恒 EPERM），落工作区又把
+    // 水位线绑死在单个项目目录上（换目录=重新全量）。默认是专用空间 kb-state
+    // 里的一条全局记忆，与会话工作目录无关。
+    assert.equal(resolved.collectorStateStore, 'kb-state')
   })
 
   it('strict boolean and positive ints', () => {
@@ -191,14 +191,26 @@ describe('resolveConfig: M10 collector keys', () => {
     assert.equal(liveCollectorEnabled({ collectorEnabled: true, wikiSink: { get: () => 'mnemon' } }), true)
   })
 
-  it('collectorStatePath is inline-safe (single-line markdown-safe text)', () => {
-    for (const bad of ['a`b', 'a|b', 'a\nb', 'a\\b', 'a\u0001b']) {
+  it('collectorStateStore is a trimmed non-empty string', () => {
+    assert.equal(resolveConfig({ collectorStateStore: ' kb-global ' }).collectorStateStore, 'kb-global')
+    for (const bad of ['', '   ', null]) {
       assert.throws(
-        () => resolveConfig({ collectorStatePath: bad }),
-        (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorStatePath'),
+        () => resolveConfig({ collectorStateStore: bad }),
+        (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorStateStore'),
         `must reject ${JSON.stringify(bad)}`,
       )
     }
-    assert.equal(resolveConfig({ collectorStatePath: ' C:/tmp/kb-state.json ' }).collectorStatePath, 'C:/tmp/kb-state.json') // trims, keeps forward slashes
+  })
+
+  it('retired collectorStatePath fails loud naming its replacement', () => {
+    // 同日退役的键不能静默落到 unknown-key 泛化报错里：用户手改过该键的部署，
+    // 报错必须一次说清「文件态已退役、改配 collectorStateStore」。
+    assert.throws(
+      () => resolveConfig({ collectorStatePath: '/tmp/kb-state.json' }),
+      (e) => e.code === 'INVALID_CONFIG'
+        && e.message.includes('collectorStatePath')
+        && e.message.includes('was removed')
+        && e.message.includes('collectorStateStore'),
+    )
   })
 })

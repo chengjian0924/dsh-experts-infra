@@ -15,11 +15,19 @@
  */
 
 import { pluginError } from './errors.js'
-import { DEFAULT_COLLECTOR_STATE_PATH } from './paths.js'
 import { MCP_SERVER_NAME } from './mcp.js'
 import { CARD_FENCE_PATTERN, MAX_CARD_BYTES } from './manifest.js'
 
-const ALLOWED_KEYS = ['providerName', 'dshHome', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiSink', 'wikiMemoryStore', 'wikiMemoryDataDir', 'wikiMemoryBin', 'wikiReadEnabled', 'collectorEnabled', 'kbMemoryStore', 'collectorStatePath', 'collectorMinProbeHours', 'collectorRecollectWeeks', 'egressEnabled', 'egressBlockedTools', 'egressMcpAllowServers', 'teamWatchEnabled', 'teamWatchDebounceMs', 'teamWatchPollIntervalMs', 'teamWatchMaxWatchers', 'mentionArbitration', 'modelHintAuditEnabled', 'disabledTeams', 'disabledExperts', 'teamEdits']
+const ALLOWED_KEYS = ['providerName', 'dshHome', 'mentionEnabled', 'mentionMatchMode', 'mentionAliases', 'mentionExtraTerms', 'mentionRenderBody', 'wikiEnabled', 'wikiPath', 'wikiModel', 'wikiMaxTokens', 'wikiRedactPatterns', 'wikiMaxTranscriptChars', 'wikiTimeoutMs', 'wikiTriggerScope', 'wikiSink', 'wikiMemoryStore', 'wikiMemoryDataDir', 'wikiMemoryBin', 'wikiReadEnabled', 'collectorEnabled', 'kbMemoryStore', 'collectorStateStore', 'collectorMinProbeHours', 'collectorRecollectWeeks', 'egressEnabled', 'egressBlockedTools', 'egressMcpAllowServers', 'teamWatchEnabled', 'teamWatchDebounceMs', 'teamWatchPollIntervalMs', 'teamWatchMaxWatchers', 'mentionArbitration', 'modelHintAuditEnabled', 'disabledTeams', 'disabledExperts', 'teamEdits']
+
+/**
+ * M10 collector state lives in its own memory space (2026-12-22 拍板). It used
+ * to be a JSON file under dshHome; that path is unreachable for a sub-session's
+ * file tools (workspace-write sandbox) and a workspace-relative replacement
+ * would tie the watermark to the project directory. A memory-space entry is
+ * global and writable from inside the sandbox by the mnemon tools themselves.
+ */
+export const DEFAULT_COLLECTOR_STATE_STORE = 'kb-state'
 
 const TEAM_EDIT_KEYS = ['team', 'description', 'whenToUse', 'experts']
 const EXPERT_EDIT_KEYS = ['id', 'card']
@@ -112,20 +120,6 @@ function invalidNull(field) {
  * same stance as manifest inline fields. Relative values are resolved against
  * dshHome by the caller.
  */
-function inlineSafePath(value, field) {
-  if (typeof value !== 'string' || value.trim() === '') {
-    throw pluginError(`dsh-experts: ${field} must be a non-empty string`, 'INVALID_CONFIG')
-  }
-  const trimmed = value.trim()
-  if (/[\u0000-\u001f\u007f`|\\]/.test(trimmed)) {
-    throw pluginError(
-      `dsh-experts: ${field} must not contain control characters, backticks, pipes or backslashes (rendered into skill bodies; Windows paths are accepted with forward slashes, e.g. C:/Users/me/x.json): ${JSON.stringify(trimmed.slice(0, 80))}`,
-      'INVALID_CONFIG',
-    )
-  }
-  return trimmed
-}
-
 /** M4 blocked-tool entries: exact names or `prefix*` wildcards (trailing star only). */
 function blockedTools(value) {
   const resolved = value === null ? invalidNull('egressBlockedTools') : value ?? ['web_search', 'web_fetch']
@@ -178,6 +172,14 @@ export function resolveConfig(config = {}) {
   if (config === null || typeof config !== 'object' || Array.isArray(config)) {
     throw pluginError('dsh-experts: config must be an object', 'INVALID_CONFIG')
   }
+  // 2026-12-22：collectorStatePath 退役（状态改存 collectorStateStore 记忆空间）。
+  // 残留键单独报错而不是落到泛化 unknown-key——红线 2 要求一次定位到字段并给出迁移键名。
+  if ('collectorStatePath' in config) {
+    throw pluginError(
+      `dsh-experts: collectorStatePath was removed on 2026-12-22 (collector state is a memory-space entry now, not a file); use collectorStateStore (default ${DEFAULT_COLLECTOR_STATE_STORE}) instead`,
+      'INVALID_CONFIG',
+    )
+  }
   const unknown = Object.keys(config).filter((key) => !ALLOWED_KEYS.includes(key))
   if (unknown.length > 0) {
     throw pluginError(
@@ -219,14 +221,12 @@ export function resolveConfig(config = {}) {
   const kbMemoryStore = nonEmptyString(config.kbMemoryStore, 'kb-digest', 'kbMemoryStore')
   const collectorMinProbeHours = positiveInt(config.collectorMinProbeHours, 6, 'collectorMinProbeHours')
   const collectorRecollectWeeks = positiveInt(config.collectorRecollectWeeks, 4, 'collectorRecollectWeeks')
-  // 2026-12-22 拍板（内网取证）：默认值改为**会话工作区相对路径**，理由见
-  // paths.js DEFAULT_COLLECTOR_STATE_PATH 注释与 docs/seams.md §20 S18——旧默认
-  // 落在 <dshHome>/experts/ 下，采集子会话的文件工具在 workspace-write 沙箱内
-  // 恒 `Operation not permitted`，自限流与水位线形同虚设。显式配置仍走
-  // inlineSafePath（绝对路径合法，前提是部署把该路径放进子会话可写区）。
-  const collectorStatePath = config.collectorStatePath === undefined
-    ? DEFAULT_COLLECTOR_STATE_PATH
-    : inlineSafePath(config.collectorStatePath, 'collectorStatePath')
+  // 2026-12-22 拍板（内网取证，docs/seams.md §20 S18）：采集状态不再是文件——旧默认
+  // `<dshHome>/experts/collector/kb-state.json` 在采集子会话的 workspace-write 沙箱内
+  // 恒 `Operation not permitted`，改成工作区相对路径又把水位线绑死在单个项目目录上。
+  // 状态改为 collectorStateStore 空间里的一条全局记忆（记忆工具不过文件沙箱，实测可用）。
+  // store id 的 charset 门控在 compose.js：渲染进技能 body 前按 kb 空间同一 slug 校验。
+  const collectorStateStore = nonEmptyString(config.collectorStateStore, DEFAULT_COLLECTOR_STATE_STORE, 'collectorStateStore')
   return Object.freeze({
     providerName: nonEmptyString(config.providerName, 'dsh-experts', 'providerName'),
     dshHome,
@@ -253,7 +253,7 @@ export function resolveConfig(config = {}) {
     // plain values stay plain). liveCollectorEnabled() is the only consumer.
     collectorEnabledLive: config.collectorEnabled,
     kbMemoryStore,
-    collectorStatePath,
+    collectorStateStore,
     collectorMinProbeHours,
     collectorRecollectWeeks,
     egressEnabled: strictBoolean(config.egressEnabled, true, 'egressEnabled'),

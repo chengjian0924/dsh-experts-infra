@@ -274,7 +274,7 @@ export async function loadTeam(resolved, candidate, options = {}) {
     wikiMemoryStore: resolved.wikiMemoryStore,
     collectorEnabled,
     kbMemoryStore: resolved.kbMemoryStore,
-    collectorStatePath: resolved.collectorStatePath,
+    collectorStateStore: resolved.collectorStateStore,
     collectorMinProbeHours: resolved.collectorMinProbeHours,
     collectorRecollectWeeks: resolved.collectorRecollectWeeks,
   })

@@ -41,7 +41,7 @@
   `kb-digest` 记忆空间；水位线 + 保护窗 2 周（周报每周五上传节奏，新鲜材料直查源库）+ 重采窗 4 周兜修订。
 - 双空间隔离：`kb-digest`（KB 缓存）/ `chat-digest`（会话纪要），互不污染召回；store id 必须 ASCII slug
   （mnemon CLI 拒中文名）。
-- 状态文件默认 `.dsh/experts/collector/kb-state.json`（**相对路径**，2026-12-22 起；引擎只渲染路径，读写在采集子会话的文件工具里发生——绝对路径会被 workspace-write 沙箱拒写，见 docs/seams.md §20）；
+- 采集状态落在 `collectorStateStore`（默认 `kb-state`）空间里的**一条全局记忆**（tag `state:kb-collector`；2026-12-22 二次拍板，文件形态 `collectorStatePath` 已退役——子会话文件工具受 workspace-write 沙箱限制，且工作区相对路径会把水位线绑死在单个项目上，见 docs/seams.md §20）；读写都在采集子会话的 mnemon 记忆工具里发生，引擎只渲染文本；
   自限流 `collectorMinProbeHours=6`。
 - 单条 remember 上限 8000 字符，超限引擎侧分片（seams 台账）。
 - **2026-12-21 拍板：随包默认关闭**（`collectorEnabled` 仅 `DSH_EXPERTS_COLLECTOR=1` 或面板活键开启）。
@@ -83,10 +83,11 @@
 4. **派遣容量**：宿主 `subagent.maxDepth ≥ 2`（默认 1，entry→director→collector/specialist 两级链
    不可达；seams §176-179 + 台账 maxDepth 行。GUI 设置卡「最大递归深度」可改，volatile）。
 5. **mnemon 依赖**：`wikiSink=mnemon` 且内网机器装有 `mnemon` CLI（GUI PATH 不含安装目录时配
-   `wikiMemoryBin` 绝对路径）；`kb-digest`/`chat-digest` 空间首写自动建库。
+   `wikiMemoryBin` 绝对路径）；三个空间都要在部署期预建并启用（会话沙箱建不了库，见 docs/seams.md §20）：
+   `node scripts/provision-mnemon-space.mjs`（不带参数即建 `chat-digest` `kb-digest` `kb-state`）。
 6. 以上就绪后再开 `DSH_EXPERTS_COLLECTOR=1`（或面板运维行）。
    验收：新建专家任务 → collector 子会话出现在 `list_agents` → `kb-digest` 有分片条目 →
-   `kb-state.json` 水位线更新。
+   `kb-state` 空间出现 tag `state:kb-collector` 的水位线条目（`mnemon search "lastProbe" --store kb-state`）。
 
 ### B. GUI 实证确认（低风险，需目检）
 

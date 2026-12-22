@@ -168,13 +168,19 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   slug**，只对得上 CLI 那条通道——两套并存时彼此看不见数据。部署请统一走预建（slug 可读、
   可配置、可离线核对）；collector 手册则要求先 `mnemon_memory_bodies` 按 name 取真实 id 再写，
   避免拿 `${kb}` 当 id 硬试。
-- **手册契约（`src/compose.js` collectorPolicy）**：写侧只用 `mnemon_remember` /
-  `mnemon_forget` 工具，**禁止**子会话调 `mnemon_memory_body_create`、**禁止** bash 跑 `mnemon`
-  CLI 或直写 `~/.mnemon`（旧手册的「无工具则 bash CLI」回退正是内网报错的来源，已删）；
-  空间缺失/未启用/只读 → 一行上报 `KB_SPACE_MISSING` 后收工，不自建不重试；状态文件写不进 →
-  把完整状态 JSON 附在 `report` 行回传并标 `KB_STATE_UNWRITABLE`（默认 `collectorStatePath` 自
-  2026-12-22 起是**工作区相对**路径 `.dsh/experts/collector/kb-state.json`，就在沙箱可写区内；
-  只有部署显式把它配到沙箱外的绝对路径（或工作区本身只读）才会走到这条降级）。
+- **手册契约（`src/compose.js` collectorPolicy）**：写侧（缓存条目**与采集状态**）只用
+  `mnemon_remember` / `mnemon_forget` / `mnemon_recall` 工具，**禁止**子会话调
+  `mnemon_memory_body_create`、**禁止** bash 跑 `mnemon` CLI 或直写 `~/.mnemon`（旧手册的
+  「无工具则 bash CLI」回退正是内网报错的来源，已删）；空间缺失/未启用/只读 → 一行上报
+  `KB_SPACE_MISSING` 后收工，不自建不重试。
+- **采集状态是一条全局记忆，不是文件**（2026-12-22 二次拍板，见 `docs/seams.md` §20）：旧默认
+  `<dshHome>/experts/collector/kb-state.json` 在采集子会话的 workspace-write 沙箱内恒
+  `Operation not permitted`（缓存写了、状态没记 = 每轮重新全量）；改成工作区相对路径虽可写，
+  却把水位线绑死在单个项目目录上。现落在 `collectorStateStore`（默认 `kb-state`）空间的
+  **一条记忆**里，与会话工作目录无关；状态条目带 tag `state:kb-collector`，与业务缓存分空间
+  存放，读侧纪律明确它**不是知识源**（不得被当部门业绩召回引用）。条目身份靠正文首行
+  `源：<源文件名>` 反查，状态里不再存「文件→id」映射（既压住 8000 字节单条上限，也让状态
+  与库内不一致时可自愈）。状态通道不可用 → 缓存照常入库，收工上报 `KB_STATE_UNWRITABLE`。
 
 ### Wiki 增长治理与冲突约定
 
@@ -362,8 +368,8 @@ my-team/
 | `wikiMemoryDataDir` | （不设置） | P1：mnemon 基础数据目录（注意 CLI 自行追加 `data/`；不设置走 CLI 默认 `~/.mnemon`）。指向别处时新空间不会出现在 dsh-mnemon 面板——它只扫自己的 dataDir |
 | `wikiReadEnabled` | `true` | 读取端开关：false 时模板指示模型忽略 wiki，且 M4 闸门硬拦截专家树内的读路径——file sink 拦 wiki 文件读取，`wikiSink=mnemon` 拦五个 mnemon 召回类工具（见 M3 节 P2 条） |
 | `collectorEnabled` | `false` | M10：知识库采集开关（要求 `wikiSink=mnemon`，否则 fail loud）。true 时技能 body 注入 COLLECTOR_POLICY——lead 每个新任务首回合惰性派遣一个后台 collector 子会话，把知识库 13 文件夹的总结缓存进 kb 空间（水位线+保护窗 2 周+重采窗兜修订；周报每周五上传节奏）。M12 起为 volatile 活键：专家团面板运维行可直接开关，写后下一次装配即生效，无需重启。**随包部署默认关**（2026-12-21 拍板由默认开改为默认关）：cordis.patch.yml 仅在环境变量 `DSH_EXPERTS_COLLECTOR=1` 时注入 true（与 schema 默认 `false` 对齐；开启也可走面板运维行活键） |
-| `kbMemoryStore` | `kb-digest` | M10：知识库缓存记忆空间的 store id（ASCII slug；与 `wikiMemoryStore` 会话纪要空间分开存放，两类内容互不污染召回）。**空间本身在部署期预建**：`node scripts/provision-mnemon-space.mjs <该 id> <wikiMemoryStore>`，采集子会话不再试图建库建空间（沙箱必败，见上节） |
-| `collectorStatePath` | `.dsh/experts/collector/kb-state.json`（**相对路径**） | M10：collector 状态文件（每部门水位线、源文件→条目 id 映射、pending 队列、lastProbe）。引擎只把路径渲染进纪律文本，读写由采集子会话用文件工具执行。默认取相对路径正是为了落进**会话文件沙箱**（workspace-write）的可写区——2026-12-22 内网取证：旧默认 `<dshHome>/experts/collector/kb-state.json` 在子会话里恒 `Operation not permitted`，水位线与自限流随之失效。代价：状态随项目走，跨项目共享一份水位线需显式配成子会话可写的绝对路径；配到沙箱外仍写不进时，collector 附完整 JSON 上报 `KB_STATE_UNWRITABLE`（退化全量枚举，不静默） |
+| `kbMemoryStore` | `kb-digest` | M10：知识库缓存记忆空间的 store id（ASCII slug；与 `wikiMemoryStore` 会话纪要空间分开存放，两类内容互不污染召回）。**空间本身在部署期预建**：`node scripts/provision-mnemon-space.mjs <该 id> <wikiMemoryStore> <collectorStateStore>`，采集子会话不再试图建库建空间（沙箱必败，见上节） |
+| `collectorStateStore` | `kb-state` | M10：collector **采集状态所在记忆空间** 的 store id（ASCII slug；2026-12-22 二次拍板，取代同日退役的文件键 `collectorStatePath`——残留该键 fail loud 报迁移）。状态是这个空间里带 tag `state:kb-collector` 的**一条全局记忆**（lastProbe + 每部门水位线 + pending），读写走 `mnemon_*` 工具：既不受会话文件沙箱限制，也不随工作目录变化（换项目不再重新全量）。**空间需部署期预建并在面板启用**：`node scripts/provision-mnemon-space.mjs <wikiMemoryStore> <kbMemoryStore> <该 id>`；通道不可用时 collector 缓存照常入库并上报 `KB_STATE_UNWRITABLE`，下次派遣按库内条目重建水位线，不静默 |
 | `collectorMinProbeHours` | `6` | M10：collector 自限流阈值（状态 `lastProbe` 距今不足该小时数则秒退，压掉重复派遣的成本） |
 | `collectorRecollectWeeks` | `4` | M10：重采窗（水位线向旧滚 N 周内已缓存条目重取原文重总结，覆盖行内修订；最近 2 周保护窗不入缓存，直查源库） |
 | `egressEnabled` | `true` | M4：专家子会话外发门控开关 |
@@ -401,7 +407,7 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - **wiki 没写**：确认该回合确实派遣了专家（`subagent` 的 `description` 以 `<团队名> lead`/`expert:` 开头）；再查会话事件 `plugin:dsh-experts/wiki` 的 outcome（`skipped-no-model` / `rejected-redaction` / `failed` / `written`）。
 - **知识通道不可用**：专家报告 blockers 出现「知识库通道不可用」时，检查 `team.json` 的 `knowledge.mcp.server` 与宿主 MCP 配置的服务器名一致；MCP deny 查会话事件 `plugin:dsh-experts/egress`（detail 含 `MCP server`）。
 - **collector 上报 `KB_SPACE_MISSING`**：kb 空间没预建、没在面板启用，或该会话开席时没钉进 Memory View（`dsh-mnemon is configured read-only` 另查 dsh-mnemon 的 `writeEnabled`）。处置顺序：终端跑 `node scripts/provision-mnemon-space.mjs --check <kb 空间>` 看库在不在 → 刷新记忆面板看登记了没 → 面板打开启用开关 → **新开一个会话**再触发采集。绝不在会话里让 agent 自建空间。
-- **collector 上报 `KB_STATE_UNWRITABLE`**：状态路径落在会话沙箱外——默认相对路径不会触发，出现即说明该部署把 `collectorStatePath` 配成了沙箱外的绝对路径，或会话工作区本身只读。缓存条目照常入库，只是下次派遣退化为全量枚举；改回工作区内可写路径，或给该部署的会话放宽文件策略。
+- **collector 上报 `KB_STATE_UNWRITABLE`**：状态通道不可用——`kb-state` 空间没预建、面板没启用，或该会话开席时没把它钉进 Memory View（判据同上一条 `KB_SPACE_MISSING`，只是发生在写状态那一步）。缓存条目照常入库，只是下次派遣要按库内条目重建水位线（首轮近似全量枚举）。处置：`node scripts/provision-mnemon-space.mjs --check kb-state` 看库在不在 → 面板打开启用开关 → **新开会话**再触发采集；改空间名则配 `collectorStateStore` 后同样预建启用。
 
 ## 已知问题（v0.1）
 

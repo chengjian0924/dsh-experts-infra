@@ -47,9 +47,10 @@
         # 随包默认关闭（2026-12-21 拍板，与 schema 默认 false 对齐）：要开设 DSH_EXPERTS_COLLECTOR=1，或面板运维行打开（M12 活键，下一次装配即生效）
         collectorEnabled: !!js process.env.DSH_EXPERTS_COLLECTOR === '1'
         kbMemoryStore: !!js process.env.DSH_EXPERTS_KB_STORE?.trim() || 'kb-digest'
-        # 状态文件（collector 子会话读写；不设置走**会话工作区相对**路径 .dsh/experts/collector/kb-state.json
-        # ——2026-12-22 内网取证：绝对路径落在 <dshHome> 下时子会话文件工具恒 EPERM，见 docs/seams.md §20）
-        collectorStatePath: !!js process.env.DSH_EXPERTS_COLLECTOR_STATE?.trim() || undefined
+        # 采集状态所在空间（2026-12-22 二次拍板：状态是**全局记忆条目**不是文件——文件通道受会话
+        # 沙箱限制且工作区相对路径把水位线绑死在单个项目上，见 docs/seams.md §20）。
+        # 该空间与 kbMemoryStore 一样要先在终端预建并启用：scripts/provision-mnemon-space.mjs kb-digest kb-state
+        collectorStateStore: !!js process.env.DSH_EXPERTS_COLLECTOR_STORE?.trim() || 'kb-state'
         collectorMinProbeHours: !!js Number(process.env.DSH_EXPERTS_COLLECTOR_PROBE_HOURS || 6)
         collectorRecollectWeeks: !!js Number(process.env.DSH_EXPERTS_COLLECTOR_RECOLLECT_WEEKS || 4)
         # M4 外发门控：专家子会话树（subagent/catalog 血缘）内禁用名单工具

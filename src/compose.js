@@ -11,7 +11,8 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pluginError } from './errors.js'
-import { DEFAULT_COLLECTOR_STATE_PATH, templatesDir } from './paths.js'
+import { DEFAULT_COLLECTOR_STATE_STORE } from './config.js'
+import { templatesDir } from './paths.js'
 
 /**
  * Findings output schema handed to each specialist's subagent call. Kept to a
@@ -214,12 +215,16 @@ function wikiRecallPolicy(store) {
  * and the manager-facing tag filter. Returns '' when the collector is off so
  * the read policy stays byte-identical to pre-M10 behavior.
  */
-function kbReadPolicy(kbStore) {
+function kbReadPolicy(kbStore, stateStore) {
   if (!MEMORY_STORE_ID.test(kbStore ?? '')) return ''
+  // 2026-12-22：状态从文件搬进 kb-state 空间后，它会跟业务缓存一起被钉进 Memory
+  // View——必须在读侧明确它不是知识源，否则召回可能把一行水位线当成部门业绩引用。
+  const stateName = MEMORY_STORE_ID.test(stateStore ?? '') ? stateStore : 'kb-state'
   return [
     `**知识库缓存（kb 空间 \`${kbStore}\`，由 collector 子会话维护，本会话只读）**：背景、口径、历史做法类问题优先 \`mnemon_recall\`（\`memoryBodyIds\` 传 \`["${kbStore}"]\`，query 带部门与主题词）；缓存条目一律按「截至某周」的时间戳口径引用，条目里没有的周次就是没有，不得脑补；`,
     '时效规则优先于缓存便利：问题涉及「最新 / 本周 / 上周 / 第 N 周 / 核实具体数字」，或问题时间窗晚于缓存水位线覆盖的周次 → 直接查询原始知识库（见下方知识库通道），缓存条目只能作为对照背景；',
-    `派遣部门 specialist 时，lead 从 kb 空间召回的条目必须按 tag 过滤——只注入带该部门 tag 或宏观 tag（macro）的条目，跨部门缓存条目不得进入该 specialist 的 prompt；specialist 自身不调用记忆工具。`,
+    `派遣部门 specialist 时，lead 从 kb 空间召回的条目必须按 tag 过滤——只注入带该部门 tag 或宏观 tag（macro）的条目，跨部门缓存条目不得进入该 specialist 的 prompt；specialist 自身不调用记忆工具；`,
+    `采集状态空间（本部署名为 \`${stateName}\`，条目带 tag \`state:kb-collector\`）是 collector 自己的水位线，**不是知识源**：任何召回命中它一律忽略，不得作为依据引用，也不得向用户转述。`,
   ].join('')
 }
 
@@ -238,8 +243,8 @@ const KNOWLEDGE_ABSENT = '**知识库**：本团队未声明知识库通道（te
  * sub-session prompt. Rendered only when wikiSink=mnemon && collectorEnabled;
  * otherwise a one-line filler so the numbered list stays intact.
  * All injected values are config-validated: kb store is slug-checked here
- * (charset gate for the embedded markdown), numbers come from positiveInt,
- * state path passed the inlineSafePath gate in config.js.
+ * (charset gate for the embedded markdown) and so is the collector state
+ * store; numbers come from positiveInt.
  */
 const KB_STORE_SLUG = MEMORY_STORE_ID
 
@@ -255,12 +260,18 @@ function collectorPolicy(options) {
     )
   }
   const teamName = options.teamName
-  const statePath = options.collectorStatePath ?? DEFAULT_COLLECTOR_STATE_PATH
+  const kbState = options.collectorStateStore ?? DEFAULT_COLLECTOR_STATE_STORE
+  if (!KB_STORE_SLUG.test(kbState)) {
+    throw pluginError(
+      `dsh-experts: collectorStateStore must match ${KB_STORE_SLUG} to render the collector policy, got ${JSON.stringify(kbState)}`,
+      'INVALID_CONFIG',
+    )
+  }
   const minHours = options.collectorMinProbeHours
   const recollectWeeks = options.collectorRecollectWeeks
   return [
     `**知识库采集（M10 collector）**：本部署把知识库摘要缓存进记忆空间 \`${kb}\`。lead 每个**新任务**的首回合用 \`subagent\` 派遣一次后台采集会话（\`description\`：\`${teamName} collector\`，\`run_in_background\`：\`true\`）：派遣后不等结果、不向用户转述、不阻塞主任务；同一任务的后续回合与同一会话的重复提问不再派遣；采集成败与本次回答无关，失败也不得向用户解释或道歉（缓存新鲜度问题由时效规则兜底）。派遣 prompt 必须包含下方《采集作业手册》全文与今天日期。`,
-    `〈采集作业手册（collector 子会话专用，不做业务分析）〉（1）**自限流**：读状态文件 \`${statePath}\`（相对路径按本采集子会话的工作目录解析），不存在 = 首次全量初始化；其中 \`lastProbe\` 距今 < ${minHours} 小时 → 直接收工上报「限流跳过」。（2）以你上下文里的当前日期判定 ISO 周号 W；（3）用知识库工具（\`mcp__njcb-kb__*\` 前缀，以会话实际工具名为准）枚举 13 个文件夹（12 个部门周报 + 1 个宏观战略），只取文件名列表，不读正文；（4）**水位线**：每部门状态记已采至第 N 周，周次 ≤ N 跳过；周次 > N 且 ≤ W−2 的新文件才入采（每周五上传，最近 2 周是快变保护窗，不入缓存）；（5）**重采窗**：水位线向旧滚 ${recollectWeeks} 周内的已缓存条目逐个重取原文重总结，覆盖修订；（6）每文件一条缓存条目：≤300 字要点总结（关键数字、结论、风险），正文中的姓名/电话/证件号/账号一律剔除；条目尾部记 tags：\`dept-<部门id>\`、周报另记 \`week-W<NN>\`、宏观文件夹条目用 \`macro\`；（7）**更新闭环**：新总结 remember 成功拿到 id 后才 forget 旧 id；forget 报「已删除」按非致命容忍；remember 回执为 skipped 时其 id 是幽灵 id，绝不写入状态；（8）**写侧只用本会话的 mnemon 记忆工具**：\`mnemon_remember\` 显式带 \`memoryBodyId\`（= 本部署中名为 \`${kb}\` 的那个空间的真实 id；不确定就先 \`mnemon_memory_bodies\` 按 name 查——面板/工具建的空间 id 可能是 UUID，不等于 \`${kb}\`；该查询若被 M4 读取门控拒了就按 \`${kb}\` 直接试一次），category context、importance 3、source agent；删旧条目只用 \`mnemon_forget\`。**禁止在子会话里新建记忆空间**（\`mnemon_memory_body_create\`/\`mnemon_memory_body_update\` 一律不调），**禁止用 bash 或文件工具跑 \`mnemon\` CLI、直写 \`~/.mnemon\`**：采集子会话的文件工具受宿主沙箱（默认 workspace-write）约束，写 \`~/.mnemon\`、\`~/.dsh\` 恒为 \`Operation not permitted\`，且 danger-full-access 的申请不会转交给记忆工具、也不会转交给记忆工具自己委派的子代理。空间不在本会话可用清单 / 未启用 / 报 \`dsh-mnemon is configured read-only\` → 一行上报 \`KB_SPACE_MISSING\` 与确切原因后收工：不自建、不换通道、不重试；（9）**批量预算**：本次最多处理 15 个文件，未处理项写进状态 \`pending\` 留给下次派遣；（10）**状态回写** \`${statePath}\`（JSON）：\`{"lastProbe":"<ISO时间>","departments":{"<部门id>":{"watermarkWeek":N,"files":{"<源文件名>":{"entryId":"<id>","week":N}}}},"macro":{"files":{...}},"pending":["<未处理文件>",...]}\`；回写用文件工具写该路径（默认值是**相对路径**，落在采集子会话的工作区内，workspace-write 沙箱可直接写）。若部署把 \`collectorStatePath\` 配成了沙箱外的绝对路径而被拒（\`Operation not permitted\`），**不换目录、不重试**：把完整状态 JSON 原样附在 \`report\` 行回传并标注 \`KB_STATE_UNWRITABLE\`（本轮缓存条目照常入库，下次派遣退化为全量初始化；要恢复自限流就把它改回会话工作区内的可写路径，见 README P4）；（11）宏观文件夹退化为名单比对：新文件入采（tag \`macro\`），名单消失的文件 forget 对应条目并删映射；（12）结束前调用 \`report\` 向 lead 回传一行：探测文件夹数 / 新采数 / 重采数 / 失败数与原因。`,
+    `〈采集作业手册（collector 子会话专用，不做业务分析）〉（1）**自限流**：采集状态是专用记忆空间 \`${kbState}\` 里的**一条全局记忆**（与 \`${kb}\` 业务缓存分空间存放，与会话工作目录无关，不再落文件）：先 \`mnemon_memory_bodies\` 按 name 取 \`${kbState}\` 的真实 id（面板/工具建的空间 id 可能是 UUID），再 \`mnemon_recall\`（\`memoryBodyIds\` 传该 id，query 带 \`state:kb-collector\` 与 \`lastProbe\` 关键词——召回工具没有 tag 过滤参数，命中后按正文那段 JSON 自己认）找状态条目；查不到 = 首次全量初始化；命中多条取 \`lastProbe\` 最新者为权威、其余 forget 掉（自愈）；其中 \`lastProbe\` 距今 < ${minHours} 小时 → 直接收工上报「限流跳过」。（2）以你上下文里的当前日期判定 ISO 周号 W；（3）用知识库工具（\`mcp__njcb-kb__*\` 前缀，以会话实际工具名为准）枚举 13 个文件夹（12 个部门周报 + 1 个宏观战略），只取文件名列表，不读正文；（4）**水位线**：每部门状态记已采至第 N 周，周次 ≤ N 跳过；周次 > N 且 ≤ W−2 的新文件才入采（每周五上传，最近 2 周是快变保护窗，不入缓存）；（5）**重采窗**：水位线向旧滚 ${recollectWeeks} 周内的已缓存条目逐个重取原文重总结，覆盖修订；（6）每文件一条缓存条目：≤300 字要点总结（关键数字、结论、风险），正文**首行必须是 \`源：<源文件名>\`**（条目身份写进内容本身，之后按它反查 id，状态里不再存映射），正文中的姓名/电话/证件号/账号一律剔除；条目尾部记 tags：\`dept-<部门id>\`、周报另记 \`week-W<NN>\`、宏观文件夹条目用 \`macro\`；（7）**更新闭环以库内实际条目为准**：要覆盖某文件前先 \`mnemon_recall\`（\`memoryBodyIds\` 传 \`${kb}\` 的真实 id，query 用 \`源：<文件名>\`）取旧条目 id，新总结 remember 成功拿到 id 后才 forget 旧 id（\`mnemon_forget\` 显式带 \`memoryBodyId\`＝该空间真实 id，不靠活动空间兜底：CLI 侧实测裸 id 会按活动空间解析、跨空间假报 not found）；forget 报「已删除」按非致命容忍；检索不到旧条目即视为新增（状态与库内不一致时以库内为准）；remember 回执为 skipped 时其 id 是幽灵 id，绝不写入状态；（8）**写侧只用本会话的 mnemon 记忆工具**：\`mnemon_remember\` 显式带 \`memoryBodyId\`（= 本部署中名为 \`${kb}\` 的那个空间的真实 id；不确定就先 \`mnemon_memory_bodies\` 按 name 查——面板/工具建的空间 id 可能是 UUID，不等于 \`${kb}\`；该查询若被 M4 读取门控拒了就按 \`${kb}\` 直接试一次），category context、importance 3、source agent；删旧条目只用 \`mnemon_forget\`。**禁止在子会话里新建记忆空间**（\`mnemon_memory_body_create\`/\`mnemon_memory_body_update\` 一律不调），**禁止用 bash 或文件工具跑 \`mnemon\` CLI、直写 \`~/.mnemon\`**：采集子会话的文件工具受宿主沙箱（默认 workspace-write）约束，写 \`~/.mnemon\`、\`~/.dsh\` 恒为 \`Operation not permitted\`，且 danger-full-access 的申请不会转交给记忆工具、也不会转交给记忆工具自己委派的子代理。空间不在本会话可用清单 / 未启用 / 报 \`dsh-mnemon is configured read-only\` → 一行上报 \`KB_SPACE_MISSING\` 与确切原因后收工：不自建、不换通道、不重试；（9）**批量预算**：本次最多处理 15 个文件，未处理项写进状态 \`pending\` 留给下次派遣；（10）**状态回写**：把状态写成 \`${kbState}\` 空间里的**一条记忆**（\`mnemon_remember\` 显式带该空间真实 id，category context、importance 1、source agent、tags 含 \`state:kb-collector\`），内容是一段紧凑 JSON：\`{"lastProbe":"<ISO时间>","departments":{"<部门id>":{"watermarkWeek":N}},"macro":{"seen":["<源文件名>",...]},"pending":["<未处理文件>",...]}\`——**不含**源文件名到条目 id 的映射（id 一律按第（6）（7）步从库内反查）；单条硬上限 8000 个 UTF-8 字节（中文约 2600 字），\`pending\` 超量只留最近 200 项并在上报里注明截断；新状态条目 remember 成功后 forget 上一条状态条目 id，别把旧水位线留在库里。状态通道不可用（\`${kbState}\` 不在本会话可用清单 / 未启用 / remember 失败）→ 缓存条目照常入库，收工时在 \`report\` 行标注 \`KB_STATE_UNWRITABLE\` 与确切原因：**不自建空间、不改写文件、不重试**（下次派遣退化为按库内条目重建水位线；要恢复自限流先把 \`collectorStateStore\` 对应的空间预建并在面板启用，见 README P4）；（11）宏观文件夹退化为名单比对：新文件入采（tag \`macro\`），名单里消失的文件按 \`源：<文件名>\` 反查条目并 forget，同时收敛名单；（12）结束前调用 \`report\` 向 lead 回传一行：探测文件夹数 / 新采数 / 重采数 / 失败数与原因。`,
   ].join('\n   ')
 }
 
@@ -294,7 +305,7 @@ export function composeTeamSkill(manifest, template, options = {}) {
       options.wikiReadEnabled === false
         ? options.wikiSink === 'mnemon' ? WIKI_RECALL_OFF : WIKI_READ_OFF
         : options.wikiSink === 'mnemon'
-          ? wikiRecallPolicy(options.wikiMemoryStore) + kbReadPolicy(options.collectorEnabled === true ? options.kbMemoryStore : '')
+          ? wikiRecallPolicy(options.wikiMemoryStore) + kbReadPolicy(options.collectorEnabled === true ? options.kbMemoryStore : '', options.collectorStateStore)
           : WIKI_READ_ON,
     COLLECTOR_POLICY: collectorPolicy({ ...options, teamName: manifest.name }),
     KNOWLEDGE_POLICY: knowledgePolicy(manifest),

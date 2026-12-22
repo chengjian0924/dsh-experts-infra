@@ -204,7 +204,7 @@ describe('M10 collector policy ({{COLLECTOR_POLICY}} + kb read layering)', () =>
     wikiMemoryStore: 'chat-digest',
     collectorEnabled: true,
     kbMemoryStore: 'kb-digest',
-    collectorStatePath: '/root/.dsh/experts/collector/kb-state.json',
+    collectorStateStore: 'kb-state-injected',
     collectorMinProbeHours: 6,
     collectorRecollectWeeks: 4,
   }
@@ -221,7 +221,14 @@ describe('M10 collector policy ({{COLLECTOR_POLICY}} + kb read layering)', () =>
     assert.match(body, /≤ W−2/) // 2-week protected window baked into the watermark rule
     assert.match(body, /滚 4 周/) // recollect window injected from config
     assert.match(body, /距今 < 6 小时/) // self-throttle injected from config
-    assert.match(body, /\/root\/\.dsh\/experts\/collector\/kb-state\.json/)
+    // 2026-12-22 二次拍板：状态是全局记忆条目不是文件——空间名从配置注入，
+    // 条目身份靠 tags 反查，正文里不得再出现任何状态文件路径。
+    assert.match(body, /状态是专用记忆空间 `kb-state-injected`/)
+    assert.match(body, /`state:kb-collector`/)
+    assert.match(body, /源：<源文件名>/) // 条目自带身份，状态不存 id 映射
+    assert.match(body, /8000 个 UTF-8 字节/) // 单条上限写进手册，超限有言在先
+    assert.ok(!/kb-state\.json/.test(body), '状态文件文本必须绝迹')
+    assert.ok(!/collectorStatePath/.test(body), '手册不得再指挥用户配已退役的文件键')
     assert.match(body, /skipped 时其 id 是幽灵 id/)
     assert.match(body, /最多处理 15 个文件/)
     // Sandbox contract (2026-12-22 intranet): a collector sub-session's file
@@ -236,19 +243,20 @@ describe('M10 collector policy ({{COLLECTOR_POLICY}} + kb read layering)', () =>
     assert.ok(!body.includes('schedule_create')) // plan C must never leak into bodies
   })
 
-  it('keeps the default collector state path inside the sandbox-writable workspace', async () => {
-    // 2026-12-22（内网权限事故）：状态文件写不进去 = 水位线与自限流形同虚设，
-    // 所以默认值本身必须落在子会话可写区，手册文本还要讲清相对语义与降级码。
+  it('falls back to the kb-state store and keeps it out of the read layering as a knowledge source', async () => {
+    // 上一条用例用显式空间名证明配置注入；这里省略该键，验默认值与读侧豁免。
     const manifest = await bundledNjcbTeamManifest()
     const template = await readWorkflowTemplate('advice')
-    const { collectorStatePath, ...withoutPath } = collectorOpts
-    assert.ok(collectorStatePath) // 上一条用例用显式绝对路径证明配置项原样渲染
-    const body = composeTeamSkill(manifest, template, withoutPath)
-    assert.match(body, /`\.dsh\/experts\/collector\/kb-state\.json`/)
-    assert.match(body, /相对路径按本采集子会话的工作目录解析/)
-    assert.match(body, /默认值是\*\*相对路径\*\*/)
+    const { collectorStateStore, ...withoutStore } = collectorOpts
+    assert.equal(collectorStateStore, 'kb-state-injected')
+    const body = composeTeamSkill(manifest, template, withoutStore)
+    assert.match(body, /状态是专用记忆空间 `kb-state`/)
     assert.match(body, /KB_STATE_UNWRITABLE/)
-    assert.ok(!body.includes('~/.dsh/experts/collector'), '默认文案不得再把状态文件指到 HOME 下')
+    // 状态空间与业务缓存同被钉进 Memory View：读侧必须声明它不是知识源，
+    // 否则一行水位线可能被当成部门业绩引用出去。
+    assert.match(body, /采集状态空间（本部署名为 `kb-state`[^）]*）是 collector 自己的水位线，\*\*不是知识源\*\*/)
+    const off = composeTeamSkill(manifest, template, { ...withoutStore, collectorEnabled: false })
+    assert.ok(!/采集状态空间/.test(off), 'collector 关闭时不得出现状态空间读侧文本')
   })
 
   it('appends the kb read layering only when enabled; off state keeps P2 wording', async () => {

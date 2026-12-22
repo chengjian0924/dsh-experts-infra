@@ -10,9 +10,15 @@
  * 由脚本调用），空间本身则只需在面板里启用。
  *
  * 用法：
- *   node scripts/provision-mnemon-space.mjs kb-digest chat-digest
+ *   node scripts/provision-mnemon-space.mjs            # 不带参数 = 预建随包默认三空间
+ *   node scripts/provision-mnemon-space.mjs kb-digest chat-digest kb-state
  *   node scripts/provision-mnemon-space.mjs <store...> [--data-dir <base>] [--bin mnemon]
  *                                          [--check | --dry-run] [--json]
+ *
+ * 默认三空间对应随包配置默认值：`wikiMemoryStore`=chat-digest（M3 纪要）、
+ * `kbMemoryStore`=kb-digest（M10 业务缓存）、`collectorStateStore`=kb-state
+ * （2026-12-22 起采集状态是这里的一条全局记忆，不再是文件）。改了配置就把
+ * 实际 slug 作为参数传进来。
  *
  * 默认 --data-dir `$MNEMON_DATA_DIR` 或 `~/.mnemon`，与 dsh-mnemon 宿主发现的基础目录一致
  * （库文件落在 `<base>/data/<store>/mnemon.db`，宿主扫描后以 slug 为空间 id 登记）。
@@ -28,11 +34,14 @@ import { join, resolve } from 'node:path'
 
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const CLI_TIMEOUT_MS = 30000
+/** 与 src/config.js 的三个 store 默认值同源（改默认必须同步这里）。 */
+const DEFAULT_STORES = ['chat-digest', 'kb-digest', 'kb-state']
 
 function usage(code = 2) {
   process.stdout.write(
-    'Usage: node scripts/provision-mnemon-space.mjs <store...> [--data-dir <base>] [--bin mnemon]\n' +
+    'Usage: node scripts/provision-mnemon-space.mjs [store...] [--data-dir <base>] [--bin mnemon]\n' +
       '                                          [--check] [--dry-run] [--json]\n' +
+      `  不带 store 参数 = 预建默认三空间 ${DEFAULT_STORES.join(' ')}\n` +
       '  <store> 必须是 ASCII slug（^[A-Za-z0-9][A-Za-z0-9_-]*$）；默认 --data-dir $MNEMON_DATA_DIR 或 ~/.mnemon\n' +
       '  --check  只体检不建库（缺失即退出码 3）\n' +
       '  --dry-run 只打印将要执行的命令\n',
@@ -55,7 +64,10 @@ function parseArgs(argv) {
       usage()
     } else out.stores.push(a)
   }
-  if (out.stores.length === 0) usage()
+  if (out.stores.length === 0) {
+    out.stores = [...DEFAULT_STORES]
+    out.usedDefaults = true
+  }
   if (out.check && out.dryRun) {
     process.stderr.write('--check 与 --dry-run 互斥\n')
     process.exit(2)
@@ -65,7 +77,7 @@ function parseArgs(argv) {
     if (!SLUG.test(store)) {
       process.stderr.write(
         `非法 store id：${JSON.stringify(store)}。mnemon 只接受 ASCII slug（^[A-Za-z0-9][A-Za-z0-9_-]*$）；` +
-          '中文名请留在面板的空间 name 上，库 id 用 kb-digest / chat-digest 这类短横线名。\n',
+          '中文名请留在面板的空间 name 上，库 id 用 kb-digest / chat-digest / kb-state 这类短横线名。\n',
       )
       process.exit(2)
     }
@@ -157,7 +169,8 @@ if (opts.json) {
         '  1. 打开/刷新记忆面板一次，触发宿主扫描 <base>/data 自动登记新空间；\n' +
         '  2. 新登记的空间默认 active:false，在面板里把开关打开（自动启用只能由用户点）；\n' +
         '  3. 新开一个会话——已钉住旧清单的会话不会追认新空间；\n' +
-        '  插件侧把 wikiMemoryStore / kbMemoryStore 配成这里的 slug，并确认 dsh-mnemon 的 writeEnabled 非只读。\n',
+        '  插件侧把 wikiMemoryStore / kbMemoryStore / collectorStateStore 配成这里的 slug，' +
+          '并确认 dsh-mnemon 的 writeEnabled 非只读。\n',
     )
   }
 }

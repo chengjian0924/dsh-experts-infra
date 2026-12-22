@@ -1566,14 +1566,17 @@ window.__ModuleLoader__.load({
      *  on was refused — kind is the probe verdict ('missing' | 'disabled' |
      *  'unknown'). Nothing was written; the panel stays as the user found it. */
     function renderCollectorGateModal(kind, opts) {
+      // 'unknown:<reason>' carries the exact refusal branch (m02367 lesson):
+      // the gate text explains the consequence, the suffix names the cause.
+      const unknown = typeof kind === 'string' && kind.indexOf('unknown') === 0
       const body = kind === 'disabled' ? t('ops.gateDisabled')
-        : kind === 'unknown' ? t('ops.gateUnknown')
+        : unknown ? t('ops.gateUnknown')
           : t('ops.gateMissing')
       return h(Modal, {
         open: true,
         onClose: opts.onClose,
         title: t('ops.gateTitle'),
-        description: body,
+        description: unknown ? `${body}（诊断：${kind.slice('unknown:'.length)}）` : body,
         closeLabel: t('ops.gateClose'),
         className: 'dsh-experts-modal',
         // M12.2: one generic jump button for all three states — openBundle
@@ -1729,6 +1732,10 @@ window.__ModuleLoader__.load({
         let verdict = 'unknown'
         try {
           verdict = await probeMnemonPlugin()
+        } catch (error) {
+          // A throwing probe is a refused probe: same visible 'unknown' gate
+          // as a hanging one, never a silently rejected void-promise.
+          verdict = `unknown:探针异常 ${String(error && error.message !== undefined ? error.message : error)}`
         } finally {
           setProbingCollector(false)
         }
@@ -2534,7 +2541,15 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'inputTriggers', 'configForms', 'remote'],
+      // 2026-12-22 (m02412): the strict client proxy allowlists by FULL PATH —
+      // reading ctx.remote.pluginInventory with only 'remote' declared throws
+      // `cannot get property "remote.pluginInventory" without inject`. The
+      // host's own plugin manager declares the path the same way (asar
+      // dsh-client-ui-plugin-manager/lib/client.js inject list). Cordis
+      // blocking still keys on the service root ('remote'), so declaring the
+      // path costs nothing on hosts lacking the gateway: the read returns
+      // undefined and the probe degrades to a visible 'unknown' gate.
+      inject: ['slots', 'locale', 'inputTriggers', 'configForms', 'remote', 'remote.pluginInventory'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), 'dsh-experts: dictionaries')
         t = ctx.locale.bind(NS)
@@ -2553,18 +2568,47 @@ window.__ModuleLoader__.load({
         // keep rendering the panel; a refused collector-on then honestly says
         // "cannot verify" instead of pretending (fail loud, never silent).
         probeMnemonPlugin = async () => {
-          const inventory = ctx.remote === null || ctx.remote === undefined
-            ? undefined
-            : ctx.remote.pluginInventory
-          if (inventory === null || inventory === undefined || typeof inventory.list !== 'function') return 'unknown'
+          // 2026-12-22 (m02367): every refusal now carries its exact branch as
+          // an `unknown:<reason>` suffix shown in the gate modal — "cannot
+          // verify" without a reason is still half-silent. Verdict vocabulary:
+          // 'ready' | 'missing' | 'disabled' | 'unknown:<reason>'.
+          if (ctx.remote === null || ctx.remote === undefined) return 'unknown:ctx.remote 服务缺席'
+          const inventory = ctx.remote.pluginInventory
+          if (inventory === null || inventory === undefined) return 'unknown:pluginInventory 命名空间未挂载'
+          if (typeof inventory.list !== 'function') return 'unknown:pluginInventory.list 非函数'
           let snap
           try {
-            snap = await inventory.list()
-          } catch {
-            return 'unknown'
+            // 2026-12-22 hang guard (红线2): a remote whose gateway never
+            // answers used to leave this await pending forever — probing stuck
+            // true, switch dead, no modal, no error. Bound it: silence past
+            // the deadline is itself an answer, and it surfaces as 'unknown'.
+            snap = await Promise.race([
+              inventory.list(),
+              new Promise((_resolve, reject) => {
+                setTimeout(() => reject(new Error('pluginInventory.list timeout')), 3000)
+              }),
+            ])
+          } catch (error) {
+            const msg = String(error && error.message !== undefined ? error.message : error)
+            return msg.indexOf('timeout') >= 0
+              ? 'unknown:list() 3 秒无响应（超时）'
+              : `unknown:list() 抛出 ${msg}`
           }
-          if (!Array.isArray(snap?.entries)) return 'unknown'
-          const hit = snap.entries.find((entry) => typeof entry?.moduleName === 'string'
+          // 2026-12-22 (m02475): the remote transport answers with a
+          // ConnectionRpcResult envelope, NOT the snapshot —
+          // `{ok:true,value} | {ok:false,error:{code,message,details}}`
+          // (dsh-cordis-client-runner/lib/client.js type declarations; host
+          // plugin-manager bundle reads `inventory.ok && inventory.value.…`).
+          // Ledger S15 corrected the same day.
+          if (snap === null || snap === undefined || typeof snap !== 'object' || snap.ok !== true) {
+            const err = snap !== null && typeof snap === 'object' ? snap.error : undefined
+            return err && err.message
+              ? `unknown:list() 被拒 ${err.code ? `[${err.code}] ` : ''}${err.message}`
+              : 'unknown:list() 回执非 {ok,value} 信封'
+          }
+          const snapshot = snap.value
+          if (!Array.isArray(snapshot && snapshot.entries)) return 'unknown:list() value 缺 entries 数组'
+          const hit = snapshot.entries.find((entry) => typeof entry?.moduleName === 'string'
             && (entry.moduleName === MNEMON_PLUGIN_ID || entry.moduleName.endsWith(`/${MNEMON_PLUGIN_ID}`)))
           if (hit === undefined) return 'missing'
           return hit.enabled === true ? 'ready' : 'disabled'

@@ -195,7 +195,11 @@ function fakeForm({ value, result = true, fail = null, status = 'ready', writabl
  * moduleName / enabled / fiberPhase); `fail` makes list() reject; `hang` keeps
  * the probe pending so the in-flight-disabled assertion can see it.
  */
-function fakeInventory({ entries = [], fail = null, hang = false } = {}) {
+// The host remote transport answers with a ConnectionRpcResult envelope
+// ({ok:true,value}|{ok:false,error:{code,message,details}}) — the fake must
+// mirror that, never the bare snapshot (2026-12-22 m02475: a bare-entries
+// fake let the probe ship reading snap.entries off an {ok,value} object).
+function fakeInventory({ entries = [], fail = null, hang = false, notOk = null } = {}) {
   const calls = []
   return {
     calls,
@@ -205,7 +209,8 @@ function fakeInventory({ entries = [], fail = null, hang = false } = {}) {
           calls.push(1)
           if (hang) return new Promise(() => {})
           if (fail !== null) return Promise.reject(fail)
-          return Promise.resolve({ entries })
+          if (notOk !== null) return Promise.resolve({ ok: false, error: notOk })
+          return Promise.resolve({ ok: true, value: { entries } })
         },
       },
     },
@@ -234,7 +239,7 @@ async function loadPanel({ configForms, translate, remote, pluginNav } = {}) {
     if (name === PRIMITIVES_ID) return primitivesStub
     throw new Error(`unexpected require: ${name}`)
   })
-  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms', 'remote'])
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms', 'remote', 'remote.pluginInventory'])
 
   const registrations = []
   const configFormsCalls = []
@@ -276,11 +281,27 @@ async function loadPanel({ configForms, translate, remote, pluginNav } = {}) {
   }
   // Cordis client-runtime semantics: reading a service property the module
   // did not declare in `inject` throws `cannot get property "X" without
-  // inject` instead of returning undefined. Wrap the harness ctx in that
-  // exact proxy so every test here enforces the contract (regression for the
-  // 2026-12-18 plugin-manager sync failure `cannot get property
-  // "configForms" without inject`).
+  // inject` instead of returning undefined — and the allowlist keys on the
+  // FULL PATH, not the service root (2026-12-22 m02412: the collector gate
+  // declared 'remote' yet `ctx.remote.pluginInventory` threw
+  // `cannot get property "remote.pluginInventory" without inject`; the host
+  // plugin manager declares the path itself, asar lib/client.js). Wrap the
+  // harness ctx in that exact recursive proxy so every test here enforces
+  // the contract (also the 2026-12-18 `configForms` regression防线).
   const declared = new Set(mod.inject)
+  // The `remote` facade gates its DIRECT namespaces against declared
+  // `remote.<ns>` paths (the host manager calls .list() on a returned
+  // namespace without declaring 'remote.pluginInventory.list' — so the gate
+  // is one level deep on the facade, not a recursive ctx proxy).
+  const remoteFacade = ctx.remote === undefined ? undefined : new Proxy(ctx.remote, {
+    get(inner, prop) {
+      if (typeof prop !== 'string') return Reflect.get(inner, prop)
+      if (!declared.has(`remote.${prop}`)) {
+        throw new Error(`cannot get property "remote.${prop}" without inject`)
+      }
+      return Reflect.get(inner, prop)
+    },
+  })
   const strictCtx = new Proxy(ctx, {
     get(target, prop) {
       if (typeof prop !== 'string' || prop === 'get' || prop === 'effect') {
@@ -289,6 +310,7 @@ async function loadPanel({ configForms, translate, remote, pluginNav } = {}) {
       if (!declared.has(prop)) {
         throw new Error(`cannot get property "${prop}" without inject`)
       }
+      if (prop === 'remote' && remoteFacade !== undefined) return remoteFacade
       return Reflect.get(target, prop)
     },
   })
@@ -722,7 +744,10 @@ test('M12.1 gate: absent remote namespace surfaces as unknown, never as ready', 
   assert.deepEqual(fake.sets, [], 'cannot verify → cannot write')
   const modal = modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle')
   assert.ok(modal, 'gate modal missing')
-  assert.equal(modal.props.description, 'ops.gateUnknown')
+  // 2026-12-22 (m02367): 'unknown' must name its branch — the gate text plus
+  // a 诊断： suffix, never a bare "cannot verify".
+  assert.ok(modal.props.description.startsWith('ops.gateUnknown'), 'gate text missing')
+  assert.ok(modal.props.description.includes('ctx.remote'), `unknown reason lost: ${modal.props.description}`)
 })
 
 test('M12.1 gate: a rejecting inventory list is unknown, not missing', async (t) => {
@@ -734,7 +759,8 @@ test('M12.1 gate: a rejecting inventory list is unknown, not missing', async (t)
   assert.deepEqual(fake.sets, [], 'an RPC failure must not be laundered into a verdict')
   const modal = modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle')
   assert.ok(modal, 'gate modal missing')
-  assert.equal(modal.props.description, 'ops.gateUnknown')
+  assert.ok(modal.props.description.startsWith('ops.gateUnknown'), 'gate text missing')
+  assert.ok(modal.props.description.includes('rpc down'), `thrown error lost: ${modal.props.description}`)
 })
 
 test('M12.1 gate: turning the collector off writes directly without probing', async (t) => {
@@ -745,6 +771,34 @@ test('M12.1 gate: turning the collector off writes directly without probing', as
   await tick()
   assert.deepEqual(fake.sets.map((s) => s.next), [false])
   assert.equal(inv.calls.length, 0, 'the off direction never needs the plugin')
+})
+
+test('M12.1 gate: an ok:false envelope refusal surfaces the remote error verbatim', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
+  const inv = fakeInventory({ notOk: { code: 'plugin-inventory/unavailable', message: 'gateway offline', details: {} } })
+  const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
+  switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
+  await tick()
+  assert.deepEqual(fake.sets, [], 'an ok:false envelope must not be laundered into a write')
+  const modal = modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle')
+  assert.ok(modal, 'gate modal missing')
+  assert.ok(modal.props.description.startsWith('ops.gateUnknown'), 'gate text missing')
+  assert.ok(modal.props.description.includes('gateway offline'), `envelope error lost: ${modal.props.description}`)
+  assert.ok(modal.props.description.includes('plugin-inventory/unavailable'), 'error code lost')
+})
+
+test('M12.1 gate (legacy shape guard): a bare-snapshot reply is an unknown, never a pass', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
+  const inv = {
+    calls: [],
+    remote: { pluginInventory: { list: () => Promise.resolve({ entries: [{ entryId: 'm', moduleName: 'dsh-mnemon', enabled: true }] }) } },
+  }
+  const panel = await readyPanel(t, { form: fake.form, remote: inv.remote })
+  switches(panel.tree).find((n) => n.props.label === 'ops.collector').props.onChange(true)
+  await tick()
+  assert.deepEqual(fake.sets, [], 'no {ok:true} marker means no verdict, whatever the payload looks like')
+  const modal = modals(panel.tree).find((n) => n.props.title === 'ops.gateTitle')
+  assert.ok(modal && modal.props.description.includes('信封'), `shape refusal not diagnosed: ${modal && modal.props.description}`)
 })
 
 test('M12.1 gate: the switch stays disabled while the probe is in flight', async (t) => {

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- 修复：面板采集开关「可点但无反应」的三层遗留根因（2026-12-22 本机逐层取证；门控读错源
+  那层已另行提交）。①探针 `await remote.pluginInventory.list()` 无超时无 catch——挂起即
+  静默卡死（连 finally 都不执行、开关永久 disabled），现加 3s 超时与 catch，且所有拒绝分支
+  带 `诊断：<原因>` 后缀上屏（m02367 教训：只说「无法核验」仍是半静默）；②client 模块
+  `inject` 只声明顶层 `'remote'`，宿主严格代理读 `ctx.remote.pluginInventory` 抛
+  `cannot get property "remote.pluginInventory" without inject`（m02412 命中原文），补
+  `'remote.pluginInventory'` 完整路径声明（宿主插件管理页 bundle 同形声明）；③`list()`
+  实际返回 **ConnectionRpcResult 信封** `{ok:true,value}|{ok:false,error:{code,message,details}}`，
+  探针按裸 `{entries}` 解析恒「回执缺 entries」（m02475 命中原文），改为解包判 `ok`，
+  ok:false 把 `[code] message` 原文透传弹框。假形同步改信封形并补两条防回归用例
+  （ok:false 带码文、裸快照旧形必须拒判）；strictCtx 代理升级为按 `remote.<ns>` 路径放行。
+  接点台账 S15 两处错误记述修正（上轮「list() 返回快照本体」即本次事故源头）。
+  用户实测开/关正常，`collectorEnabled: true` 已落 cordis.patch.yml。全套 408 例绿。
 - 修复：内网部署 collector 报「记忆空间新建目录权限问题」（2026-12-22 内网报障 + 本机取证）。
   根因两条，都出在把「写宿主文件」当成子会话能做的事：①旧采集手册在 mnemon 工具缺席时回退
   「bash 跑 `mnemon` CLI」，而子会话文件工具受 DSH file policy（默认 workspace-write）约束，

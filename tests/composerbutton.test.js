@@ -198,7 +198,7 @@ async function loadButton({ translate, hostPrimitives = true } = {}) {
     }
     throw new Error(`unexpected require: ${name}`)
   })
-  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms', 'remote'])
+  assert.deepEqual(mod.inject, ['slots', 'locale', 'inputTriggers', 'configForms', 'remote', 'remote.pluginInventory'])
 
   const registrations = []
   const injectOffs = []

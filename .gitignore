@@ -9,3 +9,6 @@ expert-reports/
 # npm pack 产物
 *.tgz
 vendor/
+
+# 会话期调试脚本/抓包临时目录
+.tmp/

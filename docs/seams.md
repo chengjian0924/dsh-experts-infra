@@ -758,6 +758,8 @@ this same forget in a fresh run/turn should succeed`——印证 README「不自
 下一轮重发同一条 `mnemon_forget` → `action:"forgotten"`，summary `Soft-deleted insight 2f1d5032-…
 …（Mnemon Native, forget=true, already active）；provider receipt reports status deleted / committed`
 ——证明上一轮的拒绝确实是**轮次钉死**，不是空间损坏或权限缺失。
+（本段的两条概括——「下一轮重发即可达」与「`mnemon_remember` 同样被拒」——当天稍后被更宽的取证推翻，
+修正见下文「第二道门」，先读下文再用本段。）
 
 **同日二次拍板：采集状态从文件搬进 `kb-state` 空间（2026-12-22）**
 
@@ -810,3 +812,61 @@ kb-state --brief` → 命中且 score 1、`mnemon forget <id> --store kb-state` 
 `.dsh-memory-bodies.json` 是宿主镜像，等宿主下次 rescan 才收敛（面板里可能短暂显示一个
 打不开的空空间；勿手改该文件，那是宿主所有物）。运维含义：删库后要么等 rescan/重启宿主，
 要么先在面板停用再删。
+
+## 20b. S18 追加：第二道门是 Memory View，不是文件沙箱（2026-12-22 二次取证）
+
+carrier-probe（子会话 agent-2）与判别探针（agent-3）合起来把 §20 里「轮次钉死」那条推断钉成了机制，
+并推翻了它的两个外延。
+
+**实测链（同一天，本机 workspace-write 默认策略）**：
+
+1. 子会话文件工具写 `~/.dsh/experts/collector-state.json` → `bash: …: Operation not permitted`
+   + `[sandbox: file access denied under workspace-write mode]`（对照组，确认旧状态文件路径在子会话内不可用）。
+2. 子会话 `mnemon_memory_bodies` → kb-state 在册但 `active:false`（6 spaces / active 2）；
+   `mnemon_memory_body_update(kb-state, active:true)` → `action:"updated"`、`memoryReceipt.committed`
+   （`committedAt 2026-12-22T02:40:22.228Z`）——**子会话确实有权启用空间**，`mnemon_status` 随后 active 2→3。
+3. 同轮 `mnemon_remember`（显式 `memoryBodyId:"kb-state"`）→ `action:"added"`，
+   id `f50a15b0-7763-438d-98ad-18a592616239`。
+4. 同轮及其后 **3 个真新轮**（lead 回话推进轮次）里，`mnemon_recall(memoryBodyIds:["kb-state"])`
+   与 `mnemon_forget(同一 id, memoryBodyId:"kb-state")` **全部被拒**：
+   `Error: Recall requested a Memory Space outside pinned Source view:5c96b26b4dc95ecf35bdf7bf1965b0fe22537286020a3a1ceb1b108ed5b61368`
+   / `Error: Memory Space "kb-state" (kb-state) was switched on after this turn began, so this turn's View does not read it yet; a forget there works from the next turn`。
+   同一子会话同一轮对 `default`（llmwiki）的 scoped recall **成功命中** → 通道本身通，被排除的只有 kb-state。
+5. lead 根会话（早于启用开席）scoped recall 同参数 → **同一个 hash、同一错误**；
+   启用之后**新建的子会话**（agent-3）也是同一个 hash → View 不按会话重算，子会话继承父 pin。
+6. 探针条目最终由终端 `mnemon forget <id> --store kb-state` 清掉（`status:"deleted"`，`search` 空）
+   ——CLI 通道不过 View，这也是唯一不留残骸的清理方式。
+
+**机制（装机版实码逐行复核，2026-12-22，包根 `~/.dsh/profiles/desktop/node_modules/`）**：
+
+- 拒绝抛出点：`dsh-mnemon-strategy-default-three-tier/lib/index.js:43`
+  `if (!authority.memoryBodyIdSet.has(trimmed)) throw new Error("Recall requested a Memory Space outside pinned Source " + authority.viewId)`
+  ——文案直接拼 `authority.viewId`，所以那串 64 位 hex 是 View 的身份，可跨会话比对（本次判据就靠它）。
+- 子会话不自己组 View：`dsh-mnemon/lib/index.js:16813 installChild` → `:16822 delegatedMemoryFor` →
+  父 turn 在表则 `parentMemory.delegate()`，否则 `:16831` `...parentPin === void 0 ? {} : { viewId: parentPin.view.id }`。
+- 且逐轮复用继承来的 View：`dsh-mnemon/lib/index.js:7781`
+  `context = delegation?.viewId === void 0 ? await manager.beginTurn(…) : manager.pinTurn(turnId, scope, delegation.viewId)`
+  ——委派侧永远走 `pinTurn` 分支；只有 `:7440 beginTurn`（scenario 默认 `agent.root-turn`）会重组 View。
+- 误导性文案的来源：`dsh-mnemon-source-memory-spaces/lib/index.js:3825-3834 outsideView()`
+  依次排除「不存在 / `active:false` / provider 关闭 / service 未配置」后，**末行是兜底分支**，
+  对任何「不在本 View」都印 `was switched on after this turn began…works from the next turn`。
+  本例启用（10:40）早于会话创建（10:43），时间与文案相反 → 该句是排除法兜底，不是诊断。
+
+**与 §20 上一条的差异（修正记录）**：
+
+- 「下一轮重发即 `forgotten`」仅对**根会话**成立（每轮 `beginTurn` 重组）；对**委派子会话恒假**。
+- 「collector 的 `mnemon_remember` 也会被同一 pinned-Source 拒」**为错**：`remember` 不受这道门控。
+  真实形状是**只写不读**的残废态——写得进、读不到旧状态、删不掉旧条目，水位线永不推进而条目无限堆积。
+  这比全线失败更危险，因为它看起来像成功。
+
+**插件侧结论（已落地）**：可达性判定前移为**读侧探活**——collector 手册第（1）步对状态空间与缓存空间
+各做一次 scoped `mnemon_recall`，回执含上述两种文案即整轮**一条都不写**，上报 `KB_STATE_UNWRITABLE`
+并附处置指引「面板启用 → 新开一个**会话**（新派子会话无用）→ 再派遣，必要时重启宿主」；写侧失败
+（不在清单 / 未启用 / remember 报错）才允许「缓存照常入库 + 标注」。回归防线 `tests/compose.test.js`
+（探活文案、`一条都不写`、处置指引三组断言 + 禁止出现「下一轮重发」话术）。部署文档同口径改写：
+README「mnemon 记忆空间接入的实测边界」+ 收尾三步、`scripts/provision-mnemon-space.mjs` 尾部提示、
+docs/HANDOVER.md 部署清单第 5/6 步。
+
+**仍未取证（诚实记下）**：①内网/重启宿主后**新开的根会话**能否读写 `kb-state`（按 `beginTurn` 代码读来应通）；
+②UUID 空间（工具/面板建的）是否同样受这道门控——agent-3 因每轮 recall 预算只有 2 次未测出。
+这两条由内网复采验证收口（timeline `deploy-verify`）。

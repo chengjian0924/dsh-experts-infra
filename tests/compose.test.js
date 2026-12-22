@@ -239,6 +239,16 @@ describe('M10 collector policy ({{COLLECTOR_POLICY}} + kb read layering)', () =>
     assert.match(body, /禁止在子会话里新建记忆空间/)
     assert.match(body, /KB_SPACE_MISSING/)
     assert.match(body, /KB_STATE_UNWRITABLE/)
+    // Memory View 门控（2026-12-22 本机实测 + 实码）：View 在**根会话**建立时钉住，
+    // 子会话逐轮继承（dsh-mnemon/lib/index.js:16813/7781），会话内启用无效；
+    // remember 不受这道门控、recall/forget 受——只写不读＝残废，故手册必须先探活、
+    // 读不通就整轮不写，并把「面板启用后新开一个会话」作为唯一处置。
+    assert.match(body, /读侧探活/)
+    assert.match(body, /outside pinned Source view/)
+    assert.match(body, /switched on after this turn began/)
+    assert.match(body, /一条都不写/)
+    assert.match(body, /新开一个会话再派遣（新建子会话无用）/)
+    assert.ok(!/下一轮重发/.test(body), '不得把手工重试写成能解决 View 门控')
     assert.ok(!/无则 bash 执行/.test(body), 'handbook must not route the collector to the CLI fallback')
     assert.ok(!body.includes('schedule_create')) // plan C must never leak into bodies
   })

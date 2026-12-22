@@ -168,7 +168,8 @@ if (opts.json) {
       '\n收尾三步（缺一步面板就看不到或写不进）：\n' +
         '  1. 打开/刷新记忆面板一次，触发宿主扫描 <base>/data 自动登记新空间；\n' +
         '  2. 新登记的空间默认 active:false，在面板里把开关打开（自动启用只能由用户点）；\n' +
-        '  3. 新开一个会话——已钉住旧清单的会话不会追认新空间；\n' +
+        '  3. 新开一个**会话**再派遣——已钉住旧 View 的会话不追认新空间，它派出的子会话也沿用同一 View（无效）；必要时重启宿主；\n' +
+        '     自检：新会话里 mnemon_recall(memoryBodyIds=[该空间 id]) 通了才算可用；\n' +
         '  插件侧把 wikiMemoryStore / kbMemoryStore / collectorStateStore 配成这里的 slug，' +
           '并确认 dsh-mnemon 的 writeEnabled 非只读。\n',
     )

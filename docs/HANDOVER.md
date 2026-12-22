@@ -85,9 +85,16 @@
 5. **mnemon 依赖**：`wikiSink=mnemon` 且内网机器装有 `mnemon` CLI（GUI PATH 不含安装目录时配
    `wikiMemoryBin` 绝对路径）；三个空间都要在部署期预建并启用（会话沙箱建不了库，见 docs/seams.md §20）：
    `node scripts/provision-mnemon-space.mjs`（不带参数即建 `chat-digest` `kb-digest` `kb-state`）。
+   **顺序不能反**：预建 → 面板启用 → **新开一个会话**。宿主的 Memory View 在根会话开席时钉死、
+   子会话逐轮继承父会话的 pin，所以在本会话内启用（甚至子会话自己调 `mnemon_memory_body_update`
+   启用成功）对它和它的所有子会话都不生效——症状是 `recall`/`forget` 被拒而 `remember` 成功
+   （写得进读不到，2026-12-22 实测，docs/seams.md §20 第二道门）。
 6. 以上就绪后再开 `DSH_EXPERTS_COLLECTOR=1`（或面板运维行）。
-   验收：新建专家任务 → collector 子会话出现在 `list_agents` → `kb-digest` 有分片条目 →
+   验收（在**启用之后新开的会话**里做）：新会话先 `mnemon_recall(memoryBodyIds:["kb-state"])` 探活通了
+   → 新建专家任务 → collector 子会话出现在 `list_agents` → `kb-digest` 有分片条目 →
    `kb-state` 空间出现 tag `state:kb-collector` 的水位线条目（`mnemon search "lastProbe" --store kb-state`）。
+   collector 若上报 `KB_STATE_UNWRITABLE` 且回执含 `outside pinned Source view`，就是这一步的顺序错了，
+   不是空间没建：手册规定此时整轮不写（防只写不读堆积）。
 
 ### B. GUI 实证确认（低风险，需目检）
 

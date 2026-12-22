@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- 修复：collector 在子会话里「写得进、读不到、删不掉」的残废态（2026-12-22 内网报障的第二层根因，本机端到端取证）。
+  文件通道那条（子会话沙箱写不了 `~/.dsh`/`~/.mnemon`，danger-full-access 不转交记忆工具）已由同日早先提交改为
+  部署期 `scripts/provision-mnemon-space.mjs` 预建；本轮探测新空间 `kb-state` 时暴露出**第二道门**：宿主的
+  Memory View 在**根会话**开席时钉死，委派子会话逐轮继承父 pin（`dsh-mnemon/lib/index.js:16813/16822/16831/7781`，
+  `installChild`→`delegatedMemoryFor`→`pinTurn(delegation.viewId)`；只有 `:7440 beginTurn` 重组），故子会话自己
+  `mnemon_memory_body_update(active:true)` 即使回执 `committed` 也**对本会话及其全部子会话永不生效**——实测跨
+  3 个真新轮、5 次调用同错 `Recall requested a Memory Space outside pinned Source view:5c96b26b…`，且根会话与
+  子会话看到同一个 hash。更关键的是这道门**只拦读删不拦写**：同轮 `mnemon_remember` 当场 `added`；
+  `mnemon_forget` 那句 `…was switched on after this turn began…` 出自 `dsh-mnemon-source-memory-spaces/lib/index.js:3825-3834`
+  `outsideView()` 的**排除法兜底分支**（不是诊断，本例启用时刻早于会话创建）。落地：`src/compose.js` 手册第（1）步
+  把 scoped `mnemon_recall` 兼作**读侧探活**（状态空间 + 缓存空间各一次），任一不通即整轮**一条都不写**并上报
+  `KB_STATE_UNWRITABLE` 附处置指引「面板启用 → 新开一个会话（新派子会话无用）→ 再派遣，必要时重启宿主」；
+  第（10）步把上报拆成 (a) 读侧不通（不写）与 (b) 写侧失败（缓存照常入库）两种语义。同口径改写文档与提示：
+  CLAUDE.md 台账行新增「第二道门」并**修正**先前记述（原写「同轮新建/新启用的空间该轮不可写、下一轮重发即
+  `forgotten`」——仅对根会话成立，对子会话为假）、README「mnemon 记忆空间接入的实测边界」+ 配置表 + 已知问题、
+  docs/HANDOVER.md 部署清单第 5/6 步（明确顺序不能反）、`scripts/provision-mnemon-space.mjs` 尾部第三步、
+  docs/seams.md 新增 §20b（含被推翻的两条外延与探针残骸的 CLI 清理记录）。回归防线：`tests/compose.test.js`
+  补 5 条断言（探活文案、`一条都不写`、处置指引、禁止「下一轮重发」话术）。探针条目已清（`status:"deleted"`，
+  `search` 空）。全套 409 例绿。**未取证**：新开的根会话是否即通（按 `beginTurn` 代码读来应通）、UUID 空间是否
+  同受门控（每轮 recall 预算 2 次，探针未及）——随内网复采收口。
+
 - 修复：面板采集开关「可点但无反应」的三层遗留根因（2026-12-22 本机逐层取证；门控读错源
   那层已另行提交）。①探针 `await remote.pluginInventory.list()` 无超时无 catch——挂起即
   静默卡死（连 finally 都不执行、开关永久 disabled），现加 3s 超时与 catch，且所有拒绝分支

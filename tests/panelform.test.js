@@ -955,6 +955,68 @@ test('expert dialog: save merges {id, card} into the team entry, preserving peer
   assert.equal(modals(panel.tree).length, 0, 'dialog closed after a successful save')
 })
 
+// 2026-12-22 (user m02690/m02696): a teamEdits card masks the file card —
+// the panel must surface that per expert (chip + hint) and offer a one-click
+// restore that REMOVES only that expert's card entry from teamEdits.
+test('overridden card: chip on grid, hint + restore button in dialog, restore merges', async (t) => {
+  const payload = basePayload()
+  payload.teams[0].experts[1].overridden = true
+  const fake = fakeForm({ value: {
+    ...BASE_VALUE,
+    teamEdits: [
+      { team: 'legacy-team', description: '改过的描述' },
+      { team: 'demo-team', whenToUse: '覆盖时机', experts: [{ id: 'coder', card: '覆盖卡' }] },
+    ],
+  } })
+  const panel = await readyPanel(t, { form: fake.form, payload, tab: 'experts' })
+  const all = () => collectTexts(panel.tree).join('\n')
+  assert.ok(all().includes('edit.overriddenChip'), 'grid chip missing on the overridden row')
+  const edits = buttons(panel.tree).filter((n) => collectTexts(n).join('') === 'expert.edit')
+  edits[0].props.onClick() // demo lead — file-sourced, must show no affordance
+  await tick()
+  const leadModal = modals(panel.tree)[0]
+  assert.ok(leadModal !== undefined, 'lead dialog missing')
+  assert.equal(buttonByLabel(leadModal.props.footer, 'edit.restoreFileCard'), undefined,
+    'no restore button for a file-sourced expert')
+  assert.ok(!collectTexts(leadModal).join('\n').includes('edit.overriddenHint'), 'hint leaked to lead dialog')
+  buttonByLabel(leadModal.props.footer, 'edit.cancel').props.onClick()
+  await tick()
+  edits[1].props.onClick() // coder — overridden
+  await tick()
+  const modal = modals(panel.tree)[0]
+  const texts = collectTexts(modal).join('\n')
+  assert.ok(texts.includes('edit.overriddenChip'), 'dialog chip missing')
+  assert.ok(texts.includes('edit.overriddenHint'), 'masking hint missing')
+  buttonByLabel(modal.props.footer, 'edit.restoreFileCard').props.onClick()
+  await tick()
+  assert.deepEqual(fake.sets.map((s) => s.field), ['teamEdits'])
+  // removeExpertEdit drops coder's entry only: the whenToUse overlay and the
+  // legacy-team entry survive untouched.
+  assert.deepEqual(fake.sets[0].next, [
+    { team: 'legacy-team', description: '改过的描述' },
+    { team: 'demo-team', whenToUse: '覆盖时机' },
+  ])
+  assert.equal(modals(panel.tree).length, 0, 'dialog closed after restore')
+})
+
+test('restore drops the whole teamEdits entry when the card was its only field', async (t) => {
+  const payload = basePayload()
+  payload.teams[0].experts[1].overridden = true
+  const fake = fakeForm({ value: {
+    ...BASE_VALUE,
+    teamEdits: [{ team: 'demo-team', experts: [{ id: 'coder', card: '覆盖卡' }] }],
+  } })
+  const panel = await readyPanel(t, { form: fake.form, payload, tab: 'experts' })
+  const edits = buttons(panel.tree).filter((n) => collectTexts(n).join('') === 'expert.edit')
+  edits[1].props.onClick()
+  await tick()
+  buttonByLabel(modals(panel.tree)[0].props.footer, 'edit.restoreFileCard').props.onClick()
+  await tick()
+  // A bare {team} residue would keep flipping payload `edited` — the whole
+  // entry (the only one here) is removed, leaving an empty list.
+  assert.deepEqual(fake.sets[0].next, [])
+})
+
 test('M9 search: experts tab filters by persona text, no-match box is expert-shaped', async (t) => {
   const panel = await readyPanel(t, { tab: 'experts' })
   const search = findNodes(panel.tree, (n) => n.type === 'input')[0]

@@ -14,8 +14,9 @@
   *   GET  /api/dsh-experts/teams
   *     200 {"provider", "wikiSink", "teams":[{skillName, team, displayName?,
   *          description,
-  *          whenToUse?, workflow, coordinator, source, rank, experts:[{id, role,
-  *          modelHint?, card}], disabledExperts?:[{id, role, modelHint?, card}],
+ *          whenToUse?, workflow, coordinator, source, rank, experts:[{id, role,
+ *          modelHint?, overridden?, card}],
+ *          disabledExperts?:[{id, role, modelHint?, overridden?, card}],
   *          escalations:[{from,to,when,priority}],
   *          reportLanguage, knowledge:{mcp:{server}}?, teamProse?}]} —
   *          `complete:false` is appended when an abort raced the scan
@@ -233,12 +234,14 @@ function serializeTeams(resolved, candidates, complete) {
       coordinator: metadata.coordinator,
       source: candidate.source,
       rank: candidate.rank,
-      experts: metadata.expertRoster.map((expert) => ({
-        id: expert.id,
-        role: expert.role,
-        ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
-        card: expert.card,
-      })),
+     experts: metadata.expertRoster.map((expert) => ({
+       id: expert.id,
+       role: expert.role,
+       ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
+       // 2026-12-22: card-override marker (panel shows a chip + restore).
+       ...(expert.overridden === true ? { overridden: true } : {}),
+       card: expert.card,
+     })),
       // M7-1b detail-view fields (strict: provider always emits them):
       escalations: metadata.escalations,
       reportLanguage: metadata.reportLanguage,

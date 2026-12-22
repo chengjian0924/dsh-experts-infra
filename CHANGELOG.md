@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- 新增：面板专家提示词覆盖**可见且可逆**（2026-12-22 用户报障：改过卡片后再编辑 `experts/*.md` 文件，面板与派遣仍永远是面板版且无任何提示）。
+  遮蔽本身是有意设计（随包文件升级会冲掉定制，teamEdits 是唯一定制通道），坏在①无恢复入口②静默。现在
+  `src/overlay.js` 把被覆盖的专家记入生效清单 `overriddenExperts`，经 `src/teams.js` 的 expertRoster 与
+  `src/web.js` 载荷逐条透传 `overridden: true`；面板在被覆盖专家的网格行、详情卡与弹窗头各挂「提示词已覆盖」chip，
+  弹窗内加遮蔽说明并在页脚左挂「恢复文件卡」按钮。恢复走新纯函数 `removeExpertEdit`：只删该专家的 card 条目，
+  同团队的 whenToUse 等其余覆盖与 peers 条目原样保留；条目删到只剩 `{team}` 时整体移除（否则载荷 `edited`
+  旗标被空条目永久点亮）。恢复即写 `teamEdits`，经 fiber.resolveConfig 热生效，无需重启。
 - 修复：collector 在子会话里「写得进、读不到、删不掉」的残废态（2026-12-22 内网报障的第二层根因，本机端到端取证）。
   文件通道那条（子会话沙箱写不了 `~/.dsh`/`~/.mnemon`，danger-full-access 不转交记忆工具）已由同日早先提交改为
   部署期 `scripts/provision-mnemon-space.mjs` 预建；本轮探测新空间 `kb-state` 时暴露出**第二道门**：宿主的

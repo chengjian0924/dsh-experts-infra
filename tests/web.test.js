@@ -52,7 +52,7 @@ function rosterCandidate() {
       workflow: 'review',
       coordinator: 'lead',
       expertRoster: [
-        { id: 'lead', role: 'coordinator', card: '# 测试专家卡片\n\n人设：测试用。\n', modelHint: 'deepseek-v4-pro' },
+        { id: 'lead', role: 'coordinator', card: '# 测试专家卡片\n\n人设：测试用。\n', modelHint: 'deepseek-v4-pro', overridden: true },
         { id: 'coder', role: 'specialist', card: '# 测试专家卡片\n\n人设：测试用。\n' },
       ],
       // M7-1b detail-view fields (strict: provider always emits them):
@@ -278,6 +278,10 @@ test('injecting a narrower discover function keeps the payload contract', async 
   assert.equal(observedOptions.cwd, undefined) // no cwd key is ever produced
   assert.equal(observedOptions.signal !== undefined, true) // fetch Request always carries a signal
   assert.deepEqual(payload.teams[0].experts[0], rosterCandidate().metadata.expertRoster[0])
+  // 2026-12-22: the per-expert override marker must pass through the payload
+  // verbatim (panel chip + restore affordance read it); absent stays absent.
+  assert.equal(payload.teams[0].experts[0].overridden, true, 'override marker passes through')
+  assert.ok(!('overridden' in payload.teams[0].experts[1]), 'file-sourced expert carries no marker key')
 })
 
 test('registerTeamsRoute fails loud on broken arguments (红线 2)', async () => {

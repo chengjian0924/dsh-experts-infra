@@ -111,6 +111,22 @@ describe('applyTeamOverlay (validated manifest + state → effective manifest)',
     const result = applyTeamOverlay(manifest, EMPTY_TEAM_STATE, overlay)
     assert.equal(result.manifest.cards.get('coder'), '# 新卡片\n\n新人设。\n')
     assert.equal(result.edited, true)
+    // 2026-12-22 user ruling: overrides must be visible and reversible — the
+    // effective manifest carries the overridden ids so roster/payload can flag them.
+    assert.deepEqual(result.manifest.overriddenExperts, ['coder'])
+    assert.ok(!('overriddenExperts' in applyTeamOverlay(manifest, EMPTY_TEAM_STATE, null).manifest),
+      'a stock manifest carries no override marker')
+    assert.ok(!('overriddenExperts' in applyTeamOverlay(manifest, EMPTY_TEAM_STATE, { team: 'demo-team', description: 'd' }).manifest),
+      'a team-field-only overlay marks no expert')
+  })
+
+  it('marks disabled roster entries whose card is overridden', () => {
+    const state = { ...EMPTY_TEAM_STATE, disabledExperts: ['demo-team/coder'] }
+    const overlay = { team: 'demo-team', experts: [{ id: 'coder', card: '# 覆盖卡' }] }
+    const result = applyTeamOverlay(manifest, state, overlay)
+    assert.equal(result.disabledRoster.length, 1)
+    assert.equal(result.disabledRoster[0].overridden, true)
+    assert.equal(result.disabledRoster[0].card, '# 覆盖卡')
   })
 
   it('rejects disabling the coordinator', () => {

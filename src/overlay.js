@@ -60,42 +60,50 @@ export function applyTeamOverlay(manifest, state, overlay) {
     }
   }
 
-  const cards = new Map(manifest.cards)
-  if (overlay !== null && Array.isArray(overlay.experts)) {
-    for (const edit of overlay.experts) {
-      const expert = byId.get(edit.id)
-      if (expert === undefined) {
-        throw pluginError(
-          `dsh-experts: teamEdits references unknown expert "${edit.id}" in team "${manifest.name}"`,
-          'INVALID_CONFIG',
-        )
-      }
-      cards.set(edit.id, edit.card)
-    }
-  }
+ const cards = new Map(manifest.cards)
+ // Ids whose persona cards are config overrides masking the file cards
+ // (2026-12-22 user ruling: overrides must be visible and reversible from
+ // the panel — this list feeds the additive `overridden` roster flag).
+ const overridden = []
+ if (overlay !== null && Array.isArray(overlay.experts)) {
+   for (const edit of overlay.experts) {
+     const expert = byId.get(edit.id)
+     if (expert === undefined) {
+       throw pluginError(
+         `dsh-experts: teamEdits references unknown expert "${edit.id}" in team "${manifest.name}"`,
+         'INVALID_CONFIG',
+       )
+     }
+     cards.set(edit.id, edit.card)
+     overridden.push(edit.id)
+   }
+ }
 
   const survivors = manifest.experts.filter((expert) => !disabledIds.has(expert.id))
   const disabledRoster = manifest.experts
     .filter((expert) => disabledIds.has(expert.id))
     .map((expert) => Object.freeze({
-      id: expert.id,
-      role: expert.role,
-      ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
-      // 2026-12-18 user ruling: disabled experts must keep showing their
-      // persona title/excerpt everywhere (panel grid + detail modal), never
-      // degrade to the raw id. The overlay-edited card text (if any) wins.
-      card: cards.get(expert.id) ?? '',
-    }))
+     id: expert.id,
+     role: expert.role,
+     ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
+     ...(overridden.includes(expert.id) ? { overridden: true } : {}),
+     // 2026-12-18 user ruling: disabled experts must keep showing their
+     // persona title/excerpt everywhere (panel grid + detail modal), never
+     // degrade to the raw id. The overlay-edited card text (if any) wins.
+     card: cards.get(expert.id) ?? '',
+   }))
   const survivorsIds = new Set(survivors.map((expert) => expert.id))
   const escalations = manifest.escalations.filter((esc) => survivorsIds.has(esc.from) && survivorsIds.has(esc.to))
 
-  const effective = Object.freeze({
-    ...manifest,
-    ...(overlay?.description === undefined ? {} : { description: overlay.description }),
-    ...(overlay?.whenToUse === undefined ? {} : { whenToUse: overlay.whenToUse }),
-    experts: Object.freeze(survivors),
-    cards,
-    escalations: Object.freeze(escalations),
-  })
+ const effective = Object.freeze({
+   ...manifest,
+   ...(overlay?.description === undefined ? {} : { description: overlay.description }),
+   ...(overlay?.whenToUse === undefined ? {} : { whenToUse: overlay.whenToUse }),
+   // Additive; absent when no card override applies (old consumers unaffected).
+   ...(overridden.length === 0 ? {} : { overriddenExperts: Object.freeze([...overridden]) }),
+   experts: Object.freeze(survivors),
+   cards,
+   escalations: Object.freeze(escalations),
+ })
   return { manifest: effective, disabledRoster: Object.freeze(disabledRoster), edited: overlay !== null }
 }

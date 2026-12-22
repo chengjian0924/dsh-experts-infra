@@ -213,15 +213,19 @@ function candidateMetadata(manifest) {
     workflow: manifest.workflow,
     coordinator: coordinator.id,
     experts: manifest.experts.map((expert) => expert.id),
-    expertRoster: manifest.experts.map((expert) => ({
-      id: expert.id,
-      role: expert.role,
-      card: manifest.cards.get(expert.id),
-      // M5-2 audit prerequisite: the hint the lead is expected to pass to
-      // subagent. Additive field; absent stays absent for old consumers.
-      ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
-    })),
-    // Structural fields (manifest always normalizes these):
+   expertRoster: manifest.experts.map((expert) => ({
+     id: expert.id,
+     role: expert.role,
+     card: manifest.cards.get(expert.id),
+     // M5-2 audit prerequisite: the hint the lead is expected to pass to
+     // subagent. Additive field; absent stays absent for old consumers.
+     ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
+     // 2026-12-22: this card is a teamEdits override masking the file card.
+     ...(Array.isArray(manifest.overriddenExperts) && manifest.overriddenExperts.includes(expert.id)
+       ? { overridden: true }
+       : {}),
+   })),
+   // Structural fields (manifest always normalizes these):
     escalations: manifest.escalations.map((esc) => ({ ...esc })),
     reportLanguage: manifest.reportLanguage,
     // Optional features (present only when the team declares them):
@@ -297,14 +301,18 @@ export async function loadTeam(resolved, candidate, options = {}) {
       workflow: effective.workflow,
       coordinator: effective.experts.find((expert) => expert.role === 'coordinator').id,
       experts: effective.experts.map((expert) => expert.id),
-      expertRoster: effective.experts.map((expert) => ({
-        id: expert.id,
-        role: expert.role,
-        card: effective.cards.get(expert.id),
-        // M5-2 audit prerequisite: the hint the lead is expected to pass to
-        // subagent. Additive field; absent stays absent for old consumers.
-        ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
-      })),
+     expertRoster: effective.experts.map((expert) => ({
+       id: expert.id,
+       role: expert.role,
+       card: effective.cards.get(expert.id),
+       // M5-2 audit prerequisite: the hint the lead is expected to pass to
+       // subagent. Additive field; absent stays absent for old consumers.
+       ...(expert.modelHint === undefined ? {} : { modelHint: expert.modelHint }),
+       // 2026-12-22: this card is a teamEdits override masking the file card.
+       ...(Array.isArray(effective.overriddenExperts) && effective.overriddenExperts.includes(expert.id)
+         ? { overridden: true }
+         : {}),
+     })),
       // M8 live state flags (additive):
       ...(edited ? { edited: true } : {}),
       ...(disabledRoster.length > 0 ? { disabledExperts: disabledRoster } : {}),

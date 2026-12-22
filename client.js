@@ -185,6 +185,9 @@ window.__ModuleLoader__.load({
       'edit.save': '保存',
       'edit.saving': '保存中…',
       'edit.cancel': '取消',
+      'edit.overriddenChip': '提示词已覆盖',
+      'edit.overriddenHint': '当前提示词是面板覆盖版，团队文件卡（experts/*.md）已被遮蔽；点「恢复文件卡」重新以文件为准。',
+      'edit.restoreFileCard': '恢复文件卡',
       'edit.err.empty': '不能为空。',
       'edit.err.line': '只能单行，且不能包含竖线 |。',
       'edit.err.cardBytes': '人设卡超过 32768 字节上限。',
@@ -291,6 +294,9 @@ window.__ModuleLoader__.load({
       'edit.save': 'Save',
       'edit.saving': 'Saving…',
       'edit.cancel': 'Cancel',
+      'edit.overriddenChip': 'Card overridden',
+      'edit.overriddenHint': 'This persona is a panel override; the team file card is masked. Use “Restore file card” to follow the file again.',
+      'edit.restoreFileCard': 'Restore file card',
       'edit.err.empty': 'Must not be empty.',
       'edit.err.line': 'Must be a single line without the pipe character |.',
       'edit.err.cardBytes': 'Persona card exceeds the 32768-byte limit.',
@@ -1014,6 +1020,30 @@ window.__ModuleLoader__.load({
       return list
     }
 
+    /** Per-expert card restore (2026-12-22 user ruling: overrides must be
+     *  reversible from the panel): drops this expert's {id, card} entry so the
+     *  file card becomes the source again. Removing the last expert edit also
+     *  drops a now-fieldless team entry — a bare {team} object would still
+     *  flip the team's `edited` chip (overlay.js `edited: overlay !== null`). */
+    function removeExpertEdit(current, teamId, expertId) {
+      const list = Array.isArray(current) ? [...current] : []
+      const index = list.findIndex((item) => item?.team === teamId)
+      if (index === -1) return list
+      const entry = list[index]
+      const stored = Array.isArray(entry.experts) ? entry.experts : []
+      const kept = stored.filter((edit) => edit?.id !== expertId)
+      if (kept.length === stored.length) return list
+      const next = { ...entry }
+      if (kept.length === 0) delete next.experts
+      else next.experts = kept
+      if (Object.keys(next).length === 1) {
+        list.splice(index, 1)
+        return list
+      }
+      list[index] = next
+      return list
+    }
+
     // ---------- M8 panel atoms (plain render helpers) ----------
     // Every interactive atom (Switch / Button / Input / textarea / the Modal
     // nodes themselves) is produced directly by these helpers into the
@@ -1052,6 +1082,7 @@ window.__ModuleLoader__.load({
               }, isLead ? t('panel.coordinator') : t('panel.specialist')),
               expert.modelHint === undefined ? null
                 : h('span', { style: CHIP }, `${t('panel.modelHint')}: ${expert.modelHint}`),
+              expert.overridden === true ? h('span', { style: EDITED_CHIP }, t('edit.overriddenChip')) : null,
             ),
             excerpt === '' ? null : h('p', { style: { ...MUTED, margin: '6px 0 0' } }, excerpt),
           ),
@@ -1340,6 +1371,13 @@ window.__ModuleLoader__.load({
         className: 'dsh-experts-modal',
         contentClassName: 'dsh-experts-modal-body',
         footer: h('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
+          // 2026-12-22: the card override must be reversible from the panel —
+          // restoring drops this expert's teamEdits entry (file card wins again).
+          draft.overridden === true
+            ? h('div', { style: { marginRight: 'auto' } },
+              h(Button, { variant: 'ghost', onClick: opts.onRestore, disabled: opts.saving === true },
+                t('edit.restoreFileCard')))
+            : null,
           h(Button, { variant: 'ghost', onClick: opts.onCancel }, t('edit.cancel')),
           h(Button, { variant: 'primary', onClick: opts.onSave, disabled: opts.saving === true },
             opts.saving === true ? t('edit.saving') : t('edit.save')),
@@ -1371,6 +1409,7 @@ window.__ModuleLoader__.load({
               }, draft.isLead ? t('panel.coordinator') : t('panel.specialist')),
               draft.modelHint === undefined ? null : h('span', { style: CHIP }, `${t('panel.modelHint')}: ${draft.modelHint}`),
               draft.disabled === true ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
+              draft.overridden === true ? h('span', { style: EDITED_CHIP }, t('edit.overriddenChip')) : null,
             ),
           ),
         ),
@@ -1378,6 +1417,11 @@ window.__ModuleLoader__.load({
           style: { ...MUTED, margin: '12px 0 0', fontSize: 13, lineHeight: 1.7, wordBreak: 'break-word', minHeight: 0 },
           title: draft.origCard,
         }, personaExcerpt(draft.card || draft.origCard, 600)),
+        draft.overridden === true
+          ? h('p', {
+            style: { ...MUTED, margin: '12px 0 0', fontSize: 12.5, lineHeight: 1.6, wordBreak: 'break-word', minHeight: 0 },
+          }, t('edit.overriddenHint'))
+          : null,
         h('div', { style: { height: 1, background: 'var(--dsw-alias-border-l1)', margin: '18px 0 0' } }),
         h('label', { style: { ...FIELD_LABEL, display: 'flex', alignItems: 'center', gap: 7 } },
           h('span', {
@@ -1443,6 +1487,7 @@ window.__ModuleLoader__.load({
               }, isLead ? t('panel.coordinator') : t('panel.specialist')),
               expert.modelHint === undefined ? null : h('span', { style: CHIP }, `${t('panel.modelHint')}: ${expert.modelHint}`),
               row.disabled === true ? h('span', { style: DISABLED_CHIP }, t('team.disabled')) : null,
+              expert.overridden === true ? h('span', { style: EDITED_CHIP }, t('edit.overriddenChip')) : null,
             ),
           ),
           opts.writable ? h(Switch, {
@@ -1783,6 +1828,7 @@ window.__ModuleLoader__.load({
           isLead: expert.role === 'coordinator',
           modelHint: typeof expert.modelHint === 'string' ? expert.modelHint : undefined,
           disabled,
+          overridden: expert.overridden === true,
           card,
           origCard: card,
         }
@@ -1826,6 +1872,21 @@ window.__ModuleLoader__.load({
         const ok = await writeField(
           'teamEdits',
           upsertExpertEdit(snapshot?.value?.teamEdits, draft.teamId, draft.expertId, draft.card),
+        )
+        if (ok) {
+          setExpertDraft(null)
+          setExpertError(null)
+        }
+      }
+
+      /** Restore the file card: drop this expert's teamEdits override so the
+       *  bundled persona md becomes the source again (2026-12-22). */
+      async function restoreExpertCard() {
+        const draft = expertDraft
+        if (draft === null) return
+        const ok = await writeField(
+          'teamEdits',
+          removeExpertEdit(snapshot?.value?.teamEdits, draft.teamId, draft.expertId),
         )
         if (ok) {
           setExpertDraft(null)
@@ -1998,6 +2059,7 @@ window.__ModuleLoader__.load({
           ? renderExpertEditModal(expertDraft, expertError, {
             onCard: onExpertCard,
             onSave: () => { void saveExpertEdit() },
+            onRestore: () => { void restoreExpertCard() },
             onCancel: () => { setExpertDraft(null); setExpertError(null) },
             saving: busy,
           })

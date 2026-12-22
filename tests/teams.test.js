@@ -128,6 +128,27 @@ describe('loadTeam', () => {
     )
   })
 
+  // 2026-12-22: teamEdits card overrides mask the file cards — list and get
+  // must both mark the roster entry so the panel can show chip + restore.
+  it('flags teamEdits-overridden experts in expertRoster (list + loadTeam)', async () => {
+    const teamState = () => ({
+      disabledTeams: [],
+      disabledExperts: [],
+      teamEdits: [{ team: 'njcb-digital-banking', experts: [{ id: 'data-model', card: '# 覆盖卡' }] }],
+    })
+    const resolved = testConfig()
+    const candidates = await discoverTeams(resolved, { teamState })
+    const team = candidates.find((c) => c.name === 'experts-njcb-digital-banking')
+    const roster = team.metadata.expertRoster
+    assert.equal(roster.find((e) => e.id === 'data-model').overridden, true)
+    assert.ok(!('overridden' in roster.find((e) => e.id === 'general-admin')), 'file-sourced card has no marker')
+    const definition = await loadTeam(resolved, team, { teamState })
+    assert.equal(definition.metadata.expertRoster.find((e) => e.id === 'data-model').overridden, true)
+    assert.ok(!('overridden' in definition.metadata.expertRoster.find((e) => e.id === 'general-admin')))
+  })
+
+
+
   it('returns undefined when the caller already aborted', async () => {
     const controller = new AbortController()
     controller.abort()

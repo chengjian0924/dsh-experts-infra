@@ -141,7 +141,9 @@ describe('团长件 (composeTeamSkill)', () => {
     assert.ok(team.includes('空间就绪自检') && team.includes('mnemon_memory_body_create'))
     assert.ok(team.includes('mnemon_memory_body_update(memoryBodyId=该 id, active:true)'))
     assert.ok(team.includes('创建回执不等于可用') && team.includes('KB_SPACE_PROVISION_FAILED'))
-    assert.ok(team.includes('本轮新建即本轮不采'))
+    assert.ok(team.includes('首用轮只写不读（不再整轮跳过采集）') && team.includes('只允许这一轮'),
+      '首用轮照常派遣 collector，但只写不读且仅限一轮')
+    assert.ok(!team.includes('本轮新建即本轮不采'), '旧的「整轮跳过采集」话术已退役')
     assert.ok(collector.includes('采集子会话一律不建不改空间') && !collector.includes('KB_SPACE_PROVISION_FAILED'))
   })
 
@@ -172,6 +174,11 @@ describe('总经理件 (composeCoordinatorSkill)', () => {
   it('carries the director card only, plus the dispatch and delivery contracts', async () => {
     const { coordinator, manifest: m } = await fiveBody()
     assert.ok(coordinator.includes('# 专家团：njcb-digital-banking · 总经理：'))
+    // 派遣名单的唯一来源是入口转述进来的【花名册】，所以总经理件的话头必须指到那块；
+    // 本件里没有那张表，裸指「花名册」等于让它凭记忆列 expertId（2026-12-28 体检）。
+    assert.ok(coordinator.includes('【花名册】'), '总经理件的派遣话头须指向入口注入的【花名册】')
+    assert.ok(!/从花名册里挑出/.test(coordinator), '不得裸指「花名册」——本件不带那张表')
+    assert.ok(!coordinator.includes('按分管面'), '装配话术不得引用卡片已删除的「分管面」')
     const own = m.cards.get('director').trim()
     assert.ok(coordinator.includes(own.slice(0, 120)), 'own card missing')
     for (const expert of m.experts.filter((e) => e.role !== 'coordinator')) {
@@ -221,6 +228,45 @@ describe('总经理件 (composeCoordinatorSkill)', () => {
     const bare = composeCoordinatorSkill({ ...m, knowledge: undefined }, template, COLLECTOR_OPTS)
     assert.match(bare, /\*\*知识通道\*\*：本团队未声明知识库通道/)
     assert.ok(!/\{\{[A-Z_]+\}\}/.test(bare))
+  })
+
+  it('库内命名实况（部门当期材料无「月报」字样）覆盖到会查库的每一档，且只写一遍', async () => {
+    // 2026-12-28 内网实况：各部门当期材料是当月周报汇总处理后的月度稿，文件名与正文都不含
+    // 「月报」二字。按「月报」检索恒空命中，而空命中会被模型写成「库里没有该期」= 假阴性，
+    // 所以四个会检索的面都要拿到同一份事实（同一常量），采集手册拿它的短式。
+    const TRAP = '库内没有叫「月报」的文件'
+    const { collector } = await fiveBody()
+    for (const wf of ['advice', 'review']) {
+      const { team, coordinator, persona, direct } = await fiveBody(wf)
+      for (const [name, body] of [['团长件', team], ['总经理件', coordinator], ['人设件', persona], ['单专家件', direct]]) {
+        assert.ok(body.includes(TRAP), `${wf}/${name} 缺库内命名实况`)
+        assert.equal(body.split(TRAP).length - 1, 1, `${wf}/${name} 的命名实况重复了`)
+        // 光禁词不够，必须给库内真实文件名形状（2026-12_综合管理部）——否则模型换了词还是猜
+        assert.ok(body.includes('`2026-12_综合管理部`'), `${wf}/${name} 缺真实文件名样例`)
+        // 用户确认（2026-12-28）：部门名恒为花名册中文头衔的前缀，所以正文给的是照抄规则而非猜测指引
+        assert.ok(body.includes('部门名恒为中文头衔的前缀'), `${wf}/${name} 缺部门名取法`)
+        // 同一条防重复也管住整块知识通道：review 模板曾在职责条目里内联多一个 {{KNOWLEDGE_POLICY}}
+        assert.ok(body.includes('知识通道') || body.includes('库内实况'), `${wf}/${name} 知识条款缺失`)
+      }
+      assert.ok(team.includes('## 入口直接检索时的库内实况'), `${wf}/团长件该段要有标题，入口才知道何时生效`)
+      assert.ok(persona.includes('不等于库里没有该期'), '必须给「换词再试」的兜底，不能只禁词')
+      assert.equal(coordinator.split('知识库通道不可用').length - 1, 1, `${wf}/总经理件 知识通道整块重复`)
+    }
+    assert.ok(collector.includes('库内文件名与正文都不含「月报」二字'), '采集手册要禁掉「月报」类 keyword')
+  })
+
+  it('装配正文里不得残留模板字符串的反引号转义', async () => {
+    // 2026-12-28 体检顺手抓到的旧缺陷：`teams/njcb-digital-banking/TEAM.md:5` 当年是从 src/compose.js
+    // 的模板字面量里倒出来的，把 \\`collector-<团队>\\` 的反斜杠一起带进了 markdown。TEAM.md 是**逐字**
+    // 注入团长件的（composeTeamSkill 不做反转义），所以模型看到的是两个裸反斜杠。卡片/模板同理——
+    // 装配层是纯文本注入，任何 JS 转义都会照原样出现在正文里。
+    for (const wf of ['advice', 'review']) {
+      const bodies = await fiveBody(wf)
+      for (const [name, body] of Object.entries(bodies)) {
+        if (name === 'manifest') continue
+        assert.ok(!body.includes('\\`'), `${wf}/${name} 残留反引号转义：${body.slice(Math.max(0, body.indexOf('\\`') - 60), body.indexOf('\\`') + 40)}`)
+      }
+    }
   })
 
   it('keeps the 总经理件 in one voice：条目由入口注入，不带入口口吻的召回与派遣义务', async () => {
@@ -289,6 +335,9 @@ describe('采集件 (composeCollectorSkill)', () => {
     assert.ok(collector.includes('没有 `report` 不是故障'), '回传通道按会话工具清单二选一，不得硬绑 report')
     assert.ok(collector.includes('采集子会话一律不建不改空间') && collector.includes('KB_SPACE_MISSING'))
     assert.ok(collector.includes('读侧探活') && collector.includes('outside pinned Source view'))
+    assert.ok(collector.includes('只写不读形（仅限首用轮这一次）') && collector.includes('一律不 forget'),
+      '首用轮可只写不读，但读不到就没有删除资格')
+    assert.ok(collector.includes('**不做第二轮**'), '下一轮仍读不通即故障，不再放行只写不读')
     assert.ok(collector.includes('下一轮重派') && collector.includes('mode` 用 `keyword'))
     assert.ok(collector.includes('KB_STATE_UNWRITABLE'))
     assert.ok(!/experts-kb-state\.json/.test(collector), 'state file wording must stay gone')
@@ -498,8 +547,24 @@ describe('对用户说话的口吻 (VOICE_RULE)', () => {
     const lead = (await manifest()).cards.get('director')
     const section = lead.slice(lead.indexOf('## 人设'), lead.indexOf('## 判断透镜'))
     assert.ok(section.length <= 900, `人设段 ${section.length} 字，超过简化上限（原稿靠年份流水堆人物）`)
-    assert.ok(!/(19|20)\d{2} 年/.test(section), '人设段不得写任职年份流水：履历未经行内人事核实')
+    assert.ok(!/(19|20)\d{2}\s*年/.test(section), '人设段不得写任职年份流水：履历未经行内人事核实')
     assert.ok(!section.includes('不对的地方请大家批评指正'), '人设段不得保留客套收尾')
+    // 2026-12-28 用户拍板：人设首段要有一段可读的生平简介（实名＋履历链条，不写年份流水）。
+    assert.ok(section.includes('徐小锋'), '人设首段须带实名（用户 2026-12-28 明确要求）')
+    assert.ok(section.includes('技术口出身') && section.includes('基金公司'),
+      '人设首段须有生平简介链条（技术口出身→外派基金公司），不能只剩头衔')
+    assert.ok(section.includes('以行内人事记载为准'), '实名与履历属推定，身份边界须带降级答法')
+    // 分管面曾内联在透镜里，与装配层花名册、知识库检索结果三处重复且漏五条线，已删。
+    assert.ok(!lead.includes('分管面'), '卡片不得再内联分管面条线清单：归属以检索与花名册为准')
+    // 第十二轮（2026-12-28 用户直接贴改后卡片全文）：透镜再瘦身，一线场景举例与卡内维护者批注一并移除。
+    const lens = lead.slice(lead.indexOf('## 判断透镜'), lead.indexOf('## 知识库边界'))
+    assert.ok(lens.length <= 260, `判断透镜 ${lens.length} 字，超过瘦身上限（该节只留立场，举例归「核心关注」）`)
+    assert.ok(!lens.includes('支行行长打开策略包'),
+      '一线场景举例归「核心关注」的一线视角条，透镜不得复述——同一例子两处各写一遍必然漂移')
+    assert.ok(!lead.includes('写过一次就再没人更新') && !lead.includes('两处各写一遍必然漂移'),
+      '卡内不得留维护者批注：修订理由写进 CHANGELOG，模型上下文只留结论')
+    // 第十三轮（2026-12-28 用户拍板"加句号"）：删掉举例后这条以裸引号收尾，与其他条目不齐。
+    assert.ok(/而不是"给工具"。\n/.test(lens), '透镜末条须以句号收尾，不留裸引号结尾')
   })
 
   it('十三张卡五节齐备，后两节自带抓手与当面口吻（2026-12-28 补写拍板）', async () => {
@@ -523,6 +588,10 @@ describe('对用户说话的口吻 (VOICE_RULE)', () => {
       const plain = card.slice(focusAt)
       assert.ok(!/[A-Za-z0-9]/.test(plain), `卡片 ${id} 后两节混入英文标识或阿拉伯数字（当期口径须现场检索）`)
       assert.ok(!/“|”/.test(card), `卡片 ${id} 引号风格不统一（全库用直引号）`)
+      // 第十三轮（2026-12-28 用户拍板"统一"）：director 卡先删、全库跟上——同一声明本小节标题
+      // 「判断透镜（立场与口径习惯，不含当期事实）」已经说过，段内再说一遍是噪声。
+      assert.ok(!card.includes('（是方法，不是当期口径）'),
+        `卡片 ${id} 仍带「（是方法，不是当期口径）」括注，13 张卡应已统一为「一贯立场：」`)
     }
   })
 })

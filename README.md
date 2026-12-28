@@ -41,6 +41,10 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
 - **总经理是宏观调控者，不是派遣者**。`subagent` 的 `maxDepth` 由宿主配置（出厂默认 1，实测部署可能更高——本机子会话仍可再派一层），所以「再往下派必失败」只可能成立、不是依据；分工上派遣归入口
   （接点台账「subagent 递归深度」行），所以总经理件只回一份 JSON 派遣清单，派遣动作一律由入口
   会话执行；清单里的 `expertId` 必须在花名册内，入口按 id 装载对应人设件后再写派单。
+  **名单的唯一来源是入口转述的【花名册】**（第 1 步派给总经理的那段说明里整段复制），总经理件本身不带
+  那张表，也不另外注入一份静态清单——同一份名单两处来源必然漂移。COORDINATOR 段因此把话头写成"从派遣说明的
+  【花名册】里挑"，并规定派遣说明缺这块时先回一句"缺花名册，请入口补"再等补，不许凭记忆或条线名称造 id
+  （2026-12-28 拍板，防回归见 `tests/compose.test.js`「carries the director card only…」）。
 - **串档的真实风险不是"选成团"，是"私自开子智能体"**：引擎闸门拦得住模型自选团队，拦不住卡片自带编排口吻——
   人设卡以原文注入单专家件，卡里一句"十二位经理是你的 specialist""先查后派"就会与同件后文的"本档不派遣任何子智能体"
   对冲，而单专家件在入口会话读取、入口确有派遣容量（真被说服时它不会回清单，而是自己派 child）。所以
@@ -74,21 +78,67 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   `对用户当面时的样子：` 起头自带当面口吻——口吻不能全靠装配注入，卡片本身要留，否则单专家档与人设档
   换个入口就又变回客服腔。后两节零阿拉伯数字、零英文标识（当期口径一律现场检索），全库统一直引号。
   防回归：`tests/compose.test.js`「十三张卡五节齐备…」1 例（含 `您`、反引号、`kb_*` 等模式扫描）。
+  **director 卡的专属约定**（2026-12-28 拍板）：① 人设首段是一段可读的生平简介——实名「徐小锋」＋
+  河海大学计算机应用技术硕士＋本行信息技术条线十七年（程序开发员→运行→开发→科创→架构→信息技术部副总经理）
+  ＋外派本行控股基金公司任副总经理兼首席信息官一年多；**不写任职年份流水**（守卫正则
+  `(19|20)\d{2}\s*年`，写"2004年"也算违反），身份边界随之改为"姓名与履历取自公开资料、段落衔接属推定，
+  被追问任免细节答'以行内人事记载为准'；材料指向另一位同名者时以材料为准"。② 判断透镜只留立场，不再
+  内联**分管面条线清单**——那份清单与团长件花名册、知识库检索结果三处重复，且 12 条线只盖到 8 条，
+  漏掉的 5 位经理照样归本团派遣；装配话术里的"按分管面裁定"同批改为"由你裁决/裁决"，不再指回卡片。
+  ③ 透镜里与后文重复的两条搬走而非删掉：一本账的账本定义并入「使命」的"建起来不等于用起来"条，
+  版本纪律（征求意见稿与印发稿、未回填测算不得当已定目标）并入「核心关注」。透镜 496 字→229 字→175 字。
+  ④ 第十二轮（2026-12-28）纯删除，再删五处重复与批注——「一贯立场」的「（是方法，不是当期口径）」括注（同一声明
+  小节标题与段内第二条已各说一次）、烂尾工程后的「——既是技术部门的事，更是业务部门的事」、透镜里的一线
+  场景举例（支行行长／客户经理／风险经理三连，归「核心关注」一线视角条）、知识库边界的两处维护者批注
+  （「本卡不写清单（写过一次就再没人更新）」「两处各写一遍必然漂移」——修订理由该进 CHANGELOG 不该进模型上下文）。
+  **该括注在第十二轮时 12 张经理卡仍在**，那一轮只动 director，未做全库统一。
+  ⑤ 第十三轮（2026-12-28 用户拍板「1、加句号，2、统一，3、不跟踪」）收口上述三处：透镜末条补句号（原以裸
+  引号收尾）；「（是方法，不是当期口径）」括注在其余 12 张经理卡一并删除，13 张卡统一为「一贯立场：」；
+  取证稿 `徐小锋-人设简历提案.md` 进 `.gitignore`，本地留存不入库。
+  防回归：`tests/compose.test.js`「人设段保持精简…」（含透镜 ≤260 字封顶、批注零残留、末条句号收尾）
+  ＋「十三张卡五节齐备…」（13 张卡零「（是方法，不是当期口径）」）＋「carries the director card only…」。
 - **一次调用只装用得到的部分**：njcb 团队（13 位专家）装配正文从单件 58,171B 拆为下表（
-  wikiSink=mnemon + 采集开启 + 读端开启全开，2026-12-28 第九轮复测：含出口纪律注入与卡片补写两节后的体积；
-  人设件与单专家件按 13 位专家取最小–最大区间，上限均为 director 本人卡，下限均为 ai-innovation；
-  复算口径：`composeTeamSkill/composeCoordinatorSkill/composePersonaSkill/composeCollectorSkill/composeExpertDirectSkill`
-  直接返回 body 字符串，字节数按 `Buffer.byteLength` 计）；
+  wikiSink=mnemon + 采集开启 + 读端开启全开，2026-12-28 第十四轮复测：含出口纪律注入、卡片补写两节、
+  库内命名实况注入（含真实文件名样例）与 review 模板重复占位清理后的体积；人设件与单专家件按 13 位专家取最小–最大区间，
+  上限均为 director 本人卡，
+  下限均为 ai-innovation；复算口径：`composeTeamSkill/composeCoordinatorSkill/composePersonaSkill/
+  composeCollectorSkill/composeExpertDirectSkill` 直接返回 body 字符串，字节数按 `Buffer.byteLength` 计，
+  选项取 `tests/compose.test.js` 的 `COLLECTOR_OPTS`——其中 `collectorStateStore` 用的是测试桩值
+  `experts-kb-state-injected`（比出厂默认 `experts-kb-state` 多 9 字符，采集件／团长件／单专家件分别差
+  36／18／9B；换默认值整表要重记，别看下表对不上）。
+  **复算必须在仓库目录内做**：团长件花名册内嵌卡片绝对路径，换个工作目录体积就随路径长度漂（第十轮
+  在临时 worktree 里复算，团长件凭空 +538B）。上一行表值整体偏小：采集件当时少记 126B）；
   只问某位专家时进上下文的不再是全团材料。
 
   | 档位 | advice 装配正文 | review 装配正文 |
   |---|---|---|
-  | 团长件 | 24,384B | 23,918B |
-  | 总经理件 | 26,211B | 27,587B |
-  | 人设件（13 位） | 12,450B（ai-innovation）–16,963B（director） | 12,635–17,143B |
-  | 采集件 | 13,393B | 13,393B |
-  | 单专家件（13 位） | 14,053B（ai-innovation）–18,440B（director） | 14,156–18,538B |
+  | 团长件 | 26,220B | 25,754B |
+  | 总经理件 | 27,915B | 27,955B |
+  | 人设件（13 位） | 13,906B（ai-innovation）–18,428B（director） | 14,091–18,608B |
+  | 采集件 | 13,839B | 13,839B |
+  | 单专家件（13 位） | 15,521B（ai-innovation）–19,941B（director） | 15,624–20,039B |
 
+  本轮增量（相对第十三轮表值）：总经理件 +1,704B、人设件与单专家件各 +1.5KB、团长件 +1,836B（新增
+  「入口直接检索时的库内实况」段，含真实样例与部门名取法；另清掉 TEAM.md 两处反引号转义 −2B）、
+  采集件 +446B（手册短式）；review 总经理件净 +368B——先因清掉 `templates/review.md` 职责条目里内联的
+  第二个 `{{KNOWLEDGE_POLICY}}` 减掉 ~2.0KB（此前整个知识通道块在该件里重复两遍），再吃掉新事实的增量。
+
+- **库内检索词与「月报」简称**（2026-12-28 内网实况）：各部门当期材料是把当月周报**汇总处理后**落库的
+  月度稿，文件名形如 `2026-12_综合管理部`（`YYYY-MM_部门中文名`，年月在前、下划线分隔），
+  **文件名与正文都不含「月报」二字**——按「月报」检索恒空命中，而空命中最容易被写成
+  「库里没有该期」这种假阴性，让报告拿错口径或整段无谓降级。坑还被放大了一层：库内**分类**确实叫
+  「部门月报」，模型顺着分类名去 keyword「月报」照样空命中，所以正文里既禁词也给出真实形状与首选打法
+  （`keyword` 传期次前缀 `YYYY-MM` 再从 `title` 挑部门，或传完整的 `2026-12_综合管理部`；部门要用库内
+  中文部门名——它**恒为头衔的前缀**（人设件顶部的「（综合管理部经理）」、花名册「中文名」列都是这个形状，
+  去掉「经理／总经理／负责人」即得），照抄即可，卡里的英文 id `general-admin` 在库里不存在）。
+  该事实由 `src/compose.js` 的 `KB_MONTHLY_NAMING_TRAP` 常量单点持有（宪法：检索机制只在装配层写一份，
+  卡片不复述），注入团长件（`## 入口直接检索时的库内实况`——入口正常不检索，只有「派遣容量不足的降级路径」
+  直接作答时才用）、总经理件、13 张人设件与单专家件；采集手册另给一句短式（真实形状 + 禁「月报／月度／汇总」
+  与英文 id）。未接知识库（没声明 `knowledge.mcp.server`）的团队整段不注入。
+  本仓库文档与人设卡里的「月报」仍是我们对这份材料的**简称**，不改名——「月度汇总稿」同样不是库内用词。
+  防回归：`tests/compose.test.js`「库内命名实况…只写一遍」（advice／review 两模板 × 四档各命中 1 次、
+  四档正文都要带 `2026-12_综合管理部` 这个真实样例与「部门名恒为中文头衔的前缀」取法、未接知识库的团队不注入、
+  总经理件知识通道整块不重复；另有「装配正文里不得残留模板字符串的反引号转义」锁住 TEAM.md 那类倒灌）。
 - **两档输出契约同源**：团队档回传 JSON 与单专家档四段共用一份字段语义与同一套 P0/P1/P2 分级——
   `src/compose.js` 的 `CONTRACT_SEMANTICS_BY_WORKFLOW` 注入总经理件校验段、人设件回传段、单专家件
   输出段，`SOLO_BRIDGE_BY_WORKFLOW` 把四段逐段钉到契约字段名（结论↔`suggestions[].title`／依据↔`.basis`／
@@ -179,8 +229,11 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
 四段（结论/依据/风险/待办）的 Markdown 小节，**先过脱敏检查（命中即拒写）再串行追加**到
 `<dshHome>/experts/wiki.md`。每次专家回合一条，越用越厚，可 grep 可导航。
 
-- 触发口径 `wikiTriggerScope`（默认 `skill-load`，2026-12-23 改）：`skill-load`=装载信号与专家派遣
-  任一命中即算专家回合；`expert-label`=只认带团队标签的派遣（严格档，简单问题不派专家就不写）；
+- 触发口径 `wikiTriggerScope`（默认 `skill-load`，2026-12-23 改）：`skill-load`=装载过**团卡**（`@团队`
+  mention / 斜杠调用 / `skill` 工具）或专家派遣任一命中即算专家回合；`expert-load`（2026-12-28 新增）
+  =连 `@单专家` 装载也算，条目署名落到那位专家（`<团队> · 单专家：<中文名>`）并按「结论/依据/风险/
+  建议」四段总结——单专家档零编排，本就没有派遣标签可认，这一档补的是留痕，不是派遣；
+  `expert-label`=只认带团队标签的派遣（严格档，简单问题不派专家就不写）；
   `any-subagent`=任何子智能体派遣都算。改默认值的原因见「简单问题走不完流程」一节——内网实况是
   简单问题连 lead 都不派，`expert-label` 口径下写端永不触发，记忆空间看起来就是"插件不写东西"。
 - 跳过也留痕：专家回合但本轮未完成（中止/超时）落 `skipped-turn-not-completed`；本轮看见了团队技能
@@ -548,7 +601,7 @@ my-team/
 | `description` | ✓ | 技能目录中的一句话描述（≤500 字符） |
 | `whenToUse` |  | 路由提示 |
 | `workflow` | ✓ | 工作流模板名：`review`（代码评审团）或 `advice`（专家建议团，NJCB 场景） |
-| `knowledge` |  | 知识通道声明：`{mcp: {server}}`，server 为 MCP 服务器名（`[A-Za-z0-9_-]{1,32}`）；声明后模板注入知识纪律，见 M6 节 |
+| `knowledge` |  | 知识通道声明：`{mcp: {server}}`。server 为 MCP 服务器名（`[A-Za-z0-9_-]{1,32}`），声明后模板注入知识纪律，见 M6 节。 |
 | `experts[]` | ✓ | 1-13 位；`{id, role: coordinator\|specialist, card, modelHint?}`；恰好一位 coordinator（作为 lead child 启动）；card 必须是团队目录内的相对路径 |
 | `escalations[]` |  | `{from, to, when, priority: P0\|P1\|P2}`；from/to 必须引用专家 id，不许自指 |
 | `reportLanguage` |  | `zh`（默认）或 `en` |
@@ -574,7 +627,7 @@ my-team/
 | `wikiRedactPatterns` | `[]` | M3：追加脱敏正则（内置身份证/手机号/卡号/凭据赋值） |
 | `wikiMaxTranscriptChars` | `16000` | M3：送入总结 prompt 的转写截断 |
 | `wikiTimeoutMs` | `30000` | M3：单次总结请求超时 |
-| `wikiTriggerScope` | `skill-load` | M3 写端触发口径（2026-12-23 改默认）：`skill-load`=装载过团队技能（`@团队` mention / 斜杠调用 / `skill` 工具）**或**带 `<团队>` 标签的派遣；`expert-label`=只认标签派遣（严格档，简单问题不派专家即不写）；`any-subagent`=任何子智能体派遣都算（M8 出站门控同样按这一档扩大入树范围，见「按会话树拦截外联」） |
+| `wikiTriggerScope` | `skill-load` | M3 写端触发口径（2026-12-23 改默认）：`skill-load`=装载过团队技能（`@团队` mention / 斜杠调用 / `skill` 工具）**或**带 `<团队>` 标签的派遣；`expert-load`（2026-12-28 新增）=再加上 `@单专家` 装载也算（条目署名到该专家，总结尾节改用「建议」；`skill-load` 档下单专家装载不算专家回合）；`expert-label`=只认标签派遣（严格档，简单问题不派专家即不写）；`any-subagent`=任何子智能体派遣都算（M8 出站门控同样按这一档扩大入树范围，见「按会话树拦截外联」） |
 | `wikiSink` | `file` | P1：M3 写入端目的地。`file`=追加 `wikiPath` 文件；`mnemon`=经外部 mnemon CLI 写入 dsh-mnemon 记忆空间（不落本地文件；CLI 失败 fail loud 只 warn+会话事件，不阻塞主回合） |
 | `wikiMemoryStore` | （`wikiSink=mnemon` 时必填） | P1：目标记忆空间的 store id（dsh-mnemon GUI「记忆空间」创建；库不存在时 CLI 首次写入自动建库；id 只接受 ASCII slug，中文名实测被拒） |
 | `wikiMemoryBin` | `mnemon` | P1：mnemon 可执行名或绝对路径（GUI 环境 PATH 不含安装目录时用绝对路径） |
@@ -628,7 +681,7 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - **collector 上报 `KB_SPACE_MISSING`**：kb 空间不在该子会话的固定源里——通常是**首用轮**（主会话本轮才建好，本轮读不到，属正常），或空间停用 / 宿主 `writeEnabled=false`（报 `dsh-mnemon is configured read-only`）。处置顺序：让用户再发一条消息、下一轮重派 → 仍不通就在记忆面板确认该空间已启用且「存储正常」→ 显示「存储异常」按上节排查表查 `dataDir`（网络盘 / uid / 满盘 / CLI 版本）。绝不在采集子会话里自建空间。
 - **主会话自检上报 `KB_SPACE_PROVISION_FAILED`**（2026-12-22 新增）：空间 create 回执成功但哨兵写不进，多半是「目录建了、`mnemon.db` 没建出来」（面板显示「存储异常」）或 `dataDir` 不可写；也可能是宿主根本找不到 `mnemon` CLI（见上节发现序）。本轮终止采集派遣，按上节排查表定位——首选在**宿主终端**跑 `node scripts/diagnose-mnemon-store.mjs --probe` 一次看全；不 fallback 到 bash、不直写 `~/.mnemon`。
 - **摘要写记忆空间失败（`MNEMON_WRITE_FAILED` / `MNEMON_CLI_NOT_FOUND`）**：`wikiSink=mnemon` 时 M3 纪要经外部 CLI 落库，任一环节坏都 fail loud 并留会话事件，绝不静默降级回文件。`MNEMON_CLI_NOT_FOUND` 表示发现序全落空（错误消息列出试过的每个路径），处置见上节；`MNEMON_WRITE_FAILED` 带 CLI 原文 stderr，常见为库文件不存在（按排查表）或内容超 8000 字节分片后仍超 8 片（`MNEMON_CONTENT_OVERFLOW`）。
-- **collector 上报 `KB_STATE_UNWRITABLE`**（2026-12-22 起分两种，别混）：**(a) 读侧不通**——手册第（1）步的 scoped `mnemon_recall` 探活被拒，回执含 `outside pinned Source view` 或 `switched on after this turn began`。这说明空间存在（甚至已启用）但**本轮的 Memory View 不含它**——固定源按轮钉住，本轮新建/刚启用的空间本轮读不到，子会话沿用父会话当轮 pin。此时 collector **一条都不写**（写通道不受这道门控，只写不读会造成状态与缓存条目堆积且再也更新不了）。处置：让用户再发一条消息、**下一轮重派即可**（同会话隔轮实测 recall/forget 恢复，无需新会话、无需重启宿主）；隔轮仍不通才在面板确认空间已启用且「存储正常」，最后才考虑重启宿主。**(b) 写侧失败**——`experts-kb-state` 未启用 / `remember` 本身报错（含 `dsh-mnemon is configured read-only`）。此时缓存条目照常入库，只是下次派遣要按库内条目重建水位线（首轮近似全量枚举）。两种情形都可先 `node scripts/provision-mnemon-space.mjs --check experts-kb-state` 离线核对库在不在；改空间名则配 `collectorStateStore` 后由主会话自检重建。
+- **collector 上报 `KB_STATE_UNWRITABLE`**（2026-12-22 起分两种，别混）：**(a) 读侧不通**——手册第（1）步的 scoped `mnemon_recall` 探活被拒，回执含 `outside pinned Source view` 或 `switched on after this turn began`。这说明空间存在（甚至已启用）但**本轮的 Memory View 不含它**——固定源按轮钉住，本轮新建/刚启用的空间本轮读不到，子会话沿用父会话当轮 pin。此时 collector **一条都不写**（写通道不受这道门控，只写不读会造成状态与缓存条目堆积且再也更新不了）。**唯一豁免是首用轮**（2026-12-28 放宽，见 [docs/seams.md](docs/seams.md) §20e）：那一轮库里本就没有旧条目，不存在「再也更新不了」的堆积，所以照常采集，但走**只写不读形**——写缓存条目与一条初始状态、**一律不 forget**（读不到就没有删除资格）、**只允许这一轮**，上报行开头写「首用轮只写不读」而不是错误码。处置：让用户再发一条消息、**下一轮重派即可**（同会话隔轮实测 recall/forget 恢复，无需新会话、无需重启宿主）；隔轮仍不通才在面板确认空间已启用且「存储正常」，最后才考虑重启宿主。**(b) 写侧失败**——`experts-kb-state` 未启用 / `remember` 本身报错（含 `dsh-mnemon is configured read-only`）。此时缓存条目照常入库，只是下次派遣要按库内条目重建水位线（首轮近似全量枚举）。两种情形都可先 `node scripts/provision-mnemon-space.mjs --check experts-kb-state` 离线核对库在不在；改空间名则配 `collectorStateStore` 后由主会话自检重建。
 
 ## 已知问题（v0.1）
 

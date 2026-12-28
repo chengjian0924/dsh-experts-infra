@@ -1,7 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-28)
 
+- **内网部署前置：清除模拟数据**（2026-12-28 第十轮；用户指令「把插件中关于模拟数据相关的内容都删掉，
+  版本定 0.2.0」）。
+  （1）**整个零网络镜像插件 `mock-kb/` 删除**：20 个已跟踪文件（`server.mjs`/`lib/index.js`/`lib/client.js`/
+  `gen-data.mjs`/`smoke.mjs`/`smoke-mirror.mjs`/`bin/patch.mjs`/自带 `cordis.patch.yml` 与
+  `patch/rows-{config,mcp,node}.yml`/locale/图标/三份 README 与 DETAIL）+ 未跟踪的 **437 篇假语料**
+  （`mock-kb/data/`，13 个中文分类目录）+ `payload/kb_mcp_server.py` 及其 `__pycache__` 编译产物。
+  连带删掉镜像对照台账 `docs/KB-CONFIG-MIRROR.md`；`.gitignore` 去掉 `mock-kb/data/` 那条与它的注释
+  （目录已不存在，留着就是一条指向死路径的规则）。
+  （2）**装配正文去"模拟件"口径**（这是真正会进模型上下文的一处）：collector 手册原来两处拿镜像件说事，
+  现改成对真实通道也成立的说法——分页上限写作「以回执回显的生效值为准算总页数，别按你传的数字算」；
+  字段名纪律写作「个别版本若直接报错并点名最接近的参数名，那是它自己的兜底改动，不能当成通用保证——
+  只要有一次没报错，就得按静默退回全库处理」。`src/compose.js:474-478` 的注释不再拿
+  `kb-config 1.7.2 mirror` 与镜像件的 serverName 当来历，改成"名字由部署侧真实包决定"。
+  （3）**director 卡去模拟分支**：`teams/njcb-digital-banking/experts/director.md:26` 原写「对接的是模拟镜像件
+  就标『模拟数据』」，现只保留知识库检索口径（标期次，取条目的期次字段或正文「统计周期」；来源存疑写
+  「来源待确认」）。`docs/HANDOVER.md` 两处镜像件引用同步改为已删除。
+  （4）**版本定 0.2.0**：`package.json:3` 与 `src/index.js:50` 的 `export const version` 两处一起改
+  （注册回执与面板读的是后者，只改一处会出现包版本与运行版本不一致）。
+  （5）**刻意保留**：本文件与 `docs/seams.md` 里既有的镜像件记载属历史取证（当年结论怎么来的），不删——
+  删掉等于抹掉口径出处，与"数字必须可回溯"相冲突。清净性以扫描为准：`grep -rn "mock-kb|模拟" src/ teams/
+  templates/ client.js scripts/ tests/ .github/ package.json cordis.patch.yml` **零命中**。
+  守门：全量 **478/478**、guard **20/20**、`validate-team` ok（删除未触及任何测试依赖——`mock-kb/` 是
+  平级独立插件，src/tests/scripts 零引用，这一点在删除前先做过全仓检索确认）。
 - **出口纪律扩到工具回显 + 12 张经理卡补齐后两节**（2026-12-28 第九轮；用户指令「连错误提示与工具回显一并拦截。
   开始补写12位经理卡的人设内容。靠回复前过滤」）。
   （1）**工具输出与错误提示同受约束**。真机诱导取证（装 data-governance 人设件的子会话）暴露的最大漏口不是

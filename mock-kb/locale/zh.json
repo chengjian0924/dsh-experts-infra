@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "njcb-kb 模拟知识库（kb-config 1.7.2 镜像）",
-    "description": "内网知识库插件 kb-config 1.7.2 的本地零网络镜像：同一 MCP 服务器名 kb、同一套 12 个工具（读侧 kb_health / kb_list_spaces / kb_query_knowledge / kb_find_files / kb_search / kb_ask / kb_preview_url，写侧 kb_upload_files / kb_import_docs / kb_import_result / kb_delete_docs / kb_delete_result），设置页表单在「设置 → 知识库配置（模拟）」。数据源是包内目录里脚本确定性生成的假数据——1 个空间、2 个顶层分类（部门月报下挂 12 部门 + 宏观战略）、437 篇月报（期次 YYYY-MM，2024-01…2026-12）/ 2598 段，非行内真实数据，仅本机使用。",
-    "detail": "docs/DETAIL.md"
-  }
-}

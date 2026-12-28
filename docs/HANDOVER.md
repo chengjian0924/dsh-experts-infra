@@ -59,8 +59,9 @@
 - 双层交付协议：A 层 ≤500 字结构化回传体（report 通道，唯一默认回传）；B 层全文仅在用户追问现场展开或
   明确要求归档时落盘 `expert-reports/`（已入 .gitignore）；禁止 lead 用 skill 重读技能、免校验循环。
 - 团队目录 `team.json` 已声明 `knowledge.mcp.server: "kb"`（2026-12-25 从 `njcb-kb` 改名对齐）——
-  本机由 `mock-kb/`（`@local/njcb-kb-mock`，内网 `kb-config-1.7.2` 的零网络镜像）顶上；**内网真实服务器尚未装载**（见二·A）。
-  两者 `serverName` 同为 `kb`，同一 profile 只能装一个。
+  内网由真实 `kb-config` 提供该 server（装载状态见二·A）。本仓曾有的零网络镜像 `mock-kb/`
+  （`@local/njcb-kb-mock`）连同假语料与生成脚本已于 2026-12-28 随内网部署一并删除；
+  `serverName` 恒为 `kb`，同一 profile 只能装一个。
 
 ### 结构性拍板（防回潮）
 
@@ -89,7 +90,7 @@
    server 名恒为 `kb`，与 team.json 一致（`src/manifest.js:259` 要求 `[A-Za-z0-9_-]{1,32}`）。
    待确定的是**登录要素**：`KB_APP_CODE`/`KB_LOGIN_NAME`/`KB_PUBLIC_KEY`/`KB_BASE_URL` 由谁发、走面板还是
    `cordis.patch.yml` 的 `env`（后两者非 volatile，面板写会被拒，须改补丁后重启宿主）。装真实包前必须先停用/卸载
-   本仓 `mock-kb`（重名互斥）。对照台账见 docs/KB-CONFIG-MIRROR.md。
+   本仓 `mock-kb` 镜像已删除（含 docs/KB-CONFIG-MIRROR.md 对照台账），不再存在重名互斥问题。
 2. **在 dsh 宿主注册**：写入内网 profile 的 MCP 配置（`dsh-mcp-client` 侧），插件不枚举宿主配置、
    不校验服务器装载——名字错了由专家按模板上报 blockers（M6 设计边界）。
 3. **门控放行**：`egressMcpAllowServers: ["kb"]`（否则 M4 会拦掉专家树内的 `mcp__*` 调用；默认空＝未启用门控）。

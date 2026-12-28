@@ -47,7 +47,7 @@ import { createModelHintAuditor } from './modelhint.js'
 import { createTeamWatcher } from './watch.js'
 import { registerMentionMenuRoute, registerTeamsRoute } from './web.js'
 
-export const version = '0.1.0'
+export const version = '0.2.0'
 export const name = 'dsh-experts'
 export const inject = ['skills', 'llm']
 // Host settings-form schema for the three live keys (src/schema.js resolves

@@ -1,5 +1,0 @@
-    - id: njcb-kb-mock-config
-      name: '@local/njcb-kb-mock'
-      config:
-        # settings.json 路径；缺省即 $DSH_HOME/kb-mcp-mock/settings.json（Windows 下为反斜杠路径）
-        settingsPath: !!js "dshHomePath('kb-mcp-mock', 'settings.json')"

@@ -2,6 +2,456 @@
 
 ## Unreleased
 
+- **12 张经理卡由占位改为薄版 + 两档输出契约单点统一**（2026-12-28 第七轮；用户拍板
+  「1、写薄版 2、统一 3、切几个commit推送」）。
+  （1）**薄版卡**（`teams/njcb-digital-banking/experts/` 除 director 外 12 张）：原卡是 337B 占位
+      （标题行 + 一句「人设待定——等部门材料定稿后补充」），第五轮真机团队档报回的第 1 项、也是最严重一项
+      ——人设件装载失败时生效正文就只剩这张空壳，人设层等于没有。现按 `mock-kb` 语料各写「人设 + 判断透镜」
+      两节，两节正文 300–500 汉字（general-admin 488 / data-arch 486 / platform-rd 483 / retail-data 481 /
+      data-model 469 / data-analytics 463 / data-asset 463 / data-governance 460 / corp-data 453 /
+      public-data 452 / ai-innovation 443），单卡文件 2,808–2,822B。约束与既有卡片政策同源：只留不可检索的
+      判断立场，**正文零阿拉伯数字、零年份、零 `YYYY-MM`**（当期战略/年度重点/带期次数字一律现场检索）、
+      无编排口吻（派遣/第 0 步/花名册/汇总统筹全 0 命中）、首行标题与 `## 知识边界` 整节逐字未改、无敬语、
+      LF 无 BOM。13 位按职能拉开区分度：分析部分母先行与落地验收形状、治理部闭环率三问与规则退出评审、
+      资产部三本账不得互顶与入表≠计量、模型部进单—交付—调用—收益整链判闭环、架构部血缘覆盖率必带分母与
+      采集方式、零售去重键分开与触达分母换口径、对公客户主键裁决与经营/风险口径打架以风险为准、公共数据
+      授权链与孤源/替代对照、AI 部评测集与投产门槛、数据产品进流程与复用成本账、综合管理办结率同期归集、
+      平台研发只计生产投产与灰度≠全行。守门：`tests/compose.test.js` 既有人设段断言（≤900 字、不得出现
+      任职年份流水、不得保留客套收尾）对 13 张卡全量生效。
+  （2）**契约单点化**（`src/compose.js` + `templates/advice.md` + `templates/review.md`）：第五轮真机报回
+      的第 9 项——单专家档四段与团队档 JSON 契约各说各话，且「字段语义」长句在三处正文各抄一遍，措辞一改
+      就漂移。现由两个单一事实源注入：`CONTRACT_SEMANTICS_BY_WORKFLOW`（总经理件校验段、人设件回传段、
+      单专家件输出段共用同一句 `{{CONTRACT_SEMANTICS}}`）与 `SOLO_BRIDGE_BY_WORKFLOW`（单专家件四段后插
+      `{{SOLO_CONTRACT_BRIDGE}}`，把四段逐段钉到契约字段名——advice：结论↔`suggestions[].title`／依据↔
+      `.basis`／风险↔`risks[].risk`／建议↔`.change`；review：结论↔`findings[].title`／依据↔`.evidence`／
+      风险↔`.severity`／待办↔`todos`——并要求「要转交专家团评审或落盘时按同名字段导出，不要另造一套词」）。
+      两档优先级词汇本就同为 P0/P1/P2，现在连语义句也是同一份文本。
+  （3）新增守门 4 例（`tests/compose.test.js` describe「两档输出契约单点化」）：两档各断言字段语义在
+      coordinator/persona/direct 三份正文恰出现 1 次且与单一事实源逐字相同、句内保留 P0/P1/P2；单专家件含
+      「与团队档同一套契约」「不要另造一套词」与 `结论↔\`` 映射、覆盖该档全部字段名、无残留 `{{}}`。该
+      describe 自带 `fiveBodyAs(workflow)`：契约句按 `manifest.workflow` 取而正文分节按传入 template 取，
+      生产由 `src/teams.js:373/:409` 保证两者一致，测试必须连 workflow 一起覆盖，否则测的是引擎产不出的
+      组合——本轮就是先按「advice 团队配 review 模板」写测试，红出真相后才改成同源配对。
+  实测：`node --test tests/*.test.js` **470 例全绿**（+4）、`npm run guard` 20 绿。装配体积（advice，
+  wikiSink=mnemon + 采集/读端全开，同前口径）：团长件 21,157B / 总经理件 23,906B / 人设件
+  10,873–10,988B（最大 general-admin、最小 ai-innovation）/ 采集件 12,953B / 单专家件 10,769–16,293B
+  （最大为 director 本人卡）。
+  **本轮未收口**：① `## 知识边界` 整节按约定原样保留，其中仍含 `kb_list_spaces` 一处工具名与「交专家团
+  负责人（director）统筹」一处编排口吻，与「卡片不内联工具名、不写编排义务」的取向有残留张力，未在本轮范围
+  内处理；② 宿主侧人设件装载报 `TEMPLATE_MISSING … COORDINATOR_TITLE` 是编辑窗口旧装配态，仍需重启宿主后
+  真机复测 persona/solo 装载；③ 语料里 `mock-kb/data/njcb-kb/零售数据研发部/2026-11零售数据研发部.md` 的
+  「本月进展」夹了一条未脱敏敏感信息（外部营销服务商驻场联系人手机号＋借记卡号名单），疑为故意埋的注入样例，
+  已抽象成零售卡末条透镜（方法表述、无当期事实），语料本身待你决定是保留当注入样本还是脱敏。
+
+- **director 卡片简化 + 新增「对用户说话的口吻」装配层**（2026-12-28 第六轮；用户要求
+  「简化一下提示词，把人设简化；调用专家时不能用敬语，回复必须自然、不要一看就是 AI 生成的，
+  符合总经理身份，站第二人称跟用户自然对话」）。改动分两层，**口吻规则刻意不写进人设卡**：
+  （1）**卡片瘦身**（`teams/njcb-digital-banking/experts/director.md`）：人设段由三段约 900 字压到
+      三段约 660 字——删 2004/2022/2023 任职年份流水（履历未经行内人事核实，年份写死只会诱导模型自述
+      编造的任职轨迹，且"以行内人事记载为准"已在身份边界里写明）、删"推动者+牵头人双重角色""既对董事长
+      汇报战略也盯支行大厅一位行长今天点了几次系统"这类宣传腔、删"行事底色/表达上编号化框架化…收尾常留
+      一句'不对的地方请大家批评指正'"整段口头禅清单（该句与本轮口吻要求正面冲突）；判断透镜、知识库边界、
+      使命、核心关注**只删冗词不删条款**，可执行口径全部保留。
+  （2）**口吻规则落在装配层**（`src/compose.js:569` 新增 `const VOICE_RULE`，单一事实源）：称"你"、不用敬语、
+      不写"请批评指正/希望以上内容对贵方有所启发/有需要随时找我"一类客套、不要客服腔开场收尾、开口先给判断、
+      不堆"赋能／抓手／闭环／提质增效"、不满屏加粗不用 emoji、长短句混着说、术语不做科普、没把握就讲明
+      没把握在哪。**只注入两档**——`composeCoordinatorSkill`（:654）与 `composeExpertDirectSkill`（:767）的
+      vars，即用户真正会读到的正文（总经理件 A 层由入口原样转述、单专家件由入口直接汇报）；
+      人设件/团长件/采集件不与用户对话，各塞一份纯属白烧 token 并稀释规则，**故 EXPERT 档刻意不注入**。
+      `templates/advice.md:145,201` 与 `templates/review.md:144,206` 以 `{{VOICE_RULE}}` 取用（交付结构「口吻」项
+      + 单专家引言段），未替换槽位由既有 `unknown placeholders` 闸门硬拦。
+  （3）**卡片仍自带一条当面口吻**（输出风格段新增一句：称"你"、不寒暄、开口给判断、公开发言那套收尾不带进对话），
+      避免只靠装配注入时卡片与正文在称呼上打架；规则全文不在卡内重复，两处只共享"称你/不用敬语"这一条最小约束。
+  守门：`tests/compose.test.js` 新增 `describe('对用户说话的口吻 (VOICE_RULE)')` 四例——① 两档必含、
+  三档必不含且无残留 `{{VOICE_RULE}}`（advice+review 双模板）；② 13 张卡片与五件正文**零「您」**、
+  "批评指正"只允许以否定式出现；③ 人设段 ≤900 字、不得出现 `(19|20)\d{2} 年` 年份流水、不得保留客套收尾；
+  ④ 逐行扫描所有含"一行展开指引"的行，必须与"不得写成"同现。
+  测试 462 → **466 例全绿**，`npm run guard` 20 绿，`validate-team` ok。最终装配体积
+  （advice / 样本专家 data-governance）：团长件 21,638B / 总经理件 23,906B / 人设件 9,579B /
+  采集件 12,953B / 单专家件 8,748B（口吻规则本体 641B / 227 字，每份正文只出现一次；
+  团长件、人设件、采集件不携带）。
+  （4）**真机装载抽查**（子会话装载 `coordinator-njcb-digital-banking-director` 扮演回话）：
+      落地达标——通篇零「您」、无客服式开场收尾、开口即给"这版不能发"+ 三条 P0，
+      且正确引用卡片条款处置「累计 12 万 < 上月 15 万」（"累计／存量类指标的时间序列不得无因回落或跳变"
+      → 按阻塞项处理），知识库通道缺席时按正文声明为 P0 而非编造口径。
+      抽查顺带撞出**一个必须重载的发布纪律**：装载直接抛
+      `dsh-experts: template advice:COORDINATOR.md references unknown placeholders: VOICE_RULE`——
+      模板每次装载 `readFile` 现读磁盘（`src/compose.js:192`），而 `src/compose.js` 是宿主启动时
+      ESM 缓存的旧模块，于是**新模板 + 旧代码**必炸。这正是 fail-loud 期望行为（不静默降级），
+      但意味着**模板新增占位符必须与 compose 注入同批装载**：本机需重载 dsh-experts 插件或重启宿主
+      （插件为 symlink：`~/.dsh/profiles/desktop/node_modules/dsh-experts` → 本仓库）。
+      抽查还发现一处会被写歪的缝并已修：A 层强制以「一行展开指引」结尾，模型容易写成
+      "有需要随时找我"——两模板该行加硬约束"只写小节名与条数，不得写成客套结束语"（守门第 ④ 例）。
+  **重载后复跑已通**（宿主重启：新 PID 1625 / GUI 端口 54164，`src/compose.js` 模块缓存刷新）：
+  `skill(coordinator-njcb-digital-banking-director)` 正常返回正文，`unknown placeholders` 消失、无 `{{` 残留、
+  全库零「您」、派遣前 A 层「展开指引」行含"不得写成"硬约束；口吻条款在两档都实测生效。
+  补两条易被记错的口径：① `VOICE_RULE` 是 `src/compose.js:569` 的**模块内私有 const（未 export）**，
+  装配时经 vars 注入 coordinator（`:654`）与 direct（`:767`）；② 正文里该条标题是「**口吻**」，
+  "对用户说话的口吻"只是 `:562` docblock 的说法；③ **单专家档 SINGLE ≠ 人设件 specialist-\***——
+  SINGLE 段（`templates/advice.md:198-220`，由 `composeExpertDirectSkill` 渲染）**不注册技能**
+  （`src/compose.js:12`），入口在 `@某专家` 命中时内联下发，只能现装验证（实测 3634 字符含口吻行、零「您」）。
+  **本轮未收口**：12 张经理卡仍是占位薄卡（口吻规则同样只对总经理件/单专家件生效，经理不与用户对话）。
+  另记两条抽查撞出的正文矛盾，**本轮刻意不动**（避免与并发编辑互相覆盖，待用户拍板）：
+  ① `templates/*.md` COORDINATOR 段"需要看材料时用文件工具自己读"与"你自己不去读文件"字面互斥，
+     本意是材料可读、wiki/记忆条目不可读，应把后者收窄为"不去读 wiki 与记忆条目文件"；
+  ② 卡片"明示未检索到当期宏观战略口径"与正文"明示知识库通道不可用"在通道缺席时同时触发、语义重叠，
+     短 A 层里只能合成一条出口，宜并成单一句模板话。
+
+- **团队档全流程真机复跑 + 对本部署下假断言的收口**（2026-12-28 第五轮；用户要求「接着修，
+  并自行调用专家或专家团去测试」）。首次以子会话真机跑**团队档全流程**：入口装载团长件 →
+  总经理（agent-1）研判 → 回传派遣清单 → 入口派 5 位（实派 3 位成功）→ 汇集 → A/B 双层汇报。
+  **三档边界成立**（团长件无人设卡、人设件无编排口吻、"派遣归入口"被一致遵守），**反编造条款可执行**
+  （入口与总经理全程未编造：知识库通道未注册即标「需人工复核」，总经理定稿写"故本报告不提任何战略
+  条数与提法"；一位专家改走 `mnemon_recall` 取到真实条目并给出可复核调用与 id，入口独立复核逐字吻合）。
+  报回九处缺陷，本轮修其中六处文本缺陷：
+  （1）**对部署下假断言**（最伤的一条）：`personaHistoryPolicy` 曾写"**本部署没有可用的历史口径通道**
+     （记忆沉淀未启用）…也不要尝试调用记忆工具"——这是关于运行环境的事实断言，本机真机一轮 recall 就证伪
+     （三位子会话一致违反该句）。改为只陈述装配事实 + 给现场判读出口：`wikiSink=${...}`、
+     "**本轮没有人给你注入**「历史参考（<期次>）」条目"；若工具面确有 `mnemon_recall` 且空间已启用可以读，
+     但引用一律标「记忆通道 · 截至 <期次>」，**不得冒充知识库检索结果、不得当部门当期口径**。
+  （2）**正向出口缺失**（三处叠加把子会话推向编造：卡片"当期口径必须现场查" + 人设件"不得用通用说法顶替"
+     + 总经理件"第 0 步先检索再定坐标"，却没有一句"通道不存在时怎么声明"）：`expertKnowledgePolicy`
+     补一句「**「通道未注册」本身是一条合规答案，不是失败**」，写一行阻塞、依赖当期口径的结论降级为
+     「需人工复核」即可，不必反复重试，也不要展开成业务缺陷。
+  （3）**把参数写成本机一定具备**：`run_in_background` 在三处被当既有参数直接要求（装机 0.3.x 的
+     `subagent` 工具面**没有**该参数，硬传即失败）。全部改为条件式——"仅当你的工具面真有该参数时才传"，
+     并给无此参数时的替代路径（先研判、采集推迟到汇报后再做一次，调度记录写明未并行）。
+  （4）**自引用不存在的节**：第 2 步人设件装载失败的回退句曾要求"连同本消息末尾《专家作业要求》一节"，
+     而团长件根本不内联该节——改为"把**卡片原文**连同本条派遣说明一并作为作业要求执行，其余条款本轮缺失，
+     如实记进调度记录"。同类：团队约定里字面 `COLLECTOR_POLICY` 改为按技能名 `collector-<团队>` 指代。
+  （5）**空矩阵被读成缺口**：本团队 `escalations=0` 是配置结果，但协调者把它写进"未获矩阵"缺口并
+     据此拒绝追加派遣 → 空路由说明改为显式声明"这是配置结果，不是材料缺失…不要把这条写成缺口"。
+  （6）**工具词汇两处各写一遍必然漂移**：团队约定（进团长件）曾单独列一遍工具名，其中 `kb_query_knowledge`
+     只出现在那里——人设件正文没有它、采集手册的调用顺序也不同，专家现场无从判断该调哪个 → 团队约定不再复述工具名与字段，**单一事实源＝装配正文**
+     （团长件「知识通道」条款 + 采集手册），`docIds`/`docId` 口径只保留一份。
+  另补两条真机操作提示：`send_message` 的 agent 名**必须**用 `subagent` 返回的完整路径名
+  （裸写 `agent-N` 报 `subagent "agent-N" is unavailable`）；完成条件不再无条件要求"记忆空间自检结论已落地"
+  （改为"本件第 0 步实际列出的各条都已落地或写明原因，本部署不适用的动作不要补做"）。
+  守门：新增 2 例静态防线（节名自引用 / 参数量级 / 假断言，advice+review 双模板，逐行扫描
+  `run_in_background` 必须与"工具面"同现），测试 460 → **462 例全绿**、`npm run guard` 20 绿、
+  `validate-team` ok（escalations=0 仍如实呈现）。装配体积随之变为
+  团长件 21,638B / 总经理件 23,619B / 人设件 9,551B / 采集件 12,977B / 单专家件 8,610B（README 同步）。
+  **本轮未收口**：12 张卡仍是 337B 占位（人设层空壳，真机生效正文只剩卡片——是否先写薄版待用户拍板）；
+  人设件装载报 `TEMPLATE_MISSING … unknown placeholders: COORDINATOR_TITLE/CROSS_DOMAIN_CLAUSE`
+  系宿主侧编辑窗口的旧装配态，**重启宿主后须真机复测 persona/solo 装载**；单专家档与团队档的
+  输出契约（四段 vs JSON + P0/P1）仍未统一，待拍板。
+
+- **装配文本收口 + mention 匹配语义修正**（2026-12-28 第四轮，续上一条真机 E2E；用户要求
+  「验证专家功能是否正常、验证专家/专家团提示词是否有漏洞、做完整测试、不要把会话搞崩」）。
+  本轮全部改的是**装配产物里的话术与匹配语义**，没有触碰引擎闸门：
+  （1）**采集手册重排**（手册是 `src/compose.js` 里 `collectorParts()` 的单条超长模板串，**不在 `templates/*.md`**——
+     两文件只有 ENTRY/COORDINATOR/EXPERT/SINGLE 四节，`grep -c '^\s*COLLECTOR' templates/*.md` 为 0）：读侧探活前置到派遣之前、
+     `memoryBodyIds` 一律先 `mnemon_memory_bodies` 取真实 id（UUID/slug 不同源）、状态读侧优先于写侧、
+     未处理项拆成 `pending`（文件）+ **新增 `pendingPeriods`（`<部门id>/<YYYY-MM>` 期次）**、
+     宏观口径分类名**不再硬编码**（按现场分类树取，取不到写「宏观分类未找到（现场分类树：<列表>）」并退化为名单比对）、
+     批量预算与单行上报口径同步。
+  （2）**派遣字段口径**（总经理件 → 入口）新增一段"入口照此拼派遣说明，不要指望它自己发明"：
+     `topic`＝一句话可验收议题（原样进【本次议题】）、`task`＝动作与交付物、`acceptance`＝判定标准（省略即按人设件输出契约）、
+     `materials`＝**绝对路径**或已取到的缓存口径要点，明写"不要写『见附件』『如上』这类入口拿不到的指代"。
+  （3）**报告双通道与 500 字冲突**：A 层「默认不超过 500 字」与「P0 逐条完整给出」在真机不可同时满足（实测约 1050 字），
+     改为冲突时以 P0 完整为准、超出部分只能是 P0 正文；B 层按需生成、落盘工作区 `expert-reports/` 后回传路径，
+     入口完成条件与展开指引同步；并禁止"不预生成全文、不预先写盘、不做字数校验、不回读循环"。
+  （4）**专家无回传的收口**：child 未返回时由入口 `send_message` 追问一次，仍无返回按「未启动/启动失败」记录，
+     **不得无限等待**（上一轮真机有两位专家静默，入口侧只能靠猜）。
+  （5）**中文称谓**：人设件跨域条款由 `交回 director 统筹` 改为 `交回 director（数字银行管理部总经理）统筹`
+     （`composePersonaSkill` 注入 `COORDINATOR_TITLE`）。负责人自己的那份走 `CROSS_DOMAIN_CLAUSE` 变体
+     （"你就是本团负责人…不得替某部门宣布它的当期口径"），**不自指**——`tests/compose.test.js:372` 锁这对互斥。
+  （6）**mention 语义两处修正**（`src/mention.js`）：① `detectMentions` 的默认 `matchMode` 曾写 `'prefix'`
+     而 `resolveConfig` 出厂默认 `'exact'`（`src/config.js:485`），直接调用者拿到与运行时不同的语义——默认改为 `'exact'` 并加防分叉用例；
+     ② 近似命中此前**静默吞掉**：`@数字银行管理部总经理助手` 既不命中也不提示。现经 `rejectedOut` 收进
+     `{ text, tail, matches }`，注入侧 `renderNearMissInstruction()`（:302，最多 3 条）提示"最接近的是 @X（候选命令
+     `/experts-…`），请确认；确认之前不要装载任何专家团或专家正文，也不要自行选择团队"。
+     中途试验过"汉字结尾词条放行连写"（`isAsciiTailAlias` 跳过边界）**并被推翻**：连写歧义会把整段人设静默装进上下文，
+     属于 fail quiet；边界拒绝才是可见、可重试的，省空格的需求交给显式 `mentionMatchMode: "prefix"`。
+  （7）**检索兜底**：`wikiRecallPolicy` 首行补 `mode` 用 `keyword`——嵌入模型不可用时条目无向量，semantic 档静默漏检，
+     空命中不等于没有历史（此前只在 kb 段和手册里写了，wiki 召回段漏了）。
+  测试 443 → **460 例全绿**（连跑三次稳定；`npm run guard` 20 绿）、`validate-team` ok、`scripts/smoke.mjs` 全模块 ok。
+  另建离线体检脚本（临时件，未入库）组装五件共 29 份正文：`placeholderLeaks=0`、本轮 21 条修正点逐条命中、
+  `personaVoiceLeak=false`／`collectorInlineInTeam=false`／`directHasRoster=false`。踩到的两个调用坑记在这里省时间：
+  `composeCoordinatorSkill(manifest, template, options)` 第三参**不是** expertId；采集件必须传 `collectorEnabled: true`，
+  否则 `collectorParts()` 直接返回 null（`src/compose.js:428`），曾被误读成"手册没生效"。
+  两条运行事实已写进 README：跑 `tests/watch-wiring.test.js` 期间宿主技能目录会短暂出现 `wire-fixture-*` 团队
+  （该测试必须往真实 `teams/` 写一次性 fixture，`t.after` 清理）；一次全量跑出 4 条 knowledge-policy 失败而单跑与连跑三次全绿，
+  判定为编辑源文件与并行 test worker import 的一次性竞态，未据此改代码。
+
+- **真机 E2E 首跑 + 跨件矛盾收口**（2026-12-28，续上三条体检）。首次以子会话真机跑单专家档
+  （装载 `specialist-njcb-digital-banking-general-admin` / `coordinator-njcb-digital-banking-director`），
+  装载即失败：`TEMPLATE_MISSING: template advice:EXPERT.md references unknown placeholders: COORDINATOR_TITLE`。
+  根因**不是仓库缺陷**——装机为 symlink 且模板每次现读盘、JS 模块驻留内存，运行中的 `compose.js` 是
+  HEAD 版而磁盘模板是工作区版（半升级态 skew）；已核实 `git show HEAD:{templates/advice.md,src/compose.js}`
+  均无 `COORDINATOR_TITLE`，**HEAD 自洽**，生效需重启宿主（本会话不自行重启）。该子会话遂改用离线
+  组装正文继续体检，报出的缺陷逐条核实后落地：
+  1. **节名悬空**：卡片交叉引用「工作流『知识通道』条款」，而总经理件/单专家件实写「知识库（MCP）」——
+     `src/compose.js` 三处节名统一为 `**知识通道**`（含 `KNOWLEDGE_ABSENT`）；
+  2. **自指死指令**：负责人自己的 persona 写「交回 director（数字银行管理部总经理）统筹」、solo 提示用户
+     「改用专家团由总经理统筹」（即他自己）→ persona/solo 模板第 2、3 条改为按 `expert.role` 分档的
+     `CROSS_DOMAIN_CLAUSE`/`OUT_OF_SCOPE_CLAUSE`（`composePersonaSkill`/`composeExpertDirectSkill` 注入 lead 变体）；
+  3. **读取范围互斥**：persona 的「不得检索其他部门的月报」与卡内「你能读全部分类」正面冲突（负责人管全部）
+     → `expertKnowledgePolicy(..., { lead })` 给负责人改写成「可读全部部门分类，不必也不得写交回自己」；
+  4. **落点不存在**：降级话术要求「在 `blockers` 中记录」，但单专家档输出只有 结论/依据/风险/建议，
+     团队档 A 层是 P0 清单 → `knowledgePolicy(manifest, audience)` 按档给落点（solo→「风险」段，
+     coordinator→A 层 P0 清单）；
+  5. **引用卡内不存在的节**：「人设、知识边界与**关注清单**以本件上方的人设卡为准」——13 张卡只有
+     `## 人设`+`## 知识边界` → 模板删「关注清单」；
+  6. **缺工具存在性判断**：kb MCP 未注册时正文只给「查不到」档 → 检索条款加「先确认工具在不在本会话工具面，
+     名字对不上就是通道未注册，不等于库里查不到」；
+  7. 卡片残留编排口吻（「第 0 步」「派遣前…核对」「汇总时」「向用户点破」「见团队花名册」）与
+     「各经理只读本部门」vs 卡内「你能读全部分类」互斥 → `experts/director.md` 逐条改为判断口径；
+     `templates/{advice,review}.md` 的 COORDINATOR 段首句「人设附件」→「研判/定稿协议」（人设卡实在其上方）。
+  新增守门 5 例（`tests/compose.test.js`：节名统一/无残留 `{{}}`、lead 不自指、落点按档、无「关注清单」引用、
+  卡片无编排表述，advice+review 双模板都查）；全套 **460 例 + guard 20 例全绿**，`validate-team` ok。
+  未收口：12 张占位卡人设段仍待部门材料；solo 的 4 段 vs persona 的 `blockers` JSON 契约是否统一（设计如此，
+  单专家档面向用户直出），待用户定；真机复测 persona/solo 装载需重启宿主。
+
+- **会话日志物理帧契约收口**（2026-12-28，取证见 `docs/seams.md` §21）。上条修完 session-2185e5b3
+  的尾部空 tool call id 后重启，该会话**从 GUI 列表整个消失**（无报错）；同因隐身的还有
+  2026-12-21 `repair-plugin-records.mjs` 写过的 session-31a8e6a8、session-dc635065（已 7 天）。
+  根因是**物理编码**不是内容：装机版 `dsh-session-persistence-jsonl` 的 `assertZstdHeaderFrame`
+  （src/index.ts:91-95）要求首帧**只含 header 一行**，`readFirstZstdLine` 只解这一帧，失败即
+  「a corrupt log is not a listed Session」（:1293-1306）；而两个修复脚本把整库压成**单帧**
+  （app 原件 806 帧 vs 修复件 1 帧）。另证：node zlib 直接解多帧拼接流**不可信**（只返回中间某帧、
+  甚至挂住），必须像宿主那样先 `scanZstdFrames` 拿范围再逐帧解。
+  落地：新增帧契约单一事实源 `scripts/session-frames.mjs`（逐字移植宿主扫帧逻辑；`compressLogFrames`
+  首帧独占 header、余下 ≤64KiB 整行分帧、写后自检「逐字节回读相同 + 首帧单行」否则整体放弃；
+  torn 帧抛 `SESSION_LOG_TORN_FRAME` 不静默丢数据；node zlib 优先、`zstd` CLI 兜底），
+  两个旧脚本写出改走它；新增 `scripts/reframe-session-log.mjs`（**只改帧边界不改内容**，
+  默认 dry-run、120s 活跃件跳过、留 `.bak-reframe-<utc>`；`--all` 兼全库体检：428 件命中 4 违规）；
+  守门 `tests/session-frames.test.js` 6 例（全套 449 例全绿）。三个会话件已重帧复原：
+  `firstFrameViolation` 全 null、解码内容与重帧前逐字节相同、严格 V4 读取器分别 PASS
+  （1639 / 4364 / 906 events）；**可见性需重启宿主**（`bootstrap` 只在 `start()` 跑，
+  `workspace.json` 只并集不删除，dsh-workspace src/index.ts:804-859）。
+  遗留待拍板：personal-notes 工作区 `session-0f7e7df0`（单帧 19 行，mtime Dec 16 17:09，
+  时间对不上本机任何一次修复脚本，非本仓库脚本造成）只报告未改动。
+
+- 体检（**五件正文全文对撞**，2026-12-27 三轮，续前两条）。前两轮按具体问题改文本，这轮把装配产物
+  全文导出来逐段读（`composeTeamSkill`/`composeCoordinatorSkill`/`composePersonaSkill`/
+  `composeExpertDirectSkill` → /tmp/dump-\*），并先用子智能体真机探底两条前提：本机
+  `subagent.maxDepth` 实际被抬高（子会话里 `SubagentDepthError` 未命中，能再派一层），
+  `mnemon_memory_bodies` 返回的 `id` 是 UUID（`dsh-experts-kb` 的 name 也在同一回执里）——
+  台账里"默认 1 ⇒ lead 无派遣容量"是**默认值**，不是本机实况；「一律报 outside pinned Source」
+  也**不是恒真**，同轮建库、隔轮启用后即可读到。两条都被子会话实测证伪，据此改口径。
+  十五条发现，已修 13 条（第 13、14 条属"待用户拍板"，见文末）：
+  （1）**声音错配**（最重）：`kbReadPolicy` 只有入口口吻的一版，却被 `readPolicy(options,'child')`
+  原样拼进总经理件——同一段先写"不得调用任何 mnemon 工具"，紧接着"背景、口径…优先 `mnemon_recall`"、
+  "派遣部门 specialist 时…"。总经理件既不召回也不派遣，指令自相矛盾；本部署子会话又有派遣容量，
+  模型不会自动无视。修法：`kbReadPolicy(kbStore, stateStore, voice)` 分 'entry'/'solo'/'child'
+  三声音（child 说"条目由**入口**蒸馏、注入动作也归入口"；solo 说"本档只有你一位专家在作答"），
+  `wikiRecallPolicy(store, dispatchVoice)` 同步分叉，`readPolicy(options, mode)` 以
+  `solo = mode === '你' || mode === 'solo'` 选档。
+  （2）单专家件带"派遣给子会话的条目由你蒸馏后下发"——它没有下级，同 ①，走 solo 档解决。
+  （3）`memoryBodyIds` 全部传的是**配置名**，真机只认空间 **id**（UUID）：`wikiRecallPolicy` 与
+  `kbReadPolicy` 的 entry/solo 档、`templates/advice.md` 单专家段、`templates/review.md` 同段
+  统一改成"先 `mnemon_memory_bodies` 按 name 取真实 id 再传"，并把"报 outside pinned Source"
+  的第一怀疑对象改成寻址错误（不是权限问题）。
+  （4）`src/compose.js:788` 一带的"1 万 token"是**假话**：团队件实测 19,050B ≈ 6.4K token。
+  `templates/{advice,review}.md` 各两处改为"不要求入口重发团队技能正文或材料原文"。
+  （5）「升级路由」在总经理件里让一个**看不到矩阵**的角色请求追加派遣（矩阵只在团长件渲染，
+  `escalationTable` 走 `{{ESCALATION_TABLE}}`，`team.json:68` 的 `escalations: []` 使该表渲染为
+  空态提示）。两个模板各改两处：判定只依据专家回传与自身发现；未声明路由时不提交追加派遣请求，
+  直接写成 A 层发现；入口完成条件与 expend 段同步加空态出口。
+  （6）`expertKnowledgePolicy` 与卡片对撞（卡片要求按部门+期次自查，正文却写"你被派遣时**默认不查库**"）。
+  卡片清空当期事实后这句必须重做：改为"当期口径必须现场查，只查本部门分类 + 宏观战略，不得翻他部门月报"，
+  并给到 `kb_list_spaces`→`kb_find_files`→`kb_search`(传 `docId`)/`kb_ask`(传 `docIds`) 的调用形状。
+  （7）卡片残留工具名、`KB_USER_ID`/`KB_MODEL` 配置键与"人设待定"式 TODO 措辞：12 张占位卡整文件重写
+  （本轮工作区 31,169B → 27,861B，每张 1,536B），只留**判断透镜 + 知识边界**，工具面与配置键单一事实源＝装配正文。
+  注：相对提交点（`git HEAD` 13 卡 19,424B）仍是**净增 8,437B**——增量来自另一会话未提交的
+  真人化扩写，本条只反映"清理内联事实"这一步的效果。
+  （8）`knowledgePolicy` 里"与人设卡'背景知识'节冲突时以知识库为准"指向已改名的小节，改为不依赖小节名的表述。
+  （9）`director.md` 又漂移：文件 22:44 被外部改写（另一会话的采集成果），出现"年度重点 2026 版清单"式
+  当期事实与真实姓名人设。本轮只清理**结构**（L22 语料清单、L24 部门称谓映射、L26 单一"模拟数据"标注、
+  标题里的 `njcb-kb` 实例名），当期事实与真名保留待拍板。
+  （10）模拟库称谓与花名册不一致（真机 `kb_list_spaces` 取证）：数据智能分析部→「数据分析部」、
+  数据资产管理部→「数据资产部」、数据治理部→「数据管理部（数据治理）」、数据模型管理部→「模型管理部」、
+  数据产品服务部→「数据产品部」，其余 7 个一致。卡片按**库内真实分类名**写，并声明"以现场返回为准"。
+  **（本条取向已被同日二次拍板推翻：改为以花名册为准、模拟数据贴合花名册——见下方拍板记录第 ③ 条。）**
+  （11）`tests/compose.test.js:220` 断言专家正文含 `mcp__kb__` 是**反向防回归**（挡新方案），改为
+  断言含 `**知识通道**`/`kb_list_spaces`、不含"默认不查库"，且卡片不含工具名与配置键。
+  （12）开测前发现 MCP 桥接返回 `code:DISABLED`：根因是 `~/.dsh/kb-mcp-mock/settings.json` 不存在
+  （`mock-kb/lib/index.js:108` 默认路径、`:462 enabledFlag(undefined)=false`），经批准补齐
+  `KB_ENABLED` 与三个假登录要素后 `kb_health` 返回 `UP`（437 篇 / 2,598 段，`transport: local-directory`）。
+  注：宿主 web 路由 `curl` 直取返回 401，配置写入走文件而非 HTTP。
+  （13）**政策块排版**：多处 `].join('')` 把四条政策糊成一个 1,000+ 字符的子弹（模板把占位符放在
+  `- `／`N. ` 列表项里）。改为 `].join('\n  ')` 软换行——仍属同一列表项，不新增项目符号或表格结构。
+  （14）**两条"能力断言"被实测推翻，全部改为分工表述**（用户 2026-12-27 追问「maxDepth 你测过了吗？
+  『委派子会话跨轮也读不到』这句对不对？」后复核）：
+  ① `subagent.maxDepth` 的 1 是**出厂默认**，本机 depth-1 子会话实测可再派一层（"started probe-child/agent-1"、
+  回信 ok、无 `SubagentDepthError`）——而总经理件/模板里写的是"再往下派会直接报 `SubagentDepthError`"，
+  在本部署是假话。`templates/{advice,review}.md` 禁止派遣条改为"`maxDepth` 由宿主配置，报不报错不作依据，
+  分工上派遣归入口"；`README.md:41` 同步。
+  ② 「本会话记忆固定源按轮钉住，委派子会话跨轮也读不到／多半读不到，重试无用」三处（`src/compose.js:328`
+  `personaHistoryPolicy`、`:368` `kbReadPolicy('child')`、`:522` `readPolicy('child')`）同样过头：
+  实测已在父会话 View 内的空间，子会话**当轮就能读**，报 `outside pinned Source` 的真因是把空间名/slug
+  当 id 传（换 UUID `54b6acf8-f479-4a33-93c4-db39a1b055b0` 即返回）。统一改写为"固定源含不含这些空间取决于
+  派遣那一刻钉住的 View，随部署与轮次而变；本档不自行召回是因为条目由入口统一蒸馏注入，口径才与派遣清单一致"。
+  `templates/*` 采集归属条的括注同改。宪法相应两处（产品路线 `subagent` 行、接点台账"递归深度"与
+  "沙箱 × 记忆工具"两行）已按"先更新台账再改代码"补记实测修正与细化范围。
+  真机装配复核（重跑四件导出）：13 项旧矛盾句在正文里 grep 全部归零，新条款（真实 id／在派遣清单的
+  说明里写明建议的部门与期次／本档只有你一位专家在作答／宏观战略）逐件到位。
+
+  测试 442 → **443 用例全绿**（新增"总经理件同一声音"用例，并把 kb 通道用例改为按政策块断言＋
+  软换行/不得伪造表格结构断言）；`npm run guard` 20 绿；`validate-team` ok；
+  总经理件 22,256B、人设件 7,945B、单专家件 7,511B（此前分别 19,398B／约 8.4K／约 11.4K 量级）。
+  **两项拍板（2026-12-27 用户：保留、保留，追问"对不上的有哪些"）→ 二次拍板改口径**：
+  ① `director.md` 的真人名历式人设（"徐小锋，15 年行龄"）**保留**，卡片不动；
+  ② 先答"保留映射"，按"现场为准"重跑真机取证（`kb_list_spaces` 分类树＋目录/文件名实况）：12 张卡的
+  「口径来源」分类名与库内**逐一对齐**（集合相等），而花名册称谓（卡 H1 括号里的"XX部经理"，也是
+  `src/compose.js:230 rosterTable` 渲进团长件「中文名」列的那串）有 **5 处对不上**——数据产品服务部↔
+  数据产品部、数据智能分析部↔数据分析部、数据治理部↔数据管理部（数据治理）、数据资产管理部↔数据资产部、
+  数据模型管理部↔模型管理部，其余 7 个一致。代价实测过：`kb_find_files keyword="数据智能分析部"` → total 0、
+  `"数据分析部"` → 36（文件名与 `labels` 也都是库内称谓），据此先在这 5 张卡补了一句显式等价说明。
+  ③ **随后用户改口拍板"以花名册为准，模拟数据也贴合花名册"**：撤掉 ② 的等价句（已无对象可映射），
+  改到数据侧对齐——`mock-kb/gen-data.mjs` 的 5 个 `DEPTS[].name` 换成花名册称谓（目录名、文件名
+  `YYYY-MM部门.md`、正文 H1 与「填报人」、`labels`、`authorName` 全部由它派生），删旧目录后
+  `node mock-kb/gen-data.mjs --force` 重生成：13 文件夹 / 437 文件、上传窗口 2026-12-25 09:30~11:00 不变，
+  未改名的 8 个目录 git 零变更（生成种子按 `dept.id`，确定性成立）；12 张卡的「口径来源」分类名同步改为
+  花名册称谓；`mock-kb/smoke.mjs` 3 处断言与 `mock-kb/docs/DETAIL.md` 2 处埋点说明同改。
+  真机复核：分类树 12 项与卡内集合相等且与花名册一致；`keyword="数据智能分析部"` → 36、旧名
+  `"数据管理部（数据治理）"` → 0；免重启即生效（`mock-kb/payload/kb_mcp_server.py:684` 每次调用现扫
+  `os.listdir`，无缓存）。注意 `categoryId` / `authorId` 随名称漂移（数据分析部 `cat-c8567272c6f4` →
+  数据智能分析部 `cat-6dafb7ca12b1`），故一切 id 只许现场取，不得写进卡与状态。内网真库若仍用旧称谓，
+  由 `director.md:24`「部门归属按正文『部门编码』判定，不按目录名猜」＋各卡「以 `kb_list_spaces` 现场返回
+  的分类树为准／库改名时按部门名近似匹配」两句兜住。`experts-kb`／`experts-kb-state` 按关键词检索无命中，
+  未见残留旧称谓的缓存或水位线条目（本轮 Recall 预算已用尽，未逐条穷举）。
+  测试 443 全绿、`guard` 20 绿、`validate-team` ok；`mock-kb` smoke 26/0、smoke-mirror 48/0。
+
+- 边界收口（**卡片不得写编排义务**，2026-12-27 二次拍板）：排查"@单专家会不会被模型走成专家团"。
+  引擎闸门完好——团长候选 `modelInvocable: false`（`src/teams.js:253`）、单专家件不注册为技能
+  （`src/compose.js:12`）；装配实测扫五件正文，compose 注入给总经理的「你的两项职责／派遣清单的回传形状／
+  最终报告的交付结构／专家回传契约」均未进入单专家件。但发现**反方向的泄漏**：`director.md`「使命（负责人）」节
+  以编排者口吻写（"十二位内设部门经理是你的 specialist"、"先查后派…再定名单"、"第 0 步…再决定派谁"、
+  "由你检索后把原文摘要带进派遣 prompt"），随卡原文注入单专家件，与四行之后注入的"本档不派遣任何子智能体"
+  正面冲突；而单专家件是在**入口会话**读取的、入口确有 subagent 容量，真被那几句说服时它不会产出派遣清单交回入口，
+  而是私自开子智能体——既不是团队流程（无清单、无花名册装载、无升级矩阵、无采集），也不是单专家零编排，
+  产出还按单专家名义归档。修法：卡片只留判断类职责（跨域口径裁决、数字口径终审、脱敏把关这些单专家同样需要），
+  标题去括号改「使命」；编排机制移入装配——`templates/advice.md` COORDINATOR「研判派遣」补
+  「跨域口径由你取：…由你检索后写进该位的 `task` 或 `materials`」（卡片那句是 njcb 专属，模板侧写成通用形）。
+  **这是卡片自订规则的自我执行**：`director.md` 知识库边界末条本就写着「派遣机制…由工作流与团队约定统一规定——
+  本卡刻意不复述，两处各写一遍必然漂移」，卡内那几句正是它禁止的重复。防回归：`tests/compose.test.js` 新增用例，
+  断言 director 单专家件不含上述四类编排措辞、不含派遣契约 JSON，且总经理件必须仍带「负责人（coordinator）」与
+  「跨域口径由你取」——剥离不等于丢失。13 张卡中仅 `director.md` 含编排称谓，其余无需动。director 卡
+  7,526B → 7,347B；总经理件 19,361B → 19,398B（模板新增一句，净 +37）；director 单专家件 11,634B → 11,455B；
+  团长件／人设件／采集件与经理单专家件不变。
+- 清理（**总经理卡不再存当期事实**，2026-12-27 拍板）：`teams/njcb-digital-banking/experts/director.md`
+  的「背景知识（判断坐标，不是数据出处）」整节改名「判断透镜（立场与口径习惯，不含当期事实）」，删掉内联的
+  当期战略口径——"双 8"／"实体转型三年三万亿"／"1055"／"All in AI"／"人工智能+"领导小组锚点、近三年三条主线、
+  下一年重点的思路框架、人设里的"23 人 → 307 人"。**删除依据（对照 `mock-kb/data/njcb-kb/` 逐条核）**：卡内
+  「下一年重点」列了五条，而源稿《2027年重点工作思路（征求意见稿）》是「总体定位 + 重点一~四」——卡片把
+  总体定位数成了一条重点，条数已经错；「三条主线」在《全行数据工作要点（印发稿节选）》里逐条对应且带真数
+  （问题数据降 20%、检核 1.98 万条、整改 8234.2 万条、108 场景、1800 万次、87% 支行），卡片那份是无数字的
+  劣化副本；"23 人 → 307 人"更直接违反该卡自订的「任何带期次的数字一律以知识库检索结果为准」。保留的是
+  **不可检索的透镜层**：三个长期判断、经营风格、宏观材料版本纪律（征求稿 vs 印发稿、目标值多为区间、
+  测算未回填不得当已定目标）。**删事实必须同时换成动作**：使命首条由「先定战略坐标」改写为「第 0 步：
+  先检索、再定坐标」（当日二次拍板删去"再决定派谁"，见上条）——现行主线条数、年度重点工作的条数与归口、
+  目标是区间还是定值、手头是哪一稿，
+  一律取「宏观战略」当期稿，卡片不预设；并补 Fail loud 降级（检索不到当期宏观口径 → 明示"未检索到当期宏观
+  战略口径"、按材料自身逻辑评审、把缺失作为发现写进报告，不得凭印象、往年口径或通用行业说法补位）。
+  `TEAM.md` 知识库边界同步一句「当期战略口径不进任何专家卡，不得回填」。
+  **已知代价（用户明确拍板接受，不补 mock 语料）**："双 8/1055/All in AI" 在排练语料里全库零命中，
+  故排练环境下总经理第 0 步必然落到「未检索到」分支——留作 Fail loud 路径的现场验证；
+  `docs/spikes/panel-preview.html:103`（23 人/307 人）与 `:110`（五大重点/双8）是历史视觉 spike 的手工快照，
+  按 `README.md:456` 的既有声明不随团队数据变更跟进，此处有意不改。director 卡 7,748B → 7,526B；
+  五件按新装配复测并刷新 `README.md`「三档装载边界」的体积数（团长件 19,339 / 总经理件 19,361 /
+  人设件 7,303 / 采集件 9,675 / 单专家件 5,499——旧数早于本轮经理卡的未提交改动，一并校正）。
+  全量 441 绿 + guard 绿，`validate-team` ok。
+- 重构（**三档装载边界**，2026-12-26 拍板）：「专家」与「专家团」的调用路径彻底分开，边界由
+  skill 的 `invocation` 标志在引擎层硬保证，不再依赖模板话术。
+  **变更（红线 1 新接点）**：`src/teams.js` 团队候选改 `invocation:{modelInvocable:false,userInvocable:true}`
+  ——装机版实码核实模型侧 `agent/pre-step` 用 `isModelInvocable` 过滤注入目录、`skill` 工具对
+  `modelInvocable:false` 抛 `SKILL_NOT_MODEL_INVOCABLE`（@deepseek-ai/dsh-tool-skill/src/index.ts，
+  2026-12-26 app.asar 取证，已入台账），故自然语言不再把用户未点名的团队拉进上下文。
+  **新增**：同文件 `internalCandidates()` 为每个角色注册按需件——`coordinator-<team>-<id>`（总经理研判件，
+  `modelInvocable:true` + `userInvocable:false`）、`specialist-<team>-<id>`（人设件）、`collector-<team>`
+  （采集手册件），`metadata.internal:true` 标记；`loadTeam` 按 `locator.variant`（team/coordinator/persona/
+  collector）分派，新增 `loadExpertDirectBody()`。内部件名**不得**以 `experts-` 开头（`src/wiki.js` 按该
+  前缀切团队 id，否则纪要会归档到 `njcb-digital-banking-ai-innovation` 这类虚构团队名下——
+  `teamFromLoadMarkers` 同轮收紧为「`experts-` 前缀命中 → 切片；否则只认正文头 `# 专家团：<team>`」，
+  回归防线 tests/wiki.test.js 新增归属用例）。面板与 `@` 菜单过滤内部件（`src/web.js`
+  `serializeTeams`/`serializeMentionMenu`、`src/mention.js` `snapshot()`）。
+  **变更（`src/compose.js`）**：单件全量装配拆成五类自包含正文——团长件不再内联 13 张人设卡与采集手册
+  （njcb 团队 58,171B → 团长件 18,793B / 总经理件 19,583B / 人设件 7,341B / 采集件 9,180B / 单专家件 6,785B）；
+  `composeCoordinatorSkill` 的读端策略改 `readPolicy(options,'child')`——按台账 seams §20c/§20d
+  「固定源按轮钉住、委派子会话跨轮不追认」，子会话不再被要求自行 `mnemon_recall`（那是必败规则），
+  历史条目由入口蒸馏下发，缺段时如实写「本轮未注入历史条目」。
+  **变更（`templates/{advice,review}.md`）**：四分区标记 ENTRY / COORDINATOR / DISPATCH / SPECIALIST，
+  步骤号由「阶段 N」改为「第 N 步」；ENTRY 内联第 0 步（空间自检 + collector 派遣 + 总经理研判 +
+  **入口按清单派遣**）——默认 `subagent.maxDepth:1` 即可跑完整多专家流程（entry→各子会话＝depth 1），
+  此前 entry→lead→specialist 需要 ≥2；`{{COLLECTOR_POLICY}}` 槽位删除，COORDINATOR 段改为
+  「不得再派遣 collector、不得调用 mnemon 工具」的归属声明；派遣清单按 `DISPATCH_SCHEMA`
+  （`experts[]`/`reason`/`sharedMaterials[]`/`historyNotes`/`noDispatch`，保守 JSON Schema 子集）回传，
+  空清单话术对齐 schema 键。
+  **变更（`src/mention.js`）**：`@` 命中不再让模型去调 `skill` 工具，直接内联对应正文——团命中注入团长件，
+  单专家命中（限定格式 `@<team>/<id>` 或花名册括注词条唯一命中）经 `services.loadDirectBody()` 只注入
+  该专家人设卡 + 单专家协议（以 `experts-<team>` 名义包装保住 M3 归档归属），件不可用时注入一行如实说明；
+  注入文本恢复三个语义锚点（等价于显式调用、不存在歧义、改走专家团的 `/`＋`@` 写法）。
+  测试：tests/compose.test.js 与 tests/advice.test.js 按五件重写，tests/teams.test.js 新增
+  invocation 边界 / 内部件命名 / 团枚举三例，tests/wiki.test.js 新增装载归属例；全量 `node --test` 441 通过。
+  文档：CLAUDE.md 技术硬约定与产品路线相应行显式修订 + 台账新增「invocation 双向闸门」行、
+  README 新增「三档装载边界」节并改掉「模型按 whenToUse 路由」旧说法、docs/HANDOVER.md 同步。
+
+- 修复（内网部署报障「简单问题不走流程 ⇒ 记忆空间永不写入」，2026-12-23 定位四条叠加原因）：
+  **M3 写端触发不再与"派遣"硬耦合**。`wikiTriggerScope` 新增第三档 `skill-load` 并**改默认**
+  （`src/config.js:197`）：本轮**装载过团队技能**即算专家回合——三种信号全部识别
+  （`src/wiki.js`：`@团队` mention 注入的 resource 来源、`/experts-<团队>` 斜杠调用产生的
+  `skill-invocation` 来源、会话里出现过 `skill` 工具调用），**或**带 `<团队> lead` /
+  `<团队> expert:x` 标签的派遣；严格档 `expert-label` 行为逐字保留（本仓库此前默认即它，
+  内网实况是简单问题连 lead 都不派，写端因此永不触发，看起来像"插件不写东西"）。
+- 修复：**跳过不再静默**（fail loud 收口）。`src/wiki.js` 两个静默 `return` 现在各落一条
+  `plugin:dsh-experts/wiki` 会话事件——专家回合但本轮未完成＝`skipped-turn-not-completed`
+  （带 `reason.kind`）；本轮看见技能却没触发派遣＝`skipped-no-trigger`（只在真正见过技能的轮次记，
+  避免给普通轮次刷噪音）；无可用模型档同样记 `skipped-no-model`。`turn/end` 先查后删，
+  跳过路径与写入路径共用 `settled` 幂等键。
+- 修复（模板层，派遣容量对齐）：**空间自检与 collector 派遣上移到团队入口会话**。此前
+  `templates/{advice,review}.md` 的采集纪律写在 lead 侧（"lead 每个新任务首回合派遣 collector"），
+  而 entry→lead 已用掉宿主默认 `subagent.maxDepth: 1` 的全部容量，lead→collector 是 depth 2、
+  宿主直接 `SubagentDepthError`——**即使模型老实走完整流程，collector 也必然失败**。现拆成两个
+  槽位（`src/compose.js:216-247`）：`{{ENTRY_POLICY}}`（入口会话的阶段 0 义务：三空间幂等自检 +
+  本轮新建不采 + 直派 collector，entry→collector＝depth 1）与 `{{COLLECTOR_POLICY}}`（lead 侧
+  归属声明：不得重复派遣、不得自己调 mnemon 工具 + 采集作业手册全文）。
+- 新增（模板层）：两份工作流模板加 `## 阶段 0：入口必做（与任务复杂度无关）` 与完成条件对应项——
+  **复杂度不是豁免理由**（简单问题的正解是 lead 单角色简答，不是入口自己答完）、**没走流程必须显式
+  标注** `流程：本轮未走团队派遣（原因：…）`、**容量不足走显式降级**（`maxDepth=0` 或
+  `DEPTH_EXCEEDED` ⇒ 当前会话直答并标注未经专家复核，禁止冒充专家人设、禁止中断或反问用户）、
+  **辅助通道故障只末尾一行提示**（`记忆通道提示：…`，禁止中断回答/反复重试/复述堆栈/通篇道歉）。
+- 新增（可观测性）：面板运维行尾部显示最近一次纪要写入结果。`GET /experts/teams` 载荷加可选
+  `wikiOps`（`src/web.js:74-99` `withWikiOps` **只投影白名单键** scope/sink/target/lastOutcome/
+  lastOutcomeAt/counts/sessionsTouched；stats callback 抛错只 warn、载荷不带该字段、绝不伪造；
+  非函数入参 `INVALID_CONFIG`）；`src/index.js:202` 接 `tracker.stats()`；`client.js` 文案区分
+  「已写 N 条」与异常 outcome 的「最近一次：…」，未尝试 / 只读部署 / 载荷异常均如实缺席。
+- 变更（次要兜底）：`src/wiki.js` 标签匹配加中文宽松档——模型把 `description` 写成
+  「南京银行… lead」而非 ASCII 团队名时按人设卡中文名认 `lead` / `expert:<中文名>`，不漏记。
+- 测试：`tests/wiki.test.js` +8 用例（斜杠装载即触发、mention 注入来源、`skill` 工具信号、
+  严格档不回退、两条 skipped 事件、中文标签兜底、`stats()` 形状）；`tests/compose.test.js` +2
+  （阶段 0 归入口、lead 侧只留归属；两槽位 off 态按 gate 分别给如实填充）；`tests/web.test.js` +4
+  （白名单投影、未接通道、抛错降级、非法入参）；`tests/panelform.test.js` +5（运维行文案与缺席
+  场景）。全量 `node --test` 440 通过。README 配置表/运维路径/已知问题、`docs/HANDOVER.md`、
+  `docs/seams.md` 同步。
+- 修复（内网部署报障三条症状一并收口，2026-12-22）：**`wikiSink=mnemon` 不再要求宿主进程 PATH 上有
+  `mnemon`**。`src/memory.js` 新增 `mnemonBinCandidates`/`resolveMnemonBin`/`mnemonNpmLauncher`
+  （照抄宿主 `findMnemonCommand` 与 `mnemonNpmLauncher` 的序与判据，出处见 CLAUDE.md 新台账行）：
+  `wikiMemoryBin` 含分隔符即只用它，否则 `$MNEMON_CLI_PATH` → PATH → `~/.local/bin` →
+  `/opt/homebrew/bin` → `/usr/local/bin` → `/usr/bin`；定位在写摘要时懒执行且**失败不缓存**
+  （往标准目录补个软链即可免重启恢复），全落空才 fail loud 新错误码 `MNEMON_CLI_NOT_FOUND`
+  （消息列出试过的每个路径）。npm 装的入口是指向 `bin/mnemon.js` 的软链、shebang
+  `#!/usr/bin/env node`——原样 spawn 会因宿主 PATH 上没有 node 报 exit 127
+  `env: node: No such file or directory`（本机造 `env -i PATH=/usr/bin:/bin` 复现），现按宿主判据
+  认出该入口并改走 `process.execPath + ELECTRON_RUN_AS_NODE=1`，实测同一 env 下建库成功
+  （`mnemon.db` 94208B）。`scripts/provision-mnemon-space.mjs` 复用同一 resolver 并打印命中路径。
+- 新增：`scripts/diagnose-mnemon-store.mjs` 记忆空间离线体检（零依赖、除 `--probe` 外全只读，
+  须在**宿主终端**跑）。一次查清 CLI 定位、dsh-mnemon 与本插件 `dataDir` 是否同源、挂载 fstype
+  与可写性、逐空间 `mnemon.db` 有无（EMPTY-DIR/ABSENT/OK 三态）、登记清单 UUID 幽灵条目、以及
+  宿主探针 `mnemon status --readonly` 等价结果；`--probe` 现建现删临时库验盘，`--json` 供采集。
+  脚本检测 `DSH_SESSION_ID`/`DSH_SHELL` 并警告「会话 shell 里的 EPERM 是沙箱在拦，不是盘只读」。
+  配置节按行级扫描 `cordis.patch.yml` 回显 `wikiSink`/`wikiMemory*`/`dataDir`/`cliPath` 等的
+  **有效值**（`!!js process.env.X?.trim() || 'lit'` 按环境变量优先推断，绝不执行表达式）。
+  `src/compose.js` 的 `KB_SPACE_PROVISION_FAILED` 处置文本、README P4 排查表与已知问题、
+  `docs/HANDOVER.md` 部署步骤 5 均指向该脚本。
+- 更正文档事实：`dsh-mnemon` 的 `cliPath`/`dataDir` 与本插件 `wikiMemoryBin` **都不是 volatile**
+  （实读 `dsh-mnemon/lib/index.js:602-616`，全库仅 :931 给 dict 子字段标 volatile），只能改
+  `cordis.patch.yml` 后重启宿主；此前文档暗示面板可即时改，已纠正。
+- 变更（测试契约）：`tests/guard.test.js` 的错误码形状过滤器加 `[A-Z_]+_NOT_FOUND`；
+  `tests/wiki.test.js` 的 `harness()` 注入默认 `resolveBin` 桩，使 mnemon sink 用例与机器上
+  装没装 CLI 无关。全量 `node --test` 423 通过。
+
 - 变更：三个记忆空间统一加插件前缀 —— `chat-digest` → `experts-wiki`、`kb-digest` → `experts-kb`、
   `kb-state` → `experts-kb-state`（`src/config.js` 三常量、`cordis.patch.yml` 默认值、`client.js`、
   `tests/*`、README/HANDOVER/TEAM.md/director.md 同步）。旧名是通用词，内网记忆面板里人人可见，撞名即误认领别人的库。

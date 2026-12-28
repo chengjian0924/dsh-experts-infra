@@ -3,7 +3,7 @@
 [![CI](https://github.com/chengjian0924/dsh-experts-infra/actions/workflows/ci.yml/badge.svg)](https://github.com/chengjian0924/dsh-experts-infra/actions/workflows/ci.yml)
 [License: MIT](LICENSE)
 
-DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可写的数据目录，每个团队自动注册为模型可路由的 skill（`experts-<团队名>`）。引擎与阵容分离——团队发现、校验和工作流协议在插件里，专家人设与升级路由在团队目录里。
+DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可写的数据目录，每个团队注册为一个**只能由用户显式调用**的 skill（`experts-<团队名>`，模型不能自行选中，见「三档装载边界」）。引擎与阵容分离——团队发现、校验和工作流协议在插件里，专家人设与升级路由在团队目录里。
 
 设计参照 Qoder 专家团 / WorkBuddy Expert Teams 的产品形态，协作协议继承自 [github-project-review-skill](https://github.com/libinyam/github-project-review-skill) 的已验证机制（升级路由矩阵、数据门控决策、分层输出深度），并全部改建于 dsh 原生能力（skills provider、可继续 child、嵌套 subagent、消息和 report 通道）之上。
 
@@ -12,20 +12,58 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
 ```
 团队目录（数据）                        dsh-experts 插件（引擎）
 ┌─ 随包 teams/（随插件版本交付）        ┐→ 发现 → team.json 严格校验（fail loud）
-└─  固定唯一发现层（rank 600）         ┘→ 组装 → 工作流模板 + 花名册 + 人设卡
-                                                 + 升级矩阵 + TEAM.md 约定
+└─  固定唯一发现层（rank 600）         ┘→ 组装 → 团长件 / 总经理件 / 人设件 / 采集件 / 单专家件
+                                       （花名册 + 升级矩阵 + TEAM.md 约定钉在团长件，人设卡不内联）
                                               ↓
-                            skill 目录出现 experts-<团队名>，模型按 whenToUse 路由
+                            skill 目录出现 experts-<团队名>（仅用户显式调用）+ 每角色一个按需件
                                               ↓
-                            当前会话启动真实 lead child
+                            入口会话装载团长件 → 请总经理研判 → 按清单派遣 specialist child
                                       ↓
-                            lead 按任务动态启动 specialist child
+                             specialist 只拿到本人人设件 + 派单材料
                             （相关专家才启动，可继续/追加派遣）
 ```
 
 同名团队在同层出现属于数据错误：发现直接报 `INVALID_TEAM` 并给出两个冲突路径。
 用户自定义团队通道（项目 `.dsh/experts`、用户 `<dshHome>/experts`、`teamDirs`）已按
 2026-12-17 产品决策移除——阵容随插件版本交付，改阵容就是改包内 `teams/`。
+
+## 三档装载边界（2026-12-26 拍板）
+
+「专家」与「专家团」是两条互不越界的调用路径，边界由 skill 的 `invocation` 标志在引擎层硬保证，
+不依赖提示词自觉：
+
+| 档位 | 用户入口 | 装载正文 | 谁能派遣 |
+|---|---|---|---|
+| 专家团 | `/experts-<团队>` 或 `@<团队>` | 只有**团长协议件**（候选 `experts-<团队>`：`modelInvocable:false` + `userInvocable:true`） | 入口会话：先请总经理研判，再按清单逐个派遣 |
+| 单专家 | `@<团队>/<专家id>`（限定格式）或 `@<人设卡括注>`（花名册词条，未歧义时） | 只有该专家的**人设卡 + 单专家协议** | 只有该专家本人；任务超出职责时提示改走专家团，不擅自扩权 |
+| 内部件 | 用户菜单不展示（`/` 与 `@` 面板均已过滤） | `coordinator-<团队>-<id>`（总经理研判件）、`specialist-<团队>-<id>`（人设件）、`collector-<团队>`（采集件） | 由已装载正文按需装载（`modelInvocable:true`、`userInvocable:false`） |
+
+- **总经理是宏观调控者，不是派遣者**。`subagent` 的 `maxDepth` 由宿主配置（出厂默认 1，实测部署可能更高——本机子会话仍可再派一层），所以「再往下派必失败」只可能成立、不是依据；分工上派遣归入口
+  （接点台账「subagent 递归深度」行），所以总经理件只回一份 JSON 派遣清单，派遣动作一律由入口
+  会话执行；清单里的 `expertId` 必须在花名册内，入口按 id 装载对应人设件后再写派单。
+- **串档的真实风险不是"选成团"，是"私自开子智能体"**：引擎闸门拦得住模型自选团队，拦不住卡片自带编排口吻——
+  人设卡以原文注入单专家件，卡里一句"十二位经理是你的 specialist""先查后派"就会与同件后文的"本档不派遣任何子智能体"
+  对冲，而单专家件在入口会话读取、入口确有派遣容量（真被说服时它不会回清单，而是自己派 child）。所以
+  **编排义务只写在装配（`templates/*.md` 的 COORDINATOR 段），不写进卡片**；卡片只留判断类职责与不可检索的立场。
+  防回归断言见 `tests/compose.test.js`「keeps orchestration voice out of the coordinator card」。
+- **模型不再自行选中专家团**：团队候选 `modelInvocable:false`，自然语言不会把用户未点名的团队拉进来；
+  要团队必须显式 `/` 或 `@`。
+- **一次调用只装用得到的部分**：njcb 团队（13 位专家）装配正文从单件 58,171B 拆为
+  团长件 21,157B / 总经理件 23,906B / 人设件 10,873–10,988B / 采集件 12,953B / 单专家件
+  10,769–16,293B（advice，
+  wikiSink=mnemon + 采集开启 + 读端开启全开，2026-12-28 第七轮复测：12 张经理卡改薄版后，人设件与
+  单专家件按 13 位专家取最小–最大区间（单专家件上限是 director 本人卡）；
+  复算口径：`composeTeamSkill/composeCoordinatorSkill/composePersonaSkill/composeCollectorSkill/composeExpertDirectSkill`
+  直接返回 body 字符串，字节数按 `Buffer.byteLength` 计）；
+  只问某位专家时进上下文的不再是全团材料。
+- **两档输出契约同源**：团队档回传 JSON 与单专家档四段共用一份字段语义与同一套 P0/P1/P2 分级——
+  `src/compose.js` 的 `CONTRACT_SEMANTICS_BY_WORKFLOW` 注入总经理件校验段、人设件回传段、单专家件
+  输出段，`SOLO_BRIDGE_BY_WORKFLOW` 把四段逐段钉到契约字段名（结论↔`suggestions[].title`／依据↔`.basis`／
+  风险↔`risks[].risk`／建议↔`.change`），跨档转交或落盘按同名字段导出、不另造词汇。
+  防回归：`tests/compose.test.js`「两档输出契约单点化」断言每份正文的字段语义恰出现 1 次且三处逐字相同。
+- **wiki 归属随边界同步**：`src/wiki.js` 只把 `experts-<团队>` 名与正文头 `# 专家团：<团队>` 认成团队；
+  `specialist-…`/`collector-…` 这类内部件名单独装载**不**产生团队归属，避免把条目归档到
+  `njcb-digital-banking-ai-innovation` 这种不存在的团队名下。
 
 ## 安装
 
@@ -54,13 +92,16 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
 
 ## 快速开始
 
-1. **内置团队**：安装后 skill 目录出现 `experts-njcb-digital-banking`（数字银行管理部专家团，1 位负责人 director + 8 位子部门经理 specialist，advice 工作流）。三种触发方式：
+1. **内置团队**：安装后 skill 目录出现 `experts-njcb-digital-banking`（数字银行管理部专家团，1 位总经理 director + 12 位内设部门经理专家，advice 工作流）。触发方式只剩**用户显式**这一类：
 
    ```text
-   /experts-njcb-digital-banking 评审这份材料        # 显式命令（原生）
-   @数字银行管理部专家 评审这份材料                  # 文本 @（M1 注入，等同显式调用）
-   用数字银行管理部专家看看这份方案                   # 自然语言（模型按 whenToUse 路由）
+   /experts-njcb-digital-banking 评审这份材料   # 显式命令（原生）→ 团长协议
+   @数字银行管理部专家 评审这份材料             # 文本 @（M1 注入，等同显式调用）→ 团长协议
+   @njcb-digital-banking/ai-innovation 看这份方案  # 限定格式：只启用这一位专家（单专家协议）
+   @人工智能创新部经理 看这份方案                # 花名册词条：同上，未歧义时直接命中该专家
    ```
+
+   自然语言点名不再自动触发团队——专家团候选是 `modelInvocable:false`（见「三档装载边界」）。
 
 2. **调整阵容（随插件版本交付）**：
 
@@ -78,21 +119,43 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
 
 ## M1：`@专家` 文本检测
 
-不改 harness 客户端：用户手打的 `@词条` 是普通文本，插件在 `agent/pre-step`（seam 已验证）扫描本轮用户消息，命中花名册词条即注入等价于 user-explicit invocation 的指令 + 技能全文。
+不改 harness 客户端：用户手打的 `@词条` 是普通文本，插件在 `agent/pre-step`（seam 已验证）扫描本轮用户消息，命中花名册词条即注入等价于 user-explicit invocation 的指令 + 对应正文。
 
 - 词条来源（全部由团队 DATA 生成，无硬编码）：技能名 `experts-<team>`、团队名、专家 id、人设卡标题括注（`# 专家：director（数字银行管理部总经理）` → 该括注）、Config `mentionAliases`/`mentionExtraTerms`。
-- 匹配规则：同位置最长词条优先；默认 `exact`（`@director-general` 不命中 `@director`）；邮箱等 `@` 不触发；多团队同名词条 → 注入歧义提示让模型反问，不猜。
+- 匹配规则：同位置最长词条优先（`buildLexicon` 按长度降序，`src/mention.js:90`）；默认 `exact`；邮箱等 `@` 不触发；多团队同名词条 → 注入歧义提示让模型反问，不猜。
+  `exact` 要求词条后面不能紧跟字（字母/数字/汉字/`-_.`），所以 `@director-general` 不命中 `@director`，汉字连写 `@数字银行管理部总经理助手` 也不命中
+  `@数字银行管理部总经理`——边界拒绝意味着「看着像但不是同一个词」，引擎不替用户猜团队（猜错会把整段人设静默装进上下文，是 fail quiet；漏触发可见可重试）。
+  想让连写直接触发，显式配 `mentionMatchMode: "prefix"`。
+- 近似命中要确认，不静默吞掉（2026-12-28）：凡是词条匹配上、**仅**被 `exact` 边界规则拒掉的候选，经 `detectMentions(..., { rejectedOut })`
+  交给注入侧的 `renderNearMissInstruction`（`src/mention.js:302`）——注入一行"用户写了 @X，词典里没有完全对应的名字，最接近的是 @Y（候选命令 `/experts-<团队>`），
+  请先向用户确认，确认之前不要装载任何专家团或专家正文，也不要自行选择团队"，最多三条。正常命中照旧直接装载。
+- 命中分两型（2026-12-26 与「三档装载边界」对齐）：**团命中**直接注入团长协议件正文（团队候选
+  `userInvocable:true` + `modelInvocable:false`，斜杠与 mention 两条显式路径等价，注入文本明说
+  「不要再调用 `skill` 工具装载」）；**单专家命中**（限定格式 `@<团队>/<id>`，或花名册括注词条唯一
+  命中）只注入该专家的人设卡 + 单专家协议件，正文仍以 `experts-<团队>` 的名义包装，使 M3 归档归到
+  正确团队而不是某个虚构的「团队-专家」名。单专家件不可用时注入一行如实说明，不伪装成专家已装载。
 - 幂等：同一 `(agent, turn)` 只注入一次；检测/加载任何异常只透传回合（失败隔离）。
 - 配置：`mentionEnabled`（默认开）/ `mentionMatchMode`（exact|prefix）/ `mentionAliases`（别名→团队名）/ `mentionExtraTerms`（仅单团队时生效的裸词条）。
 
 ## M3：专家回合总结 → LLM Wiki
 
-插件监听 `session/event`：当某个回合派遣了专家（`subagent` 调用的 `description` 匹配
-`<团队名> lead` / `<团队名> expert:<id>`，harness 将其冻结为 child label），回合正常结束后
-用 `ctx.llm.stream` 让模型把「用户问题 + @file/@mention 引用 + 专家最终报告」压缩成固定
+插件监听 `session/event`：当某个回合**装载了团队技能**（`@团队` mention 注入、`/experts-<团队>`
+斜杠调用、`skill` 工具加载，三种信号都在 `src/wiki.js` 识别）**或**派遣了专家（`subagent` 调用的
+`description` 匹配 `<团队名> lead` / `<团队名> expert:<id>`，harness 将其冻结为 child label），
+回合正常结束后用 `ctx.llm.stream` 让模型把「用户问题 + @file/@mention 引用 + 专家最终报告」压缩成固定
 四段（结论/依据/风险/待办）的 Markdown 小节，**先过脱敏检查（命中即拒写）再串行追加**到
-`<dshHome>/experts/wiki.md`。每次派遣一个专家回合一条，越用越厚，可 grep 可导航。
+`<dshHome>/experts/wiki.md`。每次专家回合一条，越用越厚，可 grep 可导航。
 
+- 触发口径 `wikiTriggerScope`（默认 `skill-load`，2026-12-23 改）：`skill-load`=装载信号与专家派遣
+  任一命中即算专家回合；`expert-label`=只认带团队标签的派遣（严格档，简单问题不派专家就不写）；
+  `any-subagent`=任何子智能体派遣都算。改默认值的原因见「简单问题走不完流程」一节——内网实况是
+  简单问题连 lead 都不派，`expert-label` 口径下写端永不触发，记忆空间看起来就是"插件不写东西"。
+- 跳过也留痕：专家回合但本轮未完成（中止/超时）落 `skipped-turn-not-completed`；本轮看见了团队技能
+  却没有触发派遣（严格档 `expert-label` 下的典型形态）落 `skipped-no-trigger`，都进会话事件
+  `plugin:dsh-experts/wiki` 并计入面板运维行（见 M7-1）——
+  此前这两条路径静默 return，运维分不清「没写」与「没尝试」。
+- 标签匹配另有中文兜底：模型把 description 写成「南京银行… lead」而非 ASCII 团队名时，
+  按人设卡的中文名认 `lead` / `expert:<中文名>`，不漏记（`src/wiki.js` 的宽松档）。
 - 失败隔离：总结请求任何异常只记 warn 和会话事件（`plugin:dsh-experts/wiki`），绝不影响主回合。
 - 幂等：同一 `(session, turn)` 只落一条；重复 `turn/end` 不会双写。
 - 合规红线：材料只记引用（文件名+大小），正文中的证件/账号等默认脱敏规则兜底；LLM 被明确禁止写出任何敏感原文，规则命中则整条拒写。
@@ -108,10 +171,11 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   action/id，落 `plugin:dsh-experts/wiki` 会话事件）；CLI 缺失/超时/回执异常只 warn +
   会话事件，**绝不静默回退文件写入**。实测边界见下节。
 - 读端来源（P2）：`wikiSink=mnemon` 时技能 body 的 WIKI_READ_POLICY 注入记忆召回纪律——
-  lead 在综合与派遣前调 `mnemon_recall`（`limit 3–6`，合法 store id 时 `memoryBodyIds`
-  传 `["<store>"]`，否则省略）检索 llmwiki 空间，命中条目按历史参考处理（`createdAt`
-  较新优先、冲突双列并注明日期）；lead 蒸馏后注入 specialist prompt，specialist 不自行
-  调用记忆工具；召回类工具不可用时 blockers 记「记忆召回通道不可用」需人工复核。旧
+  **装载团队的入口会话**在研判前调 `mnemon_recall`（`limit 3–6`，合法 store id 时 `memoryBodyIds`
+  传 `["<store>"]`，否则省略）检索纪要空间，命中条目按历史参考处理（`createdAt`
+  较新优先、冲突双列并注明日期）；入口蒸馏后随派单下发原文，总经理件与专家子会话**不自行**调用记忆
+  工具（记忆固定源按轮钉住，委派子会话跨轮不追认，seams §20c/§20d——写在子会话侧等于写一条必败规则）；
+  召回类工具不可用时 blockers 记「记忆召回通道不可用」需人工复核。旧
   `wiki.md` 文件在两种 sink 下都按历史参考对待。`wikiReadEnabled=false` 的硬闸门随之
   迁移：M4 改拦 `mnemon_recall`/`mnemon_related`/`mnemon_memory_bodies`/`mnemon_view_route`/
   `mnemon_view_action` 五个召回类工具（写侧 `mnemon_remember` 照常放行）；file sink
@@ -189,6 +253,18 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   常见成因，按概率排（终端一次跑完即可定位）：
 
   ```
+  # 首选：一条命令摊平所有判据（零依赖；除 --probe 外全只读）
+  node scripts/diagnose-mnemon-store.mjs --data-dir <dsh-mnemon 的 dataDir> --probe
+  ```
+
+  体检脚本查 CLI 能否定位、dsh-mnemon 与本插件的 `dataDir` 是否同源、目录与挂载可否写、
+  每个空间有无 `mnemon.db`、以及宿主探针（`mnemon status --readonly`）等价结果，结尾按
+  「先让宿主找到 CLI → 换本地卷 → 止血 → 别在会话里建库」给处置顺序。**必须在宿主终端跑**：
+  会话内的 shell 受文件沙箱约束（默认 `workspace-write`），对 `~/.mnemon` 的写探测会报
+  `EPERM`，那是沙箱在拦而不是盘只读——脚本自己会检测 `DSH_SESSION_ID` 并在开头打这条警告。
+  拿不到插件源码时的手跑等价四步：
+
+  ```
   D=<dsh-mnemon 的 dataDir>   # mnemon_status 回执里的 dataDir，或面板 Advanced 区
   mnemon store create zz-probe --data-dir "$D"; echo "exit=$?"
   ls -ld "$D/data/zz-probe" "$D/data/zz-probe/mnemon.db"; id
@@ -202,6 +278,23 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   | `df` 满 / 配额报错 | `mkdir` 廉价成功、写页失败 | 清理或扩卷 |
   | `mnemon --version` 不是 v0.2.15 或不认 `--data-dir` | 镜像里的 CLI 与宿主预期版本不符，参数被吞 | 对齐版本并把 `cliPath` 指准 |
 
+- **`mnemon` 装了但宿主找不到（症状：写不进库 + shell 里 `mnemon: command not found`）**。
+  自本日版起本插件**运行期自己定位 CLI**（`src/memory.js` 的 `mnemonBinCandidates`/`resolveMnemonBin`，
+  照抄宿主 `findMnemonCommand` 的序，见 CLAUDE.md 台账），不再要求宿主进程 PATH 里有 `mnemon`：
+  `wikiMemoryBin` 含分隔符 → 只用它；否则 `$MNEMON_CLI_PATH` → PATH 逐目录 → `~/.local/bin/mnemon`
+  → `/opt/homebrew/bin` → `/usr/local/bin` → `/usr/bin`。全落空才 fail loud
+  `MNEMON_CLI_NOT_FOUND`（消息里列出所有试过的路径，且**定位失败不缓存**——下一轮摘要写入会重扫，
+  所以往 `/usr/local/bin` 或 `~/.local/bin` 补个软链就能免重启恢复）。三条注意：
+  ① 改环境变量（`PATH`、`MNEMON_CLI_PATH`）**要重启宿主**才生效——宿主进程的 env 在启动时钉死；
+  `cliPath` / `wikiMemoryBin` 同样不是 volatile 字段，只能在 `cordis.patch.yml` 里改完重启
+  （面板写非 volatile 字段会被宿主拒），两处配置需与 dsh-mnemon 保持一致。
+  ② npm 装的 `mnemon` 其 PATH 入口是指向 `bin/mnemon.js` 的软链、shebang 为 `#!/usr/bin/env node`
+  ——直接 spawn 等于再依赖 PATH 上有 `node`（容器里常没有，表现为 exit 127
+  `env: node: No such file or directory`）。插件按宿主同款判据认出这种入口（realpath 落在
+  `<包根>/bin/mnemon.js` 且 `package.json` name 为 `@mnemon-dev/mnemon`），改走
+  `process.execPath + [入口] + ELECTRON_RUN_AS_NODE=1`，因此**宿主自带的 node 就够，不必在镜像里另装 node**。
+  内网最稳的做法是给 Go 原生二进制（`go install github.com/mnemon-dev/mnemon/cmd/mnemon@latest`）
+  并把绝对路径填进 `cliPath`/`wikiMemoryBin`。
 - **两条通道并存即数据分裂**：记忆工具/面板建的空间 id 是 UUID（库目录同名，实测
   `zz-agent-probe` → id `7bb59090-…` 形态），CLI/脚本建的库目录名是 slug（宿主扫描以 slug 登记、
   且 `active:false`）。所以 [scripts/provision-mnemon-space.mjs](scripts/provision-mnemon-space.mjs)
@@ -209,6 +302,9 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   **不再是部署必选步骤**；同一个 name 下两边都建 = 两套互不可见的库。已用旧名（`kb-digest` /
   `chat-digest` / `kb-state`）建过库的机器：新默认名换成了带插件前缀的 `experts-*`（避免与内网已有
   同名空间被自检误认领），旧库不会自动迁移，按新名重采一轮即可（旧空间可在面板里查看或删除）。
+  预建脚本现在与运行期同用一套 CLI 发现序（`--bin` 给个裸名也能跑，不必先 `export PATH`），
+  并在开头打印它实际命中的可执行文件路径；建库前后配对的体检是
+  [scripts/diagnose-mnemon-store.mjs](scripts/diagnose-mnemon-store.mjs)。
 - **手册契约（`src/compose.js` collectorPolicy）**：写侧（缓存条目**与采集状态**）只用
   `mnemon_remember` / `mnemon_forget` / `mnemon_recall` 工具；采集**子会话**一律不调
   `mnemon_memory_body_create` / `mnemon_memory_body_update`（建了本轮自己也读不到，纯属留双库），
@@ -223,6 +319,47 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   存放，读侧纪律明确它**不是知识源**（不得被当部门业绩召回引用）。条目身份靠正文首行
   `源：<源文件名>` 反查，状态里不再存「文件→id」映射（既压住 8000 字节单条上限，也让状态
   与库内不一致时可自愈）。状态通道不可用 → 缓存照常入库，收工上报 `KB_STATE_UNWRITABLE`。
+
+### 简单问题走不完流程：阶段 0 与采集派遣上移（2026-12-23 内网报障定位）
+
+现象：内网部署后，问题一简单模型就直接答完，整条团队流程不走，记忆空间（`experts-wiki` 纪要、
+`experts-kb` 缓存）因此完全没有写入。定位下来是四条叠在一起，前三条都已修：
+
+1. **写端触发与"派遣"硬耦合**（主因）。`wikiTriggerScope` 旧默认 `expert-label`：本轮没有
+   `<团队> lead` / `<团队> expert:x` 标签的 `subagent` 调用 ⇒ 判定为非专家回合 ⇒ 直接 return。
+   现在默认 `skill-load`——**装载过团队技能就算专家回合**（三种信号：`@团队` mention 注入、
+   `/experts-<团队>` 斜杠调用产生的 `skill-invocation` 来源、会话里出现过 `skill` 工具调用），
+   并把 `skipped-no-trigger` 落进会话事件，不再静默。严格档 `expert-label` 保留可用。
+2. **跳过无痕**。两个静默 return 现在各落一条 outcome 记录（专家回合但本轮未完成＝
+   `skipped-turn-not-completed`；本轮看见技能却没触发派遣＝`skipped-no-trigger`），
+   面板运维行随之显示「最近一次跳过：本轮未触发专家流程（累计 N 次）」。
+3. **采集派遣挂在 lead 身上，而 lead 没有派遣容量**。M10 手册原文要求"lead 每个新任务首回合
+   派遣 collector"，但 entry→lead 已经用掉默认 `subagent.maxDepth: 1` 的全部容量，lead→collector
+   是 depth 2，宿主直接抛 `SubagentDepthError`。也就是说：**即使模型老实走完整流程，collector
+   也必然失败**，用户侧表现同样是"记忆空间没东西"。现在自检与采集派遣**上移到装载技能的入口会话**
+   （entry→collector＝depth 1，宿主默认配置即可用），lead 侧只保留归属声明（`采集归属（lead 侧）`：
+   不得重复派遣、不得自己调 mnemon 工具），两条采集线并行、互不等待。
+4. **标签漂移**（次要，已兜底）。展示层用中文名后模型可能不写 ASCII 团队名标签，`src/wiki.js`
+   增加按人设卡中文名匹配的宽松档。
+
+模板侧配套（`templates/advice.md` / `templates/review.md` 新增 `## 阶段 0：入口必做（与任务复杂度无关）`，
+由 `{{ENTRY_POLICY}}` 槽位注入；`{{COLLECTOR_POLICY}}` 已删除，采集义务内联进团长件第 0 步）：
+
+- **复杂度不是豁免理由**：简单问题的正解是「lead 单角色简答」，不是「入口自己答完」；
+- **没走流程必须显式说明**：本轮未委派 lead 时回复末尾加一行 `流程：本轮未走团队派遣（原因：…）`，
+  禁止把入口自行简答包装成专家评审结论（守住"团队是数据、引擎不伪装专家已执行"这条红线）；
+- **容量不足的降级路径**：`maxDepth=0` 或 lead 派遣报 `DEPTH_EXCEEDED` 时由当前会话直答，
+  末尾标注 `降级：本部署 subagent 派遣容量不足…`，不得中断回答、不得反问用户；
+- **辅助通道故障只提示不阻断**：记忆空间读写、知识库脚本、归档写入失败 ⇒ 回复**末尾一行**提示
+  （`记忆通道提示：…`），禁止因此中断、反复重试、复述堆栈或通篇道歉；用户问处置才指向本节与 P4 排查表。
+
+已知上限（诚实交代）：阶段 0 是 **prompt 层**约束，模型仍可能无视它——引擎能兜的是"装载过技能就一定
+尝试写"（第 1 条），兜不住"模型连技能都不装载"（那种回合本来就不该写团队纪要）。要让 lead 也能自主
+加派 specialist，宿主仍需 `subagent.maxDepth ≥ 2`（见 CLAUDE.md 台账 maxDepth 行、docs/seams.md §10 S6）。
+
+> 2026-12-26 三档边界重构后本节措辞映射：`阶段 0` → 团长件`第 0 步`；`lead` → `总经理件
+> coordinator-<团队>-<id>`（研判并回清单，仍不派遣）；`{{COLLECTOR_POLICY}}` 槽位已删除，采集义务
+> 内联进团长件第 0 步，采集手册正文改由 `collector-<团队>` 技能按需装载。
 
 ### Wiki 增长治理与冲突约定
 
@@ -321,7 +458,7 @@ v0.1 之前改团队必须重载插件。现在插件监听内置 `teams/` 根�
 
 团队可在 `team.json` 里声明一条 MCP 知识库通道（`knowledge.mcp.server`），把行内知识源接进专家工作流，同时保住外发红线：
 
-- **模板层（`src/compose.js`）**：声明的团队，advice/review 模板阶段 2 注入一条单行知识纪律——工具名 `mcp__<server>__<tool>`、先检索后作答、材料与知识库结论冲突时以材料为准并显式记录分歧、人设卡职责高于知识库摘要、通道不可用时写入 blockers 而不是编造。未声明的团队写明「本团队未声明知识库通道」。
+- **模板层（`src/compose.js`）**：声明的团队，advice/review 模板第 2 步（派单材料）注入一条单行知识纪律——工具名 `mcp__<server>__<tool>`、先检索后作答、材料与知识库结论冲突时以材料为准并显式记录分歧、人设卡职责高于知识库摘要、通道不可用时写入 blockers 而不是编造。未声明的团队写明「本团队未声明知识库通道」。
 - **门控层（`src/egress.js`）**：配置 `egressMcpAllowServers` 放行名单后，专家子会话树内只允许名单内 MCP 服务器，其余 `mcp__*` 调用直接 deny——「知识库可查、其余外发全封」一条配置即达。不配置不拦（v0.1 兼容）。
 - **接点**：工具命名与服务器名字符集直接取自 harness 实码（dsh-mcp-client `publicToolName`，见 docs/seams.md §11），插件不自造命名；`src/mcp.js` 只做 server 段提取。
 - **引擎不猜**：插件不枚举宿主 MCP 配置（无公开接口），服务器名写错/未装载时由专家按模板把「知识库通道不可用」写进 blockers，由人处理。
@@ -333,6 +470,7 @@ v0.1 之前改团队必须重载插件。现在插件监听内置 `teams/` 根�
 - **数据桥**：插件在可选 `webServer` 服务上注册 `GET /api/dsh-experts/teams`，每次请求重跑团队发现（与 M5-1 热更新联动，改阵容刷新即见）；headless/CLI profile 无该服务时自动缺席，不影响其余功能。路由不接受任何查询参数（带参请求返回 400，防止调用方旧参数被静默吞掉）。
 - **面板**（M7-1b 重设计）：团队卡片网格 → 团队详情页两级结构（卡片主体不可点，底栏「查看团队」开详情，编辑入口在详情弹窗内——2026-12-18 定稿）；搜索框按团队名/描述/专家命中过滤（`/` 聚焦、`Esc` 逐级返回、命中词以徽片高亮）；详情页含花名册（主持/专家徽章、modelHint 徽片、人设卡摘要与全文展开）、升级矩阵表（P0/P1/P2 分色）、知识通道与团队约定；来源与工作流徽片、显式错误态（HTTP 错误与数据形状异常均带重试按钮）、扫描中断 incomplete 横幅。
 - **运维行**（M12 2026-12-21）：tab 卡下方一条 experts-kb 缓存采集开关（collectorEnabled 活键，S13 通道面板写、下一次装配即生效）；`wikiSink≠mnemon` 时置灰并说明原因——该判定读 teams 载荷回显的引擎有效 `wikiSink`，**不是** settings 快照（宿主快照只投影 volatile 键，静态的 wikiSink 永不进快照，据此门控会恒灰——2026-12-21 修复，seams §16）；引擎侧 liveCollectorEnabled 同规则复检，面板绝不放行必被拒的写；只读部署整行缺席（与其余写控件同规则）。开启（M12.1）还要经 `remote.pluginInventory` 实查 `dsh-mnemon` 已安装且已启用（接点 S15，与插件管理页同源），否则弹框给出「去插件管理安装/启用」的明确指引且不写配置；清单查不到同样拒写并如实说明。关闭方向直写不探测。弹框带「前往插件管理」跳转（M12.2，接点 S16 `pluginNavigation.openBundle`；用户拍板跳转式——安装/启用全程复用宿主插件管理自己的流程，面板零安装调用；宿主无该服务时按钮如实缺席）。
+- **运维行 · 纪要写入回执（M13 2026-12-23）**：同一条运维行尾部追加最近一次 M3 纪要写入结果。数据通道：`src/index.js` 把 `tracker.stats()` 经 `registerTeamsRoute({ wikiStats })` 接进 `GET /experts/teams` 载荷的可选 `wikiOps` 字段——**只投影白名单键**（scope/sink/target/lastOutcome/lastOutcomeAt/counts/sessionsTouched），stats 内部对象（含会话 id 集合）一律不外泄；callback 抛错只 warn 不影响载荷、也不伪造回执；未接通道时载荷不带该字段。面板文案：`written` 只报累计条数与最近时间，异常 outcome（`failed` / `rejected-redaction` / `skipped-no-model` / `skipped-no-trigger` / `skipped-turn-not-completed`）额外给出「最近一次：…」，让人一眼看到"今天一条都没写"；未尝试、只读部署、载荷异常时该段如实缺席（回归防线 `tests/web.test.js`、`tests/panelform.test.js`）。
 - **本地化与主题**：zh/en 词典走宿主 Client locale 服务（语言切换即时生效）；样式只用 `--dsw-alias-*` 主题 token，暗色自动跟随。
 - **fail loud**：路由层非 GET/HEAD 答 405 带 `Allow`；团队数据非法答 500 且透出引擎错误码与精确路径；请求中断透出 incomplete 观察值。
 - **接点实证与已知上限**：见 docs/seams.md §10 S8（v1 客户端不传 `cwd`，项目层团队暂不上面板；人设卡摘要为纯文本切分）。
@@ -391,7 +529,7 @@ my-team/
 | `providerName` | `dsh-experts` | skills 注册表中的提供方名 |
 | `dshHome` | `$DSH_HOME` 或 `~/.dsh` | 覆盖 dsh 主目录（M3 wiki 落盘锚点；不再参与团队发现） |
 | `mentionEnabled` | `true` | M1：`@专家` 文本检测开关 |
-| `mentionMatchMode` | `exact` | M1：`exact`（边界匹配）或 `prefix` |
+| `mentionMatchMode` | `exact` | M1：`exact`（词条后必须是非字，近似命中转为确认提示）或 `prefix`（连写即命中） |
 | `mentionArbitration` | `ask` | M5-3：同一词条命中多团队时的仲裁策略。`ask`＝不猜，反问并给出可复制的限定写法；`nearest`＝按 rank 收敛（当前仅随包层，同 rank 按技能名定序） |
 | `mentionAliases` | `{}` | M1：别名 → 团队名（YAML 块映射写法） |
 | `mentionExtraTerms` | `[]` | M1：额外裸词条（仅单团队命中时生效） |
@@ -403,13 +541,13 @@ my-team/
 | `wikiRedactPatterns` | `[]` | M3：追加脱敏正则（内置身份证/手机号/卡号/凭据赋值） |
 | `wikiMaxTranscriptChars` | `16000` | M3：送入总结 prompt 的转写截断 |
 | `wikiTimeoutMs` | `30000` | M3：单次总结请求超时 |
-| `wikiTriggerScope` | `expert-label` | M3：`expert-label`（仅专家派遣回合）或 `any-subagent` |
+| `wikiTriggerScope` | `skill-load` | M3 写端触发口径（2026-12-23 改默认）：`skill-load`=装载过团队技能（`@团队` mention / 斜杠调用 / `skill` 工具）**或**带 `<团队>` 标签的派遣；`expert-label`=只认标签派遣（严格档，简单问题不派专家即不写）；`any-subagent`=任何子智能体派遣都算（M8 出站门控同样按这一档扩大入树范围，见「按会话树拦截外联」） |
 | `wikiSink` | `file` | P1：M3 写入端目的地。`file`=追加 `wikiPath` 文件；`mnemon`=经外部 mnemon CLI 写入 dsh-mnemon 记忆空间（不落本地文件；CLI 失败 fail loud 只 warn+会话事件，不阻塞主回合） |
 | `wikiMemoryStore` | （`wikiSink=mnemon` 时必填） | P1：目标记忆空间的 store id（dsh-mnemon GUI「记忆空间」创建；库不存在时 CLI 首次写入自动建库；id 只接受 ASCII slug，中文名实测被拒） |
 | `wikiMemoryBin` | `mnemon` | P1：mnemon 可执行名或绝对路径（GUI 环境 PATH 不含安装目录时用绝对路径） |
 | `wikiMemoryDataDir` | （不设置） | P1：mnemon 基础数据目录（注意 CLI 自行追加 `data/`；不设置走 CLI 默认 `~/.mnemon`）。指向别处时新空间不会出现在 dsh-mnemon 面板——它只扫自己的 dataDir |
 | `wikiReadEnabled` | `true` | 读取端开关：false 时模板指示模型忽略 wiki，且 M4 闸门硬拦截专家树内的读路径——file sink 拦 wiki 文件读取，`wikiSink=mnemon` 拦五个 mnemon 召回类工具（见 M3 节 P2 条） |
-| `collectorEnabled` | `false` | M10：知识库采集开关（要求 `wikiSink=mnemon`，否则 fail loud）。true 时技能 body 注入 COLLECTOR_POLICY——lead 每个新任务首回合惰性派遣一个后台 collector 子会话，把知识库 13 文件夹的总结缓存进 kb 空间（水位线+保护窗 2 周+重采窗兜修订；周报每周五上传节奏）。M12 起为 volatile 活键：专家团面板运维行可直接开关，写后下一次装配即生效，无需重启。**随包部署默认关**（2026-12-21 拍板由默认开改为默认关）：cordis.patch.yml 仅在环境变量 `DSH_EXPERTS_COLLECTOR=1` 时注入 true（与 schema 默认 `false` 对齐；开启也可走面板运维行活键） |
+| `collectorEnabled` | `false` | M10：知识库采集开关（要求 `wikiSink=mnemon`，否则 fail loud）。true 时团长件注入 ENTRY_POLICY（含采集义务；采集手册正文走 `collector-<团队>` 件）——**团队入口会话**在第 0 步每新任务派遣一个后台 collector 子会话（2026-12-23 起上移到入口，深度 1，宿主默认 `maxDepth=1` 即可用），把知识库 13 文件夹的总结缓存进 kb 空间（水位线+保护窗 2 周+重采窗兜修订；周报每周五上传节奏）；lead 侧只保留归属声明，不得重复派遣。M12 起为 volatile 活键：专家团面板运维行可直接开关，写后下一次装配即生效，无需重启。**随包部署默认关**（2026-12-21 拍板由默认开改为默认关）：cordis.patch.yml 仅在环境变量 `DSH_EXPERTS_COLLECTOR=1` 时注入 true（与 schema 默认 `false` 对齐；开启也可走面板运维行活键） |
 | `kbMemoryStore` | `experts-kb` | M10：知识库缓存记忆空间的 store id（ASCII slug；与 `wikiMemoryStore` 会话纪要空间分开存放，两类内容互不污染召回）。**空间无需手建**：主会话首用时按 name 自检自动创建（`mnemon_memory_bodies` 查目录 → 缺失才 `mnemon_memory_body_create` → 补 `active:true` → 哨兵验库，见上节）；`scripts/provision-mnemon-space.mjs` 自 2026-12-22 起降级为离线兜底/体检工具，与工具建的 UUID 空间**互斥**，同名两边都建＝两套库 |
 | `collectorStateStore` | `experts-kb-state` | M10：collector **采集状态所在记忆空间** 的 store id（ASCII slug；2026-12-22 二次拍板，取代同日退役的文件键 `collectorStatePath`——残留该键 fail loud 报迁移）。状态是这个空间里带 tag `state:kb-collector` 的**一条全局记忆**（lastProbe + 每部门水位线 + pending），读写走 `mnemon_*` 工具：既不受会话文件沙箱限制，也不随工作目录变化（换项目不再重新全量）。**空间同样由主会话首用自检创建**（按 name 复用，缺失才建；旧默认名 `kb-state` 已改 `experts-kb-state`，避免与内网同名空间被误认领）；离线核对可用 `node scripts/provision-mnemon-space.mjs --check <该 id>`；通道不可用时上报 `KB_STATE_UNWRITABLE`（读侧不通＝本会话 Memory View 不含该空间，整轮**不写**；写侧失败才缓存照常入库，见「已知问题」），下次写侧失败的派遣按库内条目重建水位线，不静默 |
 | `collectorMinProbeHours` | `6` | M10：collector 自限流阈值（状态 `lastProbe` 距今不足该小时数则秒退，压掉重复派遣的成本） |
@@ -436,6 +574,12 @@ npm run guard                   # 只跑宪法守护测试
 npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 ```
 
+跑测试的一条本机副作用：`tests/watch-wiring.test.js` 要验证「随包 teams/ 目录热重载」，
+会往**真实的 `teams/` 目录**写入一次性团队 `wire-fixture-<pid>-<rand>`（`t.after` 里先 abort 再删除）。
+本仓库以 symlink 装进宿主时，宿主会在跑测试期间把这些 fixture 团队当真团队装载，
+技能目录里短暂多出 `collector-wire-fixture-…`／`specialist-wire-fixture-…` 等条目，测试收尾后消失——
+不是安装故障，不要为此重装插件（2026-12-28 实测）。
+
 零运行时依赖、零 devDependencies；Node ≥18；plain ESM JavaScript 无构建步骤。工程约定见 [CLAUDE.md](CLAUDE.md)（宪法：每条约定都标注"违反时什么会红"）。
 
 内网续开发交接（功能清单 / 未完成任务 / 开工顺序）见 [docs/HANDOVER.md](docs/HANDOVER.md)。
@@ -446,10 +590,11 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - **改了团队没生效**：M5-1 起默认热更新（`DSH_EXPERTS_TEAM_WATCH=0` 会关掉它）。仍不生效时先看插件日志有无 `team watch unavailable`（降级为轮询，最长延迟 = 轮询间隔），再确认目录落在某个发现根内、`team.json` 校验通过。
 - **专家派遣失败**：看 lead 的调度记录；无 subagent 或 report 工具时必须明确标记团队运行时不可用，不得伪装成专家已经工作。
 - **确定性排查**：`list()`/`get()` 的行为由 `src/teams.js` 覆盖测试锁定（层级、rank、契约形状）。
-- **wiki 没写**：确认该回合确实派遣了专家（`subagent` 的 `description` 以 `<团队名> lead`/`expert:` 开头）；再查会话事件 `plugin:dsh-experts/wiki` 的 outcome（`skipped-no-model` / `rejected-redaction` / `failed` / `written`）。
+- **wiki 没写**：先看专家面板运维行尾的「最近一次纪要写入：…」（M13）——它直接区分「没尝试」与「尝试了但失败」。没尝试：确认本轮是否**装载过团队技能**（`@团队` mention、`/experts-<团队>` 斜杠、`skill` 工具任一），默认口径 `skill-load` 下装载即触发；仍不触发说明被改成了严格档 `expert-label`，此时需要 `subagent` 的 `description` 以 `<团队名> lead`/`expert:` 开头。已尝试：查会话事件 `plugin:dsh-experts/wiki` 的 outcome（`skipped-no-model`＝没解析到可用模型 / `skipped-turn-not-completed`＝本轮中止或超时 / `rejected-redaction`＝脱敏命中 / `failed`＝写入或流式契约失败 / `written`＝成功）。
 - **知识通道不可用**：专家报告 blockers 出现「知识库通道不可用」时，检查 `team.json` 的 `knowledge.mcp.server` 与宿主 MCP 配置的服务器名一致；MCP deny 查会话事件 `plugin:dsh-experts/egress`（detail 含 `MCP server`）。
 - **collector 上报 `KB_SPACE_MISSING`**：kb 空间不在该子会话的固定源里——通常是**首用轮**（主会话本轮才建好，本轮读不到，属正常），或空间停用 / 宿主 `writeEnabled=false`（报 `dsh-mnemon is configured read-only`）。处置顺序：让用户再发一条消息、下一轮重派 → 仍不通就在记忆面板确认该空间已启用且「存储正常」→ 显示「存储异常」按上节排查表查 `dataDir`（网络盘 / uid / 满盘 / CLI 版本）。绝不在采集子会话里自建空间。
-- **主会话自检上报 `KB_SPACE_PROVISION_FAILED`**（2026-12-22 新增）：空间 create 回执成功但哨兵写不进，多半是「目录建了、`mnemon.db` 没建出来」（面板显示「存储异常」）或 `dataDir` 不可写。本轮终止采集派遣，按上节排查表定位；不 fallback 到 bash、不直写 `~/.mnemon`。
+- **主会话自检上报 `KB_SPACE_PROVISION_FAILED`**（2026-12-22 新增）：空间 create 回执成功但哨兵写不进，多半是「目录建了、`mnemon.db` 没建出来」（面板显示「存储异常」）或 `dataDir` 不可写；也可能是宿主根本找不到 `mnemon` CLI（见上节发现序）。本轮终止采集派遣，按上节排查表定位——首选在**宿主终端**跑 `node scripts/diagnose-mnemon-store.mjs --probe` 一次看全；不 fallback 到 bash、不直写 `~/.mnemon`。
+- **摘要写记忆空间失败（`MNEMON_WRITE_FAILED` / `MNEMON_CLI_NOT_FOUND`）**：`wikiSink=mnemon` 时 M3 纪要经外部 CLI 落库，任一环节坏都 fail loud 并留会话事件，绝不静默降级回文件。`MNEMON_CLI_NOT_FOUND` 表示发现序全落空（错误消息列出试过的每个路径），处置见上节；`MNEMON_WRITE_FAILED` 带 CLI 原文 stderr，常见为库文件不存在（按排查表）或内容超 8000 字节分片后仍超 8 片（`MNEMON_CONTENT_OVERFLOW`）。
 - **collector 上报 `KB_STATE_UNWRITABLE`**（2026-12-22 起分两种，别混）：**(a) 读侧不通**——手册第（1）步的 scoped `mnemon_recall` 探活被拒，回执含 `outside pinned Source view` 或 `switched on after this turn began`。这说明空间存在（甚至已启用）但**本轮的 Memory View 不含它**——固定源按轮钉住，本轮新建/刚启用的空间本轮读不到，子会话沿用父会话当轮 pin。此时 collector **一条都不写**（写通道不受这道门控，只写不读会造成状态与缓存条目堆积且再也更新不了）。处置：让用户再发一条消息、**下一轮重派即可**（同会话隔轮实测 recall/forget 恢复，无需新会话、无需重启宿主）；隔轮仍不通才在面板确认空间已启用且「存储正常」，最后才考虑重启宿主。**(b) 写侧失败**——`experts-kb-state` 未启用 / `remember` 本身报错（含 `dsh-mnemon is configured read-only`）。此时缓存条目照常入库，只是下次派遣要按库内条目重建水位线（首轮近似全量枚举）。两种情形都可先 `node scripts/provision-mnemon-space.mjs --check experts-kb-state` 离线核对库在不在；改空间名则配 `collectorStateStore` 后由主会话自检重建。
 
 ## 已知问题（v0.1）
@@ -461,10 +606,11 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - `FINDINGS_SCHEMA` 使用保守 JSON Schema 子集，当前作为 specialist prompt 的文本协议，不是每次 subagent 调用的结构化输出参数。
 - 一个坏团队（且无低 rank 同名遮蔽）会让本提供方整体报错（fail loud 设计）；修复该团队即恢复。
 - M3 总结跟随会话模型（`wikiModel: follow`）；headless 一次性会话在回合结束即拆 LLM 时，总结会被超时/中断保护为 failed 事件，主回合无感（生产 TUI 长会话不受影响）。
+- 技能 body 里的「第 0 步：入口必做」（2026-12-26 前称「阶段 0」）是**提示层**约束（M13，2026-12-23）：它把采集派遣和记忆自检放到有派遣容量的入口会话，并明写"简单问题也不豁免""未走流程必须显式标注"，但引擎无法强制模型照做——模型若连团队技能都不装载，本轮就不算专家回合，也不该写团队纪要（这一档由 `skipped-*` 事件与面板提示留痕）。要根治"派遣容量不足"仍取决于宿主 `subagent.maxDepth`（见 CLAUDE.md 台账）。
 - M4 外发门控按工具名匹配，不拦截 shell 内网络命令（`bash curl`），也不做沙箱级强制；M6 起可配 `egressMcpAllowServers` 收紧 MCP 面。见「M4：外发门控」的 v1 边界。
 - M6 知识通道不校验服务器是否真的装载：插件不枚举宿主 MCP 配置（无公开接口），服务器名写错时由专家按模板把「知识库通道不可用」写进 blockers，引擎不猜。
 - M5-2 modelHint 强制路由做不到（seam 上限）：harness 侧 `subagent` 的 provider/model 参数仅在 host 开启 `modelSelection`（默认 false）时进入 schema，且 pre-execute 契约明文禁止改写工具入参（docs/seams.md §10 S6）。插件侧路径＝模板层显式传参要求 + `subagent/descriptor` 事后一致性审计：① `metadata.expertRoster` 增量携带 `modelHint` 已交付（`3505d2d`），② `src/modelhint.js` 审计器已接入共享 `session/event` 分发器（`modelHintAuditEnabled` 默认 true，env `DSH_EXPERTS_MODEL_HINT_AUDIT=0` 关闭），偏差只告警不阻断。M5-1 热更新与 M5-3 @ 冲突仲裁已交付。
-- CI 证据缺口：本 fork（`chengjian0924/dsh-experts-infra`）最近一次 Actions run 停在 2026-08-16，近期提交无对应 run（矩阵为双 OS × Node 18/20/22）。当前回归网只有本地 `npm test`（2026-12-16 实测 198 例全绿）。
+- CI 证据：本 fork（`chengjian0924/dsh-experts-infra`）的 Actions 已于 2026-12-21 恢复运转（run #42–#45，ubuntu/windows × Node 18/20/22 六腿全绿，取证见 `docs/HANDOVER.md` 二·C）；工作区未提交的改动仍只有本地回归网兜着——`npm test` 2026-12-28 实测 460 例 + `npm run guard` 20 例全绿，提交后应留下一轮矩阵绿 run 编号作证据。
 
 ## License
 

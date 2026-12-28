@@ -16,7 +16,7 @@
 |---|---|---|---|
 | M1 `@专家`文本检测 | `agent/pre-step` 扫描用户消息命中花名册词条，注入等价 invocation + 技能全文；exact/prefix、最长优先、歧义反问、回合幂等 | `src/mention.js` | headless 端到端已验证（`tests/fixtures/e2e/`） |
 | M2 `advice` 工作流模板 | 只读咨询、结构化建议报告（结论/依据/风险/待办）、合规与脱敏红线 | `src/compose.js` | 单测 + 组装断言 |
-| M3 会话总结 → LLM Wiki | 专家回合后 `ctx.llm.stream` 生成结构化总结，硬规则脱敏自检；双 sink：`wikiSink=file`（`<dshHome>/experts/wiki.md`）/ `mnemon`（经 `mnemon` CLI 写记忆空间） | `src/wiki.js`、`src/memory.js`、`scripts/wiki-{archive,compact}.mjs` | headless 端到端已验证 |
+| M3 会话总结 → LLM Wiki | 专家回合后 `ctx.llm.stream` 生成结构化总结，硬规则脱敏自检；双 sink：`wikiSink=file`（`<dshHome>/experts/wiki.md`）/ `mnemon`（经 `mnemon` CLI 写记忆空间）。触发口径 `wikiTriggerScope` 默认 `skill-load`（装载过团队技能**或**派遣过专家），跳过路径落 `skipped-*` 事件并在面板运维行回显 | `src/wiki.js`、`src/memory.js`、`scripts/wiki-{archive,compact}.mjs` | headless 端到端已验证；2026-12-23 修「简单问题不触发写入」 |
 | M4 外发门控 | `tools/pre-execute` 按 `subagent/catalog` 血缘在专家树内 deny `egressBlockedTools`（默认 `web_*` 通配）；wiki 读硬拦截；自身异常 fail-open | `src/egress.js` | headless e2e（`m4-egress-e2e.json`） |
 | M5-1 团队热更新 | 分层非递归 fs.watch + debounce 失效技能目录/词典缓存；watch 不可用自动退化 mtime+size 轮询（Node18/20/22 × ubuntu/windows 可移植） | `src/watch.js` | 单测 13 + 接线 e2e 3 + 真实 fs 冒烟 |
 | M5-2 modelHint 审计 | `subagent/descriptor` 事后一致性校验，偏差单条告警（无会话内容）；`modelHintAuditEnabled` 默认 true。**硬强制不可达**（seams S6），只审不拦 | `src/modelhint.js` | 单测 7 |
@@ -37,8 +37,9 @@
 
 ### 知识库采集（M10，方案 B）
 
-- 惰性 collector：lead 新任务首回合后台派遣 collector 子会话，把知识库 13 文件夹总结缓存进
-  `experts-kb` 记忆空间；水位线 + 保护窗 2 周（周报每周五上传节奏，新鲜材料直查源库）+ 重采窗 4 周兜修订。
+- 惰性 collector：团队入口会话首回合后台派遣 collector 子会话，把知识库全部分类（12 部门月报 +
+  宏观战略）的要点缓存进 `experts-kb` 记忆空间；水位线记 `YYYY-MM` + 保护窗＝当月不入采（月报次月上旬上传，
+  涉最新/本月直查源库）+ 重采窗按 `deliverTime` 向旧滚 4 周兜修订。
 - 双空间隔离：`experts-kb`（KB 缓存）/ `experts-wiki`（会话纪要），互不污染召回；store id 必须 ASCII slug
   （mnemon CLI 拒中文名）。
 - 采集状态落在 `collectorStateStore`（默认 `experts-kb-state`）空间里的**一条全局记忆**（tag `state:kb-collector`；2026-12-22 二次拍板，文件形态 `collectorStatePath` 已退役——子会话文件工具受 workspace-write 沙箱限制，且工作区相对路径会把水位线绑死在单个项目上，见 docs/seams.md §20）；读写都在采集子会话的 mnemon 记忆工具里发生，引擎只渲染文本；
@@ -50,9 +51,16 @@
 
 - `teams/njcb-digital-banking/`：1 总经理（director，coordinator）+ 12 部门经理，共 13 专家；
   `workflow: advice`；`displayName` 中文展示名，**展示层只用中文名，id 退为内部协议**（2026-12-18 拍板）。
+- 装载边界（2026-12-26 拍板，规则见 README「三档装载边界」）：团队候选 `modelInvocable:false`
+  （模型不能自选专家团，`skill` 工具会抛 `SKILL_NOT_MODEL_INVOCABLE`）；五类内部件
+  `modelInvocable:true` + `userInvocable:false`（用户 `/`、面板列表不展示，由已装载正文按名装载）；
+  单专家路径只注入该专家人设卡 + 单专家协议，超出职责提示改走专家团、不扩权。装配体积：
+  团长件 18,793B（旧单件 58,171B）/ 总经理件 19,583B / 人设件 7,341B / 采集件 9,180B / 单专家件 6,785B。
 - 双层交付协议：A 层 ≤500 字结构化回传体（report 通道，唯一默认回传）；B 层全文仅在用户追问现场展开或
   明确要求归档时落盘 `expert-reports/`（已入 .gitignore）；禁止 lead 用 skill 重读技能、免校验循环。
-- 团队目录 `team.json` 已声明 `knowledge.mcp.server: "njcb-kb"`——**但内网服务器实体未配置**（见二·A）。
+- 团队目录 `team.json` 已声明 `knowledge.mcp.server: "kb"`（2026-12-25 从 `njcb-kb` 改名对齐）——
+  本机由 `mock-kb/`（`@local/njcb-kb-mock`，内网 `kb-config-1.7.2` 的零网络镜像）顶上；**内网真实服务器尚未装载**（见二·A）。
+  两者 `serverName` 同为 `kb`，同一 profile 只能装一个。
 
 ### 结构性拍板（防回潮）
 
@@ -63,27 +71,41 @@
 - S17 事故收口（`0db6594`）：插件会话记录**只允许**走 `src/record.js`（宿主 `appendPluginRecord`
   ignorable 通道）——裸 `session.append` 自定义类型会因存储契约的封闭词汇表把整条会话打成
   「历史加载失败」；guard 已锁死字面量与裸 append，存量坏日志用 `scripts/repair-plugin-records.mjs`
-  补标记（关应用后 `--apply`）。
+  补标记（关应用后 `--apply`）。**注意**：该脚本 2026-12-21 的产物是单帧 zstd，违反「首帧只含
+  header 一行」的列表契约，会让会话从 GUI 静默消失（seams.md §21）；用
+  `node scripts/reframe-session-log.mjs --all --apply` 复原（只改帧边界，不动内容）。
 
 ---
 
 ## 二、未完成 / 开放事项
 
-### A. njcb-kb 知识库通道部署配置（**用户明示 2026-12-21 暂无法确定**）
+### A. 知识库通道（MCP 服务器名 `kb`）部署配置（**用户明示 2026-12-21 暂无法确定**）
 
 这是 **M10 采集缓存生效的前置条件**。插件侧（M6 声明、纪律注入、门控放行名单、M10 collector 策略）
 已全部就绪，缺的是内网侧的基础设施决策。到内网后按以下顺序敲定，全部满足才可开启采集：
 
-1. **njcb-kb MCP server 本体**：知识库 13 文件夹的存放位置与访问协议未定——若企业已有知识库 HTTP API，
-   需有人提供/编写一个 stdio 或 remote MCP server 暴露检索工具；server 名必须为 `njcb-kb`
-   （team.json 已写死，且须匹配 `[A-Za-z0-9_-]{1,32}`）。
+1. **`kb` MCP server 本体**：内网已提供 `kb-config-1.7.2.tgz`（`@deepseek-ai/dsh-kb-config`，stdio + Python 桥接
+   内网适配服务，12 工具面 `kb_list_spaces`/`kb_query_knowledge`/`kb_find_files`/`kb_search`/`kb_ask`/…）——
+   server 名恒为 `kb`，与 team.json 一致（`src/manifest.js:259` 要求 `[A-Za-z0-9_-]{1,32}`）。
+   待确定的是**登录要素**：`KB_APP_CODE`/`KB_LOGIN_NAME`/`KB_PUBLIC_KEY`/`KB_BASE_URL` 由谁发、走面板还是
+   `cordis.patch.yml` 的 `env`（后两者非 volatile，面板写会被拒，须改补丁后重启宿主）。装真实包前必须先停用/卸载
+   本仓 `mock-kb`（重名互斥）。对照台账见 docs/KB-CONFIG-MIRROR.md。
 2. **在 dsh 宿主注册**：写入内网 profile 的 MCP 配置（`dsh-mcp-client` 侧），插件不枚举宿主配置、
    不校验服务器装载——名字错了由专家按模板上报 blockers（M6 设计边界）。
-3. **门控放行**：`egressMcpAllowServers: ["njcb-kb"]`（否则 M4 会拦掉专家树内的 `mcp__*` 调用）。
-4. **派遣容量**：宿主 `subagent.maxDepth ≥ 2`（默认 1，entry→director→collector/specialist 两级链
-   不可达；seams §176-179 + 台账 maxDepth 行。GUI 设置卡「最大递归深度」可改，volatile）。
-5. **mnemon 依赖**：`wikiSink=mnemon` 且内网机器装有 `mnemon` CLI（GUI PATH 不含安装目录时配
-   `wikiMemoryBin` 绝对路径）。**三个空间不用手建**：主会话首用会按 name 自检自动
+3. **门控放行**：`egressMcpAllowServers: ["kb"]`（否则 M4 会拦掉专家树内的 `mcp__*` 调用；默认空＝未启用门控）。
+4. **派遣容量**：宿主 `subagent.maxDepth`（默认 1，GUI 设置卡「最大递归深度」，volatile）。
+   **2026-12-26 三档边界后，默认 1 就能跑完整多专家流程**：入口会话（depth 0）直接派遣总经理子会话
+   与每位 specialist 子会话（各＝depth 1），采集子会话同形；总经理只回研判清单、自身不再往下派
+   （此前 entry→lead→specialist 需要 ≥2，实测 `SubagentDepthError: subagent depth 2 exceeds maxDepth 1`）。
+   `maxDepth=0` 时任何子会话都起不来，团长件第 0 步的显式降级路径接管（当前会话直答 + 标注未经专家复核，
+   禁止冒充专家人设）。见台账 maxDepth 行、docs/seams.md §20d。
+5. **mnemon 依赖**：`wikiSink=mnemon` 且内网机器装有 `mnemon` CLI。**CLI 不再要求出现在宿主
+   PATH 里**（2026-12-22 起插件运行期自寻：`wikiMemoryBin`（含分隔符即只用它）→ `$MNEMON_CLI_PATH`
+   → PATH → `~/.local/bin` → `/opt/homebrew/bin` → `/usr/local/bin` → `/usr/bin`，与宿主
+   `findMnemonCommand` 同序；npm 软链入口按宿主判据改走 `execPath + ELECTRON_RUN_AS_NODE=1`，
+   所以镜像里没有 `node` 也能跑；全落空才 `MNEMON_CLI_NOT_FOUND`）。装在非标准目录时才配
+   `wikiMemoryBin` 绝对路径（非 volatile，改 `cordis.patch.yml` 后要重启）。**三个空间不用手建**：装载团队技能的
+   入口会话在阶段 0 按 name 自检（2026-12-23 起写在模板 `{{ENTRY_POLICY}}` 里，此前挂在 lead 侧导致深度不够、永远走不到）：
    `mnemon_memory_body_create` + 启用 + 哨兵验库（`experts-wiki` `experts-kb` `experts-kb-state`，
    2026-12-22 拍板由「部署期预建」改为此路径；`scripts/provision-mnemon-space.mjs` 降级为离线兜底/体检，
    与工具建的 UUID 空间互斥，同名两边都建＝两套库，见 docs/seams.md §20c）。
@@ -109,6 +131,14 @@
   面板全量回归，GUI 目视一轮**（重载页面即载最新 client.js——装机 symlinks 直指仓库）。
 - 修记录通道后需实测：此前报「历史加载失败」的会话（31a8e6a8 / dc635065）在跑过
   `node scripts/repair-plugin-records.mjs --apply`（关应用后执行）+ 重启应用后能正常打开。
+- mention 两条语义需在 GUI 目检（2026-12-28 改，单测已锁但真实输入路径未走）：
+  ① 输入 `@数字银行管理部总经理助手 是谁`——`exact` 边界拒绝，期望看到**一行确认提示**
+  （"最接近的是 @数字银行管理部总经理…确认之前不要装载"），而不是静默无反应、也不是直接装载团队正文；
+  ② 输入 `@数字银行管理部总经理 帮我看这份材料`（空格分隔）——应直接注入团长件。
+  若内网用户普遍省略空格，把 `mentionMatchMode` 配成 `"prefix"`（连写即命中，代价是 `@director-general` 会命中 `@director`）。
+- 采集手册与派遣/报告口径的改动全部落在**装配文本**里，装机为 symlink、正文每次现读盘，
+  但 `src/*.js` 驻留内存——**须重启宿主**才能让 `compose.js` 的改动生效（2026-12-28 曾因半升级态报
+  `TEMPLATE_MISSING: ... unknown placeholders: COORDINATOR_TITLE`）。重启后按新正文复测一轮 persona/solo 装载。
 
 ### C. CI 证据缺口
 
@@ -158,14 +188,14 @@ child_process、禁 subagent 硬 `model:` 路由、LEAD_LABEL 边界、已删配
 |---|---|
 | `src/index.js` | 插件入口：`apply(ctx, config)`，接线 provider / pre-step / pre-execute / 事件分发 |
 | `src/manifest.js` `src/teams.js` `src/paths.js` | team.json 严格 schema、发现与校验、路径边界（红线 5 集中处） |
-| `src/compose.js` | 技能 body 组装（花名册/人设卡/升级矩阵/模板/约定五节，含知识纪律与 COLLECTOR_POLICY 注入） |
+| `src/compose.js` | 五类正文组装（2026-12-26 三档边界）：团长件 `experts-<team>`（花名册/升级矩阵/模板/约定 + 第 0 步入口义务 `{{ENTRY_POLICY}}`，**不内联人设卡与作业手册**）、总经理件 `coordinator-<team>-<id>`（本人卡 + `{{KNOWLEDGE_POLICY}}`/`{{WIKI_READ_POLICY}}` + 清单形状 + 交付结构）、人设件 `specialist-<team>-<id>`、采集件 `collector-<team>`、单专家件；`{{COLLECTOR_POLICY}}` 槽位已删除 |
 | `src/mention.js` `src/watch.js` `src/mcp.js` `src/wiki.js` `src/memory.js` `src/egress.js` `src/modelhint.js` | M1/M5-1/M6/M3/M4/M5-2 各引擎模块 |
 | `src/record.js` | S17 共享会话记录通道（`appendPluginRecord` + ignorable；全仓唯一允许出现 `plugin:dsh-experts` 字面量的文件） |
 | `src/web.js` `client.js` `src/schema.js` `src/overlay.js` | 面板路由、浏览器模块（@菜单/输入栏按钮/编辑弹窗全在此）、活配置 schema、teamEdits overlay |
 | `src/config.js` `src/errors.js` | 配置键单一事实源（三处同步守护测试盯它）、`pluginError`/`ERROR_CODES` |
 | `teams/njcb-digital-banking/` | 唯一内置团队（team.json + TEAM.md + experts/*.md 13 卡） |
-| `tests/` 24 个文件 + `tests/fixtures/e2e/` | 391 例：单元 + 宪法守护（guard.test.js）+ headless e2e 夹具 |
-| `scripts/` | 用户显式执行的 CLI：validate-team、wiki 归档/压缩、`smoke.mjs`（CI 全模块加载冒烟）、`repair-plugin-records.mjs`（S17 存量装修，多帧 zstd 须 zstd CLI） |
+| `tests/` 23 个 `*.test.js` + `tests/helpers.js` + `tests/fixtures/e2e/` | 449 例：单元 + 宪法守护（guard.test.js）+ 帧契约守护（session-frames.test.js）+ headless e2e 夹具 |
+| `scripts/` | 用户显式执行的 CLI：validate-team、wiki 归档/压缩、`smoke.mjs`（CI 全模块加载冒烟）、`session-frames.mjs`（**会话日志 zstd 帧契约单一事实源**：移植宿主 `scanZstdFrames`、`compressLogFrames` 首帧独占 header + ≤64KiB 整行分帧 + 写后自检、`firstFrameViolation` 体检；node zlib 优先，`zstd` CLI 兜底）、`reframe-session-log.mjs`（把单帧日志重排成可列出的帧结构，**只动帧边界不动内容**，`--all` 兼全库体检，留 `.bak-reframe-<utc>`）、`repair-plugin-records.mjs`（S17 存量装修：补 `ignorable` 标记；写出已改走帧契约模块）、`diagnose-live-config.mjs`（生效配置/装载态离线诊断）、`diagnose-mnemon-store.mjs`（记忆空间库离线体检：CLI 定位、dataDir 同源、挂载可写、逐空间 db、探针等价、`--probe` 现建现删）、`repair-session-tail.mjs`（会话尾部空 tool call id 的断修：provider 返回空 id 工具调用被照写 → 严格读取器整库拒载「历史加载失败」，脚本截掉中止步尾行并留 `.bak`，默认 dry-run；写出同样走帧契约模块） |
 | `docs/seams.md` | 全部 harness 接点的实证记录（S1–S17），新接点先记台账再写代码 |
 | `CHANGELOG.md` | Unreleased 段按时间倒序记录全部拍板与细节（含历史条目不可改写的惯例） |
 
@@ -182,5 +212,5 @@ child_process、禁 subagent 硬 `model:` 路由、LEAD_LABEL 边界、已删配
 
 1. 迁移仓库 + `npm test` 首跑（确认 Node 版本与换行不受影响）。
 2. 装插件 + GUI 目检面板（二·B：headless 详情弹窗回归目检 + repair `--apply` 后坏会话可开验证）。
-3. 敲定二·A 的 njcb-kb 部署配置（MCP server 来源是第一个决策点）。
+3. 敲定二·A 的 `kb` 通道部署配置（真实包已到手，第一个决策点变成登录要素的发放与注入通道）。
 4. 把 fork Actions 的双 OS × Node 18/20/22 矩阵平移到内网 CI（外网取证见二·C，已恢复运转）。

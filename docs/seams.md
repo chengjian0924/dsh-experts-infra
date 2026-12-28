@@ -912,3 +912,86 @@ CHANGELOG 保留旧名作为历史记录）。全局性另需宿主 dsh-mnemon �
 实码 `memorySpacesScope = config.memorySpacesScope ?? "storage"`、
 `… === "global" ? globalDirectory : directory`（默认跟随存储范围，切到工作区即随目录走）。
 
+## 20d. S18 后续（2026-12-23）：采集与自检的**派遣权必须落在有容量的一层**
+
+内网报障「问题简单 ⇒ 不走流程 ⇒ 记忆空间什么都不写」定位到三条叠加原因，其中第三条是纯接点问题，
+记在这里（前两条属引擎行为，见 CHANGELOG 同日条目与 README「简单问题走不完流程」一节）：
+
+- **事实**：宿主 `subagent` 的深度上限是配置键 `maxDepth`（zod 整数 ≥0、**default 1**、`.volatile()`），
+  root=0、child 深度 = `delegationDepth + 1`；超限即抛 `SubagentDepthError: subagent depth N exceeds
+  maxDepth M`（code `DEPTH_EXCEEDED`）。出处沿用台账既有取证，未重复读码：
+  `@deepseek-ai/dsh-subagent/lib/types/index.js:80/127-135`、`lib/depth.js`（`delegationDepthOf`）、
+  `lib/index.js:249`（错误文本）、`dsh-tool-subagent/lib/index.js:316/483-484`（2026-12-19 实证）。
+- **推论（本次事故形态）**：M10 把 collector 派遣写在 lead 侧 ⇒ entry→lead 用掉 depth 1、
+  lead→collector 需要 depth 2 ⇒ **在默认配置下必然 `DEPTH_EXCEEDED`**。同理，M10 的「空间就绪自检」
+  虽不派遣、但整段文本挂在 lead 的规则里，模型不派 lead 就连自检一起跳过。症状与 §20c 的
+  「固定源按轮钉住」叠加后，用户侧观察完全一样：`experts-*` 空间空的。
+- **落地**：`src/compose.js` 把采集文本拆成 `{{ENTRY_POLICY}}`（入口会话阶段 0：三空间幂等自检 +
+  本轮新建不采 + 直派 collector，entry→collector＝**depth 1**，默认配置即可用）与
+  `{{COLLECTOR_POLICY}}`（lead 侧只留归属声明 + 作业手册全文）。lead→specialist 仍需 depth ≥2，
+  容量不足时按红线降级为单角色评审并显式标注（不伪造专家已执行）。
+- **可观测性收口**：`src/wiki.js` 的 `skipped-*` 事件经 `src/web.js` 的 `wikiOps` 白名单投影
+  进面板运维行——内网再出同样症状，面板一眼可辨「没尝试」与「尝试了但失败/被拒」，
+  不必再靠读码定位。
+
+## 21. S17 追加：会话日志的**物理帧契约**（2026-12-28 事故取证）
+
+修完 `repair-session-tail.mjs` 的会话（session-2185e5b3）重启后**从列表里整个消失**——没有报错、
+没有红条，就是看不见了。同批消失的还有 2026-12-21 被 `repair-plugin-records.mjs` 写过的
+session-31a8e6a8 与 session-dc635065（隐身 7 天，本轮才发现）。三次同因：
+
+- **列表契约（装机版 0.3.0-rc.5 `@deepseek-ai/dsh-session-persistence-jsonl`）**：
+  `src/index.ts:91-95` `assertZstdHeaderFrame()` 要求 `plaintext.indexOf(0x0A) === plaintext.length - 1`
+  ——**首帧必须只含 header 一行且以 \n 结尾**；`readFirstZstdLine()`（`:1635`）只取
+  `scanZstdFrames(content, 1).frames[0]` 解这一帧；任何异常在 `:1293-1306` 被吞成
+  「**a corrupt log is not a listed Session**」。会话不在列表 ⇒ `dsh-workspace` 的
+  `listStoredHeaders()` 拿不到它 ⇒ `bootstrap()`（`src/index.ts:804-859`，只在 `start()` 跑）
+  无从并集回来，`replaceHeaderIndex`/`candidateMatches` 也不放行 ⇒ 显示层彻底没有这条会话。
+  第二条契约在 `src/generation.ts:342`：`assertCompleteFramesEndOnRecord()` 拒绝
+  「complete frame contains a torn JSONL record」——**每个完整帧必须落在整行边界**。
+- **实测对照（同一会话的两个版本）**：app 自己写的原件 `zstd -l` = **806 帧**，node zlib 解首帧
+  = **216B / 恰好 1 行**（可列出）；我上轮 CLI 重压出的修复件 = **1 帧 / 4,579,763B**（整库塞进
+  首帧）⇒ 判为 corrupt ⇒ 不可列出。内容本身没坏：同一份解码文本过严格 V4 读取器 PASS。
+- **node zlib 的多帧解码不可信**：对拼接帧直接 `zstdDecompressSync(整buf)` 会**只返回中间某帧**
+  （实测报「first frame holds 12 line(s)」——12 行正是第二个 64KiB 帧），甚至挂住；宿主从不这么用，
+  它先 `scanZstdFrames` 拿帧范围再逐帧解。⇒ 自己的读写都要**先扫帧再切片**。
+- **落地**：`scripts/session-frames.mjs`＝帧契约单一事实源（逐字移植 `scanZstdFrames`，含
+  RLE 块 payload=1B、checksum +4B、reserved bit / block type 拒绝；`compressLogFrames()` 首帧
+  **只装 header 行**、其余按 ≤64KiB 整行分帧、写后自检「解码回原文逐字节相同 + 首帧单行」，
+  不过就整体放弃重写；`decompressLog()` 遇 torn 帧抛 `SESSION_LOG_TORN_FRAME` 不静默丢数据；
+  node zlib 优先、`zstd` CLI 仅作 node < 23.8 兜底）。`scripts/repair-session-tail.mjs` 与
+  `scripts/repair-plugin-records.mjs` 的写出改走它。新工具 `scripts/reframe-session-log.mjs`
+  **只动帧边界、不动内容**（默认 dry-run，120s 内活跃文件按 LIVE 跳过，留
+  `.bak-reframe-<utc>`）——`--all` 即全库体检：本机 428 个日志里命中 4 个违规（3 个已修，
+  1 个见下）。守门测试 `tests/session-frames.test.js` 6 例（首帧独占 header、帧不切记录、
+  往返字节一致、单帧 blob 被判违规、非 header 首行拒写、不可回读拒写）。
+- **修后取证**：三个件重帧后 `firstFrameViolation` 全 null、解码内容与重帧前**逐字节相同**、
+  严格 V4 读取器分别 PASS（1639 / 4364 / 906 events）。恢复可见需**重启宿主**（bootstrap 只在
+  `start()` 跑，`workspace.json` 只并集不删除）。
+- **遗留（未动，等用户拍板）**：`--Users-kong-Documents-personal~0020notes-~4E2A~4EBA~7B14~8BB0--/
+  session-0f7e7df0-9152-4ea0-8e73-729dffbeea95` 同为单帧（19 行，mtime **Dec 16 17:09**）——时间对不上
+  本机任何一次修复脚本，来源是宿主旧版本或别处拷贝，不在 dsh-experts 工作区，故只报告不擅自改。
+
+## 22. S19 接点核查（技能热重载的**可见性半径** × 插件自身代码的**加载 skew**，2026-12-28 实测）
+
+本轮验证「专家功能是否正常」时撞上的两条 harness 侧事实，都影响怎么测、怎么发版，不改代码只记证据：
+
+- **invalidate() 的半径包含正在运行的会话**。`src/watch.js` 的 teams/ 轮询命中后经
+  `SkillProviderControl.invalidate()` 重建 provider，宿主 `ctx.skills.list()` 在**下一轮**即返回新候选——
+  本机实证：跑 `tests/watch-wiring.test.js` 期间（它往真实 `teams/` 写一次性团队
+  `wire-fixture-<pid>-<rand>`，见该文件 :46/:49），本会话的技能目录里真的出现了
+  `collector-wire-fixture-86637-hqp8zn`／`specialist-wire-fixture-86637-hqp8zn-director` 等条目，
+  `t.after` 删除后随即消失。⇒ 结论有两条：① 热重载**不需要重启宿主**即可被会话观察到（与"模板现读盘"一致）；
+  ② 测试期会污染真实 GUI 目录，所以 fixture 名必须带 pid+随机、清理顺序必须**先 abort watcher 再 rm**
+  （win22 上打开的 watcher 钉住目录，反向顺序会让 CI 挂到超时，runs 49745831647/49748893218 取证）。
+  台账出处：registerProvider/invalidate 契约（`@deepseek-ai/dsh-skill/src/index.ts` L391 起）+ 本机 2026-12-28 观察。
+- **模板每次现读盘，JS 驻留内存 ⇒ 工作区半改态 = 半升级态**。装机是 symlink 直指仓库时，
+  `compose.js` 的 `readWorkflowTemplate()` 现读 `templates/*.md`，而 `src/*.js` 已在宿主 ESM 模块图里。
+  只改模板不改渲染器（或反之）会让**装载当场失败**：真机报
+  `TEMPLATE_MISSING: template advice:EXPERT.md references unknown placeholders: COORDINATOR_TITLE`
+  （`git show HEAD:templates/advice.md` 与 `git show HEAD:src/compose.js` 各自自洽，错配纯由 skew 造成）。
+  ⇒ 纪律：模板与 `compose.js` 的占位符改动必须**同批**落地；验证装配产物一律走离线组装
+  （`node` 直接 import `src/compose.js` 的五件 compose 函数，本轮 29 份正文 `placeholderLeaks=0`）；
+  真机复测 persona/solo 装载前**必须重启宿主**，本会话不自行重启。
+- **不做**：不为绕开 skew 引入模板/渲染器版本协商（多一层状态、违背"团队是数据不是代码"的简单性）；
+  也不给测试加 `teams/` 副本发现路径（宪法只留随包单一发现层）。

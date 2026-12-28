@@ -25,6 +25,15 @@
   templates/ client.js scripts/ tests/ .github/ package.json cordis.patch.yml` **零命中**。
   守门：全量 **478/478**、guard **20/20**、`validate-team` ok（删除未触及任何测试依赖——`mock-kb/` 是
   平级独立插件，src/tests/scripts 零引用，这一点在删除前先做过全仓检索确认）。
+  （6）**顺手修掉 CI 上的 Windows 假红**（推送后 CI 暴露，四个用例只在 win32 runner 红：
+  `createMnemonAppender > an unlocatable CLI fails loud with the candidate list and never spawns`、
+  `mnemonBinCandidates > order = …` 与 `> a custom bin name …`、`resolveMnemonBin > takes the first
+  executable candidate …`）。根因在**用例**不在实现：`src/memory.js:80` 的发现序用 `node:path` 的
+  `join`/`delimiter`（Windows 上分号切 PATH、反斜杠拼路径才是正确行为），而用例把 `/a/bin/mnemon` 这类
+  POSIX 字面量写死，win32 runner 上实际值是 `\a\bin\mnemon`，于是把正确实现判成失败。
+  改法是断言与实现同源拼装——`pjoin('/a/bin', 'mnemon')`、`env.PATH` 用 `pdelim` 拼，
+  三处 `platform: 'darwin' | 'linux'` 的分支照常走到公共目录段，只是拼接随平台。
+  ubuntu 两档自始至终是绿的，本轮改动没引入回归。
 - **出口纪律扩到工具回显 + 12 张经理卡补齐后两节**（2026-12-28 第九轮；用户指令「连错误提示与工具回显一并拦截。
   开始补写12位经理卡的人设内容。靠回复前过滤」）。
   （1）**工具输出与错误提示同受约束**。真机诱导取证（装 data-governance 人设件的子会话）暴露的最大漏口不是

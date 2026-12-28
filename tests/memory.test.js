@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { EventEmitter } from 'node:events'
+import { join as pjoin, delimiter as pdelim } from 'node:path'
 import {
   buildRememberArgs,
   parseRememberReceipt,
@@ -136,8 +137,10 @@ describe('createMnemonAppender', () => {
       appender.append('x'),
       (e) =>
         e.code === 'MNEMON_CLI_NOT_FOUND' &&
-        e.message.includes('/usr/bin/mnemon') &&
-        e.message.includes('/home/u/.local/bin/mnemon') &&
+        // 候选清单由 node:path 现拼（win32 runner 上是反斜杠），断言同源拼法，
+        // 否则消息里明明列全了候选，只因为分隔符写法不同判红。
+        e.message.includes(pjoin('/usr/bin', 'mnemon')) &&
+        e.message.includes(pjoin('/home/u', '.local/bin', 'mnemon')) &&
         e.message.includes('wikiMemoryBin'),
     )
     assert.equal(fake.calls.length, 0, '定位失败不得先 spawn')
@@ -192,7 +195,10 @@ describe('createMnemonAppender', () => {
 })
 
 describe('mnemonBinCandidates', () => {
-  const env = { PATH: ['/a/bin', '/b/bin'].join(':') }
+  // PATH 分隔符与路径拼接都取运行平台现值：实现走的是 node:path 的 join/delimiter
+  // （Windows 上 `;` 与反斜杠才是对的），用例若写死 POSIX 字面量，
+  // 在 win32 runner 上会把正确实现判成失败。
+  const env = { PATH: ['/a/bin', '/b/bin'].join(pdelim) }
 
   it('an explicit path is used verbatim and nothing else is tried', () => {
     assert.deepEqual(mnemonBinCandidates({ bin: '/srv/tools/mnemon', env, home: '/h' }), ['/srv/tools/mnemon'])
@@ -201,14 +207,18 @@ describe('mnemonBinCandidates', () => {
   it('order = MNEMON_CLI_PATH → PATH → ~/.local/bin → common dirs', () => {
     const list = mnemonBinCandidates({ bin: 'mnemon', env: { ...env, MNEMON_CLI_PATH: '/opt/mnemon' }, home: '/h', platform: 'darwin' })
     assert.equal(list[0], '/opt/mnemon')
-    assert.deepEqual(list.slice(1, 3), ['/a/bin/mnemon', '/b/bin/mnemon'])
-    assert.equal(list[3], '/h/.local/bin/mnemon')
-    assert.deepEqual(list.slice(4), ['/opt/homebrew/bin/mnemon', '/usr/local/bin/mnemon', '/usr/bin/mnemon'])
+    assert.deepEqual(list.slice(1, 3), [pjoin('/a/bin', 'mnemon'), pjoin('/b/bin', 'mnemon')])
+    assert.equal(list[3], pjoin('/h', '.local/bin', 'mnemon'))
+    assert.deepEqual(list.slice(4), ['opt/homebrew/bin', 'usr/local/bin', 'usr/bin'].map((d) => pjoin('/', d, 'mnemon')))
   })
 
   it('a custom bin name is carried through the whole order', () => {
     const list = mnemonBinCandidates({ bin: 'mnemon-0.2.15', env, home: '/h', platform: 'linux' })
-    assert.deepEqual(list, ['/a/bin/mnemon-0.2.15', '/b/bin/mnemon-0.2.15', '/h/.local/bin/mnemon-0.2.15', '/opt/homebrew/bin/mnemon-0.2.15', '/usr/local/bin/mnemon-0.2.15', '/usr/bin/mnemon-0.2.15'])
+    const name = 'mnemon-0.2.15'
+    assert.deepEqual(list, [
+      pjoin('/a/bin', name), pjoin('/b/bin', name), pjoin('/h', '.local/bin', name),
+      pjoin('/opt/homebrew/bin', name), pjoin('/usr/local/bin', name), pjoin('/usr/bin', name),
+    ])
   })
 
   it('win32 skips the unix dirs and probes .exe first', () => {
@@ -220,14 +230,15 @@ describe('mnemonBinCandidates', () => {
 
 describe('resolveMnemonBin', () => {
   it('takes the first executable candidate and spawns it directly', () => {
+    const hitPath = pjoin('/a/bin', 'mnemon')
     const hit = resolveMnemonBin({
       bin: 'mnemon',
       env: { PATH: '/a/bin' },
       home: '/h',
       platform: 'linux',
-      isExecutable: (p) => p === '/a/bin/mnemon',
+      isExecutable: (p) => p === hitPath,
     })
-    assert.deepEqual(hit, { command: '/a/bin/mnemon', argsPrefix: [], env: undefined, resolvedPath: '/a/bin/mnemon', launcher: false })
+    assert.deepEqual(hit, { command: hitPath, argsPrefix: [], env: undefined, resolvedPath: hitPath, launcher: false })
   })
 
   it('runs a JS launcher through execPath with ELECTRON_RUN_AS_NODE pinned (host parity)', () => {

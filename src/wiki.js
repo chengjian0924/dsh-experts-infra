@@ -325,7 +325,24 @@ export function createWikiTracker(services) {
   let lastOutcomeAt = 0
 
   const state = new Map() // sessionId -> current turn record
-  const liveModel = new Map() // sessionId -> last durable model/selection {provider, model}
+  // sessionId -> {provider, model, source}. `source` is 'selection' (the durable
+  // `model/selection` the host appends only when the choice *changes*,
+  // dsh-agent/lib/index.js:200) or 'context' (the model actually serving this
+  // session's requests, `request/context`, dsh-agent-loop/lib/index.js:1099-1106).
+  // A root session that never switched models carries no model/selection at all
+  // (本机 57 个根会话普查：0 命中，54/57 有 request/context，2026-12-28), so
+  // `wikiModel: 'follow'` must latch from request/context or it can never resolve.
+  const liveModel = new Map()
+
+  /** Latch a session's live model. A durable selection is never downgraded to context. */
+  function latchModel(sessionId, data, source) {
+    if (typeof data?.provider !== 'string' || data.provider === '') return false
+    if (typeof data?.model !== 'string' || data.model === '') return false
+    const previous = liveModel.get(sessionId)
+    if (previous !== undefined && previous.source === 'selection' && source !== 'selection') return false
+    liveModel.set(sessionId, { provider: data.provider, model: data.model, source })
+    return true
+  }
 
   function settleSize() {
     return settled.size
@@ -452,10 +469,17 @@ export function createWikiTracker(services) {
       const sessionId = header.id
       const data = event?.data ?? {}
       if (event.type === 'model/selection') {
-        if (typeof data.provider === 'string' && typeof data.model === 'string') {
-          liveModel.set(sessionId, { provider: data.provider, model: data.model })
+        if (latchModel(sessionId, data, 'selection')) {
           services.lastModel = liveModel.get(sessionId)
         }
+        return
+      }
+      if (event.type === 'request/context') {
+        // Same field names as model/selection; only main sessions reach this line
+        // (the subagent gate above), so the child's request context never masquerades
+        // as the entry session's model. Latched, never a gate: a missing value simply
+        // falls through to services.model() and then to the skipped-no-model record.
+        latchModel(sessionId, data, 'context')
         return
       }
       if (event.type === 'turn/start') {

@@ -995,3 +995,43 @@ session-31a8e6a8 与 session-dc635065（隐身 7 天，本轮才发现）。三�
   真机复测 persona/solo 装载前**必须重启宿主**，本会话不自行重启。
 - **不做**：不为绕开 skew 引入模板/渲染器版本协商（多一层状态、违背"团队是数据不是代码"的简单性）；
   也不给测试加 `teams/` 副本发现路径（宪法只留随包单一发现层）。
+
+## 23. S20 根会话的「当前模型」来源 × 宿主打包模块的可解析性（2026-12-28 M3 零写入收口）
+
+- **背景**：`wikiSink=mnemon` 上线后记忆空间一条纪要都没有，会话日志里连 `plugin:dsh-experts/wiki`
+  记录也一条不见（12-22 起全静默）。两条独立的断点，必须分别取证。
+- **接点 A：`request/context` 才是根会话上唯一稳定的模型来源**。
+  装机版实码 `@deepseek-ai/dsh-agent-loop/lib/index.js:1099-1106`：
+  `requestContext = { provider: config.provider, model: config.model, ...contextWindow, ...systemPromptUpdate }`，
+  四元组任一变化即 `session.append("request/context", requestContext)`（每会话首帧必发）；
+  而 `model/selection` 由 `@deepseek-ai/dsh-agent/lib/index.js:200` **仅在用户改选时** append，
+  子会话那条来自 `@deepseek-ai/dsh-subagent/lib/index.js:2067` 的 `create.initialModel`。
+  本机全量普查（`~/.dsh/sessions` 逐会话解帧，脚本 `${TMPDIR}/turn-scan.mjs`，走
+  `scripts/session-frames.mjs`）：**57 个根会话里 `model/selection` 命中 0、`request/context` 命中 54**；
+  含子会话的 314 个里 261 个有 `model/selection`，形如
+  `{"provider":"njcb","model":"auto","reasoningEffort":"high"}`（子会话 seq=1 即带）。
+  消费侧旁证：`@deepseek-ai/dsh-api-session-controller/lib/types/client/sessions/session.js:878`
+  把 `request/context` 与 `turn/end` 并列当轮次边界事件用。
+  ⇒ 落地 `src/wiki.js` `latchModel(sessionId, data, source)`：`selection` 优先、`context` 兜底，
+  非字符串或空 `provider`/`model` 一律不采；子会话被 `onEvent` 的 main-session 闸门挡在门外，
+  所以子会话的 request/context 不会冒充入口会话的模型。
+  `wikiModel` 写成裸 model 名（无 `/`）时，`splitModel` 的 fallbackProvider 现在也取得到值。
+- **接点 B：外部插件解析不到宿主的 `@deepseek-ai/*` 裸 specifier，只能按 asar 绝对 URL 兜底**。
+  取证链：活动 profile 的 `~/.dsh/profiles/desktop/node_modules/@deepseek-ai/` 只有
+  `cosmokit`、`dsh-client-ui-sidechat`、`schemastery`；仓库无 `node_modules/@deepseek-ai`；
+  从 `src/record.js` 逐级向上（work 目录、`/Users/kong`、`/Users`、`/`）也无该作用域目录
+  ⇒ `import('@deepseek-ai/dsh-session-store')` 恒失败，`createRecordChannel` 只 warn 一次然后丢记录。
+  兜底实测（`ELECTRON_RUN_AS_NODE=1` 起宿主二进制）：
+  `import('file:///Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-session-store/lib/index.js')`
+  → `LOADED ok, appendPluginRecord: function`（该包 `lib/index.js:844` 定义、`:1237` 导出；
+  `package.json` type=module、exports "." → `./lib/index.js`）。绝对 file URL 不经 exports 图，
+  直接落 `lib/index.js` 即可。plain node（含 `node --test`）下 `process.resourcesPath` 为 undefined
+  ⇒ 候选表为空，测试与 CLI 不会碰到宿主实体（hermetic 保持）。
+  ⇒ 落地 `src/record.js` `hostSessionStoreUrls()` + 候选回退序（裸 specifier → asar 候选 →
+  一次性 warn），文案与「只响一次」由 `tests/record.test.js` 与既有 `tests/modelhint.test.js:135-149` 共同锁住。
+- **仍未定**：12-28 探针轮（本会话 turn 2，description=`dsh-experts-selftest expert:probe`，
+  `turn/end reason.kind=completed`）究竟落在 `skipped-no-model` 还是 `failed`——两条分支都会
+  先经过接点 B 的丢记录路径，故历史无法回溯。接点 B 修好后重跑一次真实团队调用即可判定；
+  面板 `wikiOps` 计数（`src/wiki.js` `stats()`）在通道断时仍在工作，是第一眼可读的降级面。
+- **不做**：不为此引入任何 npm 依赖（宪法零依赖），也不把宿主模块路径写死进配置——
+  候选表由 `process.resourcesPath` 派生，缺席即静默跳过并如实 warn。

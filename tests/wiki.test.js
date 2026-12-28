@@ -432,6 +432,70 @@ describe('createWikiTracker state machine', () => {
     assert.equal(h2.calls[0].model, 'lvm')
   })
 
+  // 本机实况（2026-12-28 普查）：57 个根会话里 model/selection 命中 0、request/context
+  // 命中 54；子会话反之大量携带 model/selection。所以 follow 档必须以 request/context 兜底，
+  // 否则 M3 在根会话上永远不会启动（跨会话 services.model() 只在本次运行派过子代理后才有值）。
+  it('request/context carries the follow-route when the root session never selected a model', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-reqctx-'))
+    const h = harness({ wikiPath: join(dir, 'wiki.md'), model: null, config: { wikiModel: 'follow' } })
+    h.tracker.onEvent(h.session, { type: 'request/context', data: { contextWindow: 131072, model: 'auto', provider: 'njcb' } })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    assert.equal(h.calls.length, 1)
+    assert.equal(h.calls[0].provider, 'njcb')
+    assert.equal(h.calls[0].model, 'auto')
+  })
+
+  it('a bare wikiModel pin borrows the provider from request/context', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-reqctx-pin-'))
+    const h = harness({ wikiPath: join(dir, 'wiki.md'), model: null, config: { wikiModel: 'solo' } })
+    h.tracker.onEvent(h.session, { type: 'request/context', data: { model: 'auto', provider: 'njcb' } })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    assert.equal(h.calls[0].provider, 'njcb') // splitModel 的 fallbackProvider 来自会话实况
+    assert.equal(h.calls[0].model, 'solo')
+  })
+
+  it('model/selection outranks request/context whichever arrives first', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-model-prio-'))
+    const h = harness({ wikiPath: join(dir, 'a.md'), model: null, config: { wikiModel: 'follow' } })
+    h.tracker.onEvent(h.session, { type: 'request/context', data: { model: 'auto', provider: 'njcb' } })
+    h.tracker.onEvent(h.session, { type: 'model/selection', data: { provider: 'live', model: 'lvm' } })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    assert.deepEqual({ provider: h.calls[0].provider, model: h.calls[0].model }, { provider: 'live', model: 'lvm' })
+
+    const h2 = harness({ wikiPath: join(dir, 'b.md'), model: null, config: { wikiModel: 'follow' } })
+    h2.tracker.onEvent(h2.session, { type: 'model/selection', data: { provider: 'live', model: 'lvm' } })
+    h2.tracker.onEvent(h2.session, { type: 'request/context', data: { model: 'auto', provider: 'njcb' } })
+    h2.tracker.onEvent(h2.session, { type: 'turn/start', data: { turn: 1 } })
+    h2.tracker.onEvent(h2.session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    h2.tracker.onEvent(h2.session, turnEnd(1))
+    await drain()
+    assert.deepEqual({ provider: h2.calls[0].provider, model: h2.calls[0].model }, { provider: 'live', model: 'lvm' })
+  })
+
+  it('junk request/context payloads and child sessions never latch a model', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-reqctx-junk-'))
+    const h = harness({ wikiPath: join(dir, 'wiki.md'), model: null, config: { wikiModel: 'follow' } })
+    h.tracker.onEvent(h.session, { type: 'request/context', data: { model: 42, provider: 'njcb' } })
+    h.tracker.onEvent(h.session, { type: 'request/context', data: { model: 'auto', provider: '' } })
+    const child = { header: { id: 'child-1', origin: 'subagent', parentSession: 'sess-1' }, append: () => {} }
+    h.tracker.onEvent(child, { type: 'request/context', data: { model: 'child-model', provider: 'childprov' } })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    assert.equal(h.calls.length, 0)
+    assert.ok(h.events.some((e) => e.type === 'plugin:dsh-experts/wiki' && e.data.outcome === 'skipped-no-model'))
+  })
+
   it('no model at all: skipped-no-model event, no write, no throw', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'wiki-nomodel-'))
     const h = harness({ wikiPath: join(dir, 'wiki.md'), model: null })

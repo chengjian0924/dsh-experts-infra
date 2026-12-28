@@ -419,12 +419,18 @@ function aliasMap(value) {
  * - `expert-label`: strict legacy — only a `subagent` call tagged with the
  *   lead/expert protocol label counts.
  * - `any-subagent`: any subagent dispatch in the turn counts.
+ * - `expert-load`: a load signal alone triggers — the team card **or** the
+ *   single-expert body (`# 专家团：<team> · 单专家：<title>`), so an `@某专家`
+ *   turn leaves a trace without inventing a dispatch (2026-12-28 拍板). Under
+ *   `skill-load` a solo-only load stays silent: that gate means "the team card
+ *   was consulted", and the solo entry is signed and structured differently.
  */
 function triggerScope(value) {
   const resolved = value === null ? invalidNull('wikiTriggerScope') : value ?? 'skill-load'
-  if (resolved !== 'expert-label' && resolved !== 'any-subagent' && resolved !== 'skill-load') {
+  const allowed = ['skill-load', 'expert-label', 'expert-load', 'any-subagent']
+  if (!allowed.includes(resolved)) {
     throw pluginError(
-      `dsh-experts: wikiTriggerScope must be "skill-load", "expert-label" or "any-subagent", got ${JSON.stringify(value)}`,
+      `dsh-experts: wikiTriggerScope must be one of ${allowed.map((v) => JSON.stringify(v)).join(', ')}, got ${JSON.stringify(value)}`,
       'INVALID_CONFIG',
     )
   }

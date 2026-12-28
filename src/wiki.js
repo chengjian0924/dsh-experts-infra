@@ -210,12 +210,16 @@ export async function readStreamText(stream) {
  * selection; the prompt hard-prohibits sensitive原文 (layer 1 of redaction).
  */
 export function buildSummaryOptions({ provider, model, maxTokens, sessionId, signal, facts }) {
+  const solo = facts.soloSigned === true
+  const closing = solo ? '建议' : '待办'
   const system = [
-    '你是会议记录员。基于给定的一轮专家交互材料，输出一节 Markdown 总结，供个人知识库复用。',
+    solo
+      ? `你是记录员。本轮是单专家直出（${facts.soloTitle}，无派遣、无团内汇总），基于给定材料输出一节 Markdown 总结，供个人知识库复用。`
+      : '你是会议记录员。基于给定的一轮专家交互材料，输出一节 Markdown 总结，供个人知识库复用。',
     '严格遵守：',
     '1. 禁止出现任何客户姓名、账号、证件号、卡号、手机号、密钥等敏感信息原文；需要提及时写脱敏统计（如"客户A"、"证件号已脱敏"）。',
     '2. 材料只写引用与要点，不拷贝长段原文。',
-    '3. 输出恰好四个小节，标题固定为：### 结论 / ### 依据 / ### 风险 / ### 待办；每节 1-4 条要点，总字数不超过 300 字。',
+    `3. 输出恰好四个小节，标题固定为：### 结论 / ### 依据 / ### 风险 / ### ${closing}；每节 1-4 条要点，总字数不超过 300 字。`,
     '4. 没有内容的节写"无"。只输出这四节，不要寒暄。',
   ].join('\n')
   const user = [
@@ -278,14 +282,37 @@ const TEAM_LOAD_MARKERS = [
  * 单专家件 do; a 人设件 deliberately does not, so a specialist's own sub-session is
  * not archived as a separate team entry).
  */
-export function teamFromLoadMarkers(text) {
+/**
+ * The single-expert body's tail segment: `# 专家团：<team> · 单专家：<title>`
+ * (src/compose.js:846 — that exact sequence is emitted in exactly one place, so it is a
+ * safe 档 discriminator). Only checked on a line that already matched the team header,
+ * so a stray middle dot in ordinary prose cannot fake a solo entry.
+ */
+const SOLO_LOAD_MARKER = /·[^\S\n]*单专家[^\S\n]*：[^\S\n]*([^\n]+)$/
+
+/**
+ * Classify a load signal: which team it belongs to, and whether it was the
+ * single-expert body rather than the team card.
+ * @returns {{ team: string, solo: string } | undefined} undefined = no load signal
+ */
+export function loadMarkerDetails(text) {
   if (typeof text !== 'string' || text === '') return undefined
   const skillHit = TEAM_LOAD_MARKERS[0].exec(text)
   if (skillHit !== null && skillHit[1].startsWith(TEAM_SKILL_PREFIX)) {
-    return skillHit[1].slice(TEAM_SKILL_PREFIX.length)
+    return { team: skillHit[1].slice(TEAM_SKILL_PREFIX.length), solo: '' }
   }
   const headerHit = TEAM_LOAD_MARKERS[1].exec(text)
-  return headerHit === null ? undefined : headerHit[1]
+  if (headerHit === null) return undefined
+  const lineEnd = text.indexOf('\n', headerHit.index)
+  const line = lineEnd === -1 ? text.slice(headerHit.index) : text.slice(headerHit.index, lineEnd)
+  const solo = SOLO_LOAD_MARKER.exec(line)
+  return { team: headerHit[1], solo: solo === null ? '' : solo[1].trim() }
+}
+
+/** Team id carried by a load marker (undefined when the text has none). */
+export function teamFromLoadMarkers(text) {
+  const details = loadMarkerDetails(text)
+  return details === undefined ? undefined : details.team
 }
 
 function turnKey(sessionId, turn) {
@@ -483,7 +510,7 @@ export function createWikiTracker(services) {
         return
       }
       if (event.type === 'turn/start') {
-        state.set(sessionId, { turn: data.turn, question: '', materials: [], teamLabel: '', teamFromLoad: '', lastText: '', skillLoaded: false })
+        state.set(sessionId, { turn: data.turn, question: '', materials: [], teamLabel: '', teamFromLoad: '', soloTitle: '', soloSigned: false, lastText: '', skillLoaded: false })
         return
       }
       const rec = state.get(sessionId)
@@ -504,14 +531,15 @@ export function createWikiTracker(services) {
         // as `skill-invocation` (dsh-tool-skill/src/index.ts:235-236), a `@team` mention
         // as our own `agent-inject` injection carrying the inlined body.
         const invoked = sourceKind === 'skill-invocation' ? String(data.source?.name ?? '') : ''
-        const team = invoked.startsWith(TEAM_SKILL_PREFIX)
-          ? invoked.slice(TEAM_SKILL_PREFIX.length)
-          : teamFromLoadMarkers(blocks.join('\n'))
-        if (team !== undefined) {
+        const details = invoked.startsWith(TEAM_SKILL_PREFIX)
+          ? { team: invoked.slice(TEAM_SKILL_PREFIX.length), solo: '' }
+          : loadMarkerDetails(blocks.join('\n'))
+        if (details !== undefined) {
           current.skillLoaded = true
-          // 装载信号只记 teamFromLoad/skillLoaded，不占 teamLabel——teamLabel 非空即代表
+          // 装载信号只记 teamFromLoad/skillLoaded/soloTitle，不占 teamLabel——teamLabel 非空即代表
           // 「有带标签的派遣」，是 expert-label 严格档的判据，不能被装载信号污染。
-          if (current.teamFromLoad === '') current.teamFromLoad = team
+          if (current.teamFromLoad === '') current.teamFromLoad = details.team
+          if (current.soloTitle === '' && details.solo !== '') current.soloTitle = details.solo
           markTouched(sessionId)
         }
         return
@@ -537,10 +565,18 @@ export function createWikiTracker(services) {
         state.delete(sessionId)
         const key = turnKey(sessionId, rec.turn)
         if (settled.has(key)) return // idempotency: never double-write one turn
-        const expertTurn = rec.teamLabel !== ''
-          || (resolved.wikiTriggerScope === 'skill-load' && rec.skillLoaded === true)
+        const scope = resolved.wikiTriggerScope
+        // 装载触发的两档语义（2026-12-28 拍板）：skill-load 只认团卡（「这一轮查过团卡」），
+        // expert-load 连单专家件装载也认——@单专家因此留痕，不必为它另造派遣标签协议。
+        const loadTriggered = rec.skillLoaded === true
+          && (scope === 'expert-load' || (scope === 'skill-load' && rec.soloTitle === ''))
+        const expertTurn = rec.teamLabel !== '' || loadTriggered
         if (expertTurn && rec.teamLabel === '' && rec.teamFromLoad !== '') {
-          rec.teamLabel = `${rec.teamFromLoad} 团队` // 触发即需署名，条目仍指向具体团队
+          // 触发即需署名：团卡条目指向团队，单专家条目落到该专家（标题取自装配正文头，src/compose.js:846）
+          rec.teamLabel = rec.soloTitle === ''
+            ? `${rec.teamFromLoad} 团队`
+            : `${rec.teamFromLoad} · 单专家：${rec.soloTitle}`
+          rec.soloSigned = rec.soloTitle !== ''
         }
         if (expertTurn) markTouched(sessionId)
         if (data.reason?.kind !== 'completed') {

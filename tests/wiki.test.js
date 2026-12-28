@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   teamFromLoadMarkers,
+  loadMarkerDetails,
   DEFAULT_REDACTIONS,
   redactCheck,
   renderWikiSection,
@@ -300,6 +301,94 @@ describe('createWikiTracker state machine', () => {
     assert.deepEqual(h.events.map((e) => e.data.outcome), ['skipped-no-trigger'])
     assert.equal(h.events[0].data.skillLoaded, true, '跳过记录要说明是装载过但没派遣')
     assert.equal(h.tracker.stats().lastOutcome, 'skipped-no-trigger')
+  })
+
+  // 2026-12-28 拍板新增 expert-load 档：@单专家也要留痕。装配里单专家件与团卡同头
+  // （`# 专家团：<team>`），靠尾段 `· 单专家：<title>` 分档（src/compose.js:846 唯一产出点）。
+  it('loadMarkerDetails separates the team card from the single-expert body', () => {
+    assert.deepEqual(loadMarkerDetails('# 专家团：njcb-digital-banking\n\n## 花名册\n'), { team: 'njcb-digital-banking', solo: '' })
+    assert.deepEqual(loadMarkerDetails('# 专家团：njcb-digital-banking · 单专家：徐小锋\n\n## 你的定位\n'), { team: 'njcb-digital-banking', solo: '徐小锋' })
+    // 没有团头的裸「· 单专家：」不算装载信号；人设件的 skill_content 名不是 experts- 前缀，也不算
+    assert.equal(loadMarkerDetails('普通正文里提到 · 单专家：徐小锋'), undefined)
+    assert.equal(loadMarkerDetails('<skill_content name="specialist-njcb-digital-banking-director">\n正文'), undefined)
+    assert.deepEqual(loadMarkerDetails('<skill_content name="experts-njcb-digital-banking">\n正文'), { team: 'njcb-digital-banking', solo: '' })
+    assert.equal(teamFromLoadMarkers('# 专家团：njcb-digital-banking · 单专家：徐小锋'), 'njcb-digital-banking', '旧签名保持不变')
+  })
+
+  const soloBody = '\n\n# 专家团：njcb-digital-banking · 单专家：徐小锋\n\n## 你的定位\n'
+  const soloMsg = (turn, text) => ({
+    type: 'user/message',
+    data: { source: { kind: 'agent-inject' }, content: [{ type: 'text', text: `${text}${soloBody}` }] },
+  })
+
+  it('scope=expert-load writes a solo load and signs the expert', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-solo-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({
+      wikiPath: path,
+      config: { wikiTriggerScope: 'expert-load' },
+      summaryText: '### 结论\n先试点再推广\n### 依据\n无\n### 风险\n无\n### 建议\n两周内出结论',
+    })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 21 } })
+    h.tracker.onEvent(h.session, userMsg(21, '这个指标口径怎么定？'))
+    h.tracker.onEvent(h.session, soloMsg(21, '这个指标口径怎么定？'))
+    h.tracker.onEvent(h.session, assistantMsg(21, '一句话结论'))
+    h.tracker.onEvent(h.session, turnEnd(21))
+    await drain()
+    assert.equal(h.calls.length, 1, '单专家件装载即应总结（无需派遣）')
+    assert.deepEqual(h.events.map((e) => e.data.outcome), ['written'])
+    const text = await readFile(path, 'utf8')
+    assert.ok(text.includes('njcb-digital-banking · 单专家：徐小锋 · turn 21'), `条目需署名到该专家：${text}`)
+    const system = h.calls[0].system
+    assert.ok(system.includes('### 建议') && !system.includes('### 待办'), `单专家档尾节应为建议：${system}`)
+    assert.ok(system.includes('单专家直出'), system)
+  })
+
+  it('scope=expert-load keeps the team signature and 待办 structure for a team card', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-expert-load-team-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path, config: { wikiTriggerScope: 'expert-load' } })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 22 } })
+    h.tracker.onEvent(h.session, loadMsg(22, '团卡问题'))
+    h.tracker.onEvent(h.session, assistantMsg(22, '答复'))
+    h.tracker.onEvent(h.session, turnEnd(22))
+    await drain()
+    assert.equal(h.calls.length, 1)
+    const text = await readFile(path, 'utf8')
+    assert.ok(text.includes('njcb-digital-banking 团队 · turn 22'), text)
+    assert.ok(h.calls[0].system.includes('### 待办'), h.calls[0].system)
+    assert.ok(!h.calls[0].system.includes('单专家直出'), '团卡档不改写记录员身份')
+  })
+
+  it('scope=skill-load stays silent on a solo-only load', async () => {
+    // skill-load 的语义是「这一轮查过团卡」；单专家件装载归 expert-load，两档必须真不同。
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-solo-silent-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 23 } })
+    h.tracker.onEvent(h.session, soloMsg(23, '单专家问题'))
+    h.tracker.onEvent(h.session, assistantMsg(23, '答复'))
+    h.tracker.onEvent(h.session, turnEnd(23))
+    await drain()
+    assert.equal(h.calls.length, 0)
+    await assert.rejects(readFile(path, 'utf8'))
+    assert.deepEqual(h.events.map((e) => e.data.outcome), ['skipped-no-trigger'])
+  })
+
+  it('a dispatch label outranks the solo signature under expert-load', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-solo-dispatch-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path, config: { wikiTriggerScope: 'expert-load' } })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 24 } })
+    h.tracker.onEvent(h.session, soloMsg(24, '先读单专家件再派遣'))
+    h.tracker.onEvent(h.session, assistantMsg(24, '答复', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(24))
+    await drain()
+    assert.equal(h.calls.length, 1)
+    const text = await readFile(path, 'utf8')
+    assert.ok(text.includes('njcb-digital-banking 团队 · turn 24'), `派遣标签优先署名：${text}`)
+    assert.ok(!text.includes('单专家：徐小锋'), text)
+    assert.ok(h.calls[0].system.includes('### 待办'), '有派遣就不是单专家直出')
   })
 
   it('stats() reports scope, sink, target and outcome counts for the panel', async () => {

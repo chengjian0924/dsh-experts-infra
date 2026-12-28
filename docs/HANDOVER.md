@@ -16,7 +16,7 @@
 |---|---|---|---|
 | M1 `@专家`文本检测 | `agent/pre-step` 扫描用户消息命中花名册词条，注入等价 invocation + 技能全文；exact/prefix、最长优先、歧义反问、回合幂等 | `src/mention.js` | headless 端到端已验证（`tests/fixtures/e2e/`） |
 | M2 `advice` 工作流模板 | 只读咨询、结构化建议报告（结论/依据/风险/待办）、合规与脱敏红线 | `src/compose.js` | 单测 + 组装断言 |
-| M3 会话总结 → LLM Wiki | 专家回合后 `ctx.llm.stream` 生成结构化总结，硬规则脱敏自检；双 sink：`wikiSink=file`（`<dshHome>/experts/wiki.md`）/ `mnemon`（经 `mnemon` CLI 写记忆空间）。触发口径 `wikiTriggerScope` 默认 `skill-load`（装载过团队技能**或**派遣过专家），跳过路径落 `skipped-*` 事件并在面板运维行回显 | `src/wiki.js`、`src/memory.js`、`scripts/wiki-{archive,compact}.mjs` | headless 端到端已验证；2026-12-23 修「简单问题不触发写入」 |
+| M3 会话总结 → LLM Wiki | 专家回合后 `ctx.llm.stream` 生成结构化总结，硬规则脱敏自检；双 sink：`wikiSink=file`（`<dshHome>/experts/wiki.md`）/ `mnemon`（经 `mnemon` CLI 写记忆空间）。触发口径 `wikiTriggerScope` 默认 `skill-load`（装载过团队技能**或**派遣过专家；`expert-load` 档连 `@单专家` 装载也留痕，条目署名到该专家、总结尾节改用「建议」），跳过路径落 `skipped-*` 事件并在面板运维行回显 | `src/wiki.js`、`src/memory.js`、`scripts/wiki-{archive,compact}.mjs` | headless 端到端已验证；2026-12-23 修「简单问题不触发写入」 |
 | M4 外发门控 | `tools/pre-execute` 按 `subagent/catalog` 血缘在专家树内 deny `egressBlockedTools`（默认 `web_*` 通配）；wiki 读硬拦截；自身异常 fail-open | `src/egress.js` | headless e2e（`m4-egress-e2e.json`） |
 | M5-1 团队热更新 | 分层非递归 fs.watch + debounce 失效技能目录/词典缓存；watch 不可用自动退化 mtime+size 轮询（Node18/20/22 × ubuntu/windows 可移植） | `src/watch.js` | 单测 13 + 接线 e2e 3 + 真实 fs 冒烟 |
 | M5-2 modelHint 审计 | `subagent/descriptor` 事后一致性校验，偏差单条告警（无会话内容）；`modelHintAuditEnabled` 默认 true。**硬强制不可达**（seams S6），只审不拦 | `src/modelhint.js` | 单测 7 |

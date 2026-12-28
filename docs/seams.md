@@ -1027,8 +1027,15 @@ session-31a8e6a8 与 session-dc635065（隐身 7 天，本轮才发现）。三�
   `package.json` type=module、exports "." → `./lib/index.js`）。绝对 file URL 不经 exports 图，
   直接落 `lib/index.js` 即可。plain node（含 `node --test`）下 `process.resourcesPath` 为 undefined
   ⇒ 候选表为空，测试与 CLI 不会碰到宿主实体（hermetic 保持）。
+  两个坑：① 候选必须拼成**绝对** URL——`join('app.asar/…')` 漏掉 `resourcesPath` 前缀时
+  `pathToFileURL` 会按 cwd 补出一个永不存在的 `file:///…/dsh-experts/app.asar/…`，且只表现为
+  照旧的「unavailable」warn（首版就踩了，`tests/record.test.js` 现锁全串）；② 带空格的应用名
+  要留 `%20` 编码，别手拼字符串。
   ⇒ 落地 `src/record.js` `hostSessionStoreUrls()` + 候选回退序（裸 specifier → asar 候选 →
   一次性 warn），文案与「只响一次」由 `tests/record.test.js` 与既有 `tests/modelhint.test.js:135-149` 共同锁住。
+  离线可达性自证（2026-12-28，`ELECTRON_RUN_AS_NODE` 内 import 本仓库 `src/record.js` 喂假 session）：
+  候选解析成功，唯一剩余错误是 `dsh-experts: wiki record rejected: TypeError: Receiver must be an
+  instance of class Session`——说明已经调到真 `appendPluginRecord`，宿主内 receiver 本就是 Session。
 - **仍未定**：12-28 探针轮（本会话 turn 2，description=`dsh-experts-selftest expert:probe`，
   `turn/end reason.kind=completed`）究竟落在 `skipped-no-model` 还是 `failed`——两条分支都会
   先经过接点 B 的丢记录路径，故历史无法回溯。接点 B 修好后重跑一次真实团队调用即可判定；

@@ -41,8 +41,14 @@ describe('hostSessionStoreUrls', () => {
   it('points at the packaged host tree', () => {
     const urls = hostSessionStoreUrls('/apps/DHS.app/Contents/Resources')
     assert.equal(urls.length, 2)
-    assert.ok(urls[0].endsWith(`/app.asar/dsh/node_modules/${SESSION_STORE_PACKAGE}/lib/index.js`), urls[0])
-    assert.ok(urls[1].includes('/app.asar/node_modules/'), urls[1])
+    // 绝对性是硬要求：少了 resourcesPath 前缀，join 出来是相对路径，
+    // pathToFileURL 会按 cwd 拼出一个永远不存在的 URL（2026-12-28 首版就是这么漏的）。
+    assert.equal(
+      urls[0],
+      'file:///apps/DHS.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-session-store/lib/index.js',
+    )
+    assert.ok(urls[1].startsWith('file:///apps/DHS.app/Contents/Resources/app.asar/node_modules/'), urls[1])
+    assert.ok(urls.every((u) => !u.includes('file:///apps/DHS.app/Contents/Resources/app.asar/../')), 'no relative leakage')
   })
 })
 

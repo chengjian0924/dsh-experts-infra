@@ -46,7 +46,7 @@ export const HOST_MODULE_ROOTS = ['app.asar/dsh/node_modules', 'app.asar/node_mo
  */
 export function hostSessionStoreUrls(resourcesPath = process.resourcesPath) {
   if (typeof resourcesPath !== 'string' || resourcesPath === '') return []
-  return HOST_MODULE_ROOTS.map((root) => pathToFileURL(join(root, SESSION_STORE_PACKAGE, 'lib', 'index.js')).href)
+  return HOST_MODULE_ROOTS.map((root) => pathToFileURL(join(resourcesPath, root, SESSION_STORE_PACKAGE, 'lib', 'index.js')).href)
 }
 
 /**

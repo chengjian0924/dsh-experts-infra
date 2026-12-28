@@ -34,6 +34,14 @@
   改法是断言与实现同源拼装——`pjoin('/a/bin', 'mnemon')`、`env.PATH` 用 `pdelim` 拼，
   三处 `platform: 'darwin' | 'linux'` 的分支照常走到公共目录段，只是拼接随平台。
   ubuntu 两档自始至终是绿的，本轮改动没引入回归。
+  （7）**发包与校验**：tag `v0.2.0` 推送后 `ci.yml` 的 `package` job 自动 `npm pack` 并挂到
+  GitHub Release（资产 `dsh-experts-0.2.0.tgz` 309,087B + `.tgz.sha256`，
+  `aa864d7c9761a92197752e4aa7ee84025781462ebdacf8d85976821dd0fe18bf`；tag 触发时工作流会先校验
+  tag 名与 `package.json` version 一致，不一致直接失败）。本机另打一份 305,302B，
+  **逐文件比对：56 个文件清单一致、内容零差异**——包体字节数与 sha256 不同只是 tar 元数据
+  （mtime/uid）差异，`npm pack` 不是可复现构建。内网以 Release 那份为准，拷进去先 `sha256sum -c`。
+  本机 `~/.npm` 属主不对导致 `npm pack` 报 `sudo chown -R 501:20 "/Users/kong/.npm"`，
+  没动系统属主，用 `--cache /tmp/npm-cache-dsh` 绕过。
 - **出口纪律扩到工具回显 + 12 张经理卡补齐后两节**（2026-12-28 第九轮；用户指令「连错误提示与工具回显一并拦截。
   开始补写12位经理卡的人设内容。靠回复前过滤」）。
   （1）**工具输出与错误提示同受约束**。真机诱导取证（装 data-governance 人设件的子会话）暴露的最大漏口不是

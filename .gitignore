@@ -6,8 +6,9 @@ coverage/
 .nyc_output/
 expert-reports/
 
-# npm pack 产物
+# npm pack 产物与随包校验和（拷进内网先 `sha256sum -c` 再装）
 *.tgz
+*.tgz.sha256
 vendor/
 
 # 会话期调试脚本/抓包临时目录

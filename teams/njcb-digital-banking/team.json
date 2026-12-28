@@ -6,7 +6,7 @@
   "workflow": "advice",
   "knowledge": {
     "mcp": {
-      "server": "njcb-kb"
+      "server": "kb"
     }
   },
   "reportLanguage": "zh",

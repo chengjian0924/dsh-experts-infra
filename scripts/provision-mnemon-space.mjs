@@ -37,6 +37,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
+import { resolveMnemonBin } from '../src/memory.js'
+
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 const CLI_TIMEOUT_MS = 30000
 /** 与 src/config.js 的三个 store 默认值同源（改默认必须同步这里）。 */
@@ -48,6 +50,8 @@ function usage(code = 2) {
       '                                          [--check] [--dry-run] [--json]\n' +
       `  不带 store 参数 = 预建默认三空间 ${DEFAULT_STORES.join(' ')}\n` +
       '  <store> 必须是 ASCII slug（^[A-Za-z0-9][A-Za-z0-9_-]*$）；默认 --data-dir $MNEMON_DATA_DIR 或 ~/.mnemon\n' +
+      '  --bin 默认 mnemon：不在 PATH 也能跑，按与插件运行期同款的发现序找可执行文件\n' +
+      '       （$MNEMON_CLI_PATH → PATH → ~/.local/bin → /opt/homebrew/bin → /usr/local/bin → /usr/bin）\n' +
       '  --check  只体检不建库（缺失即退出码 3）\n' +
       '  --dry-run 只打印将要执行的命令\n',
   )
@@ -110,11 +114,15 @@ function storePaths(base, store) {
   return { dir: join(base, 'data', store), db: join(base, 'data', store, 'mnemon.db') }
 }
 
-function createStore({ bin, base, store }) {
+function createStore({ invocation, base, store }) {
   const args = ['store', 'create', store, '--data-dir', base]
-  const run = spawnSync(bin, args, { encoding: 'utf8', timeout: CLI_TIMEOUT_MS })
+  const run = spawnSync(invocation.command, [...invocation.argsPrefix, ...args], {
+    encoding: 'utf8',
+    timeout: CLI_TIMEOUT_MS,
+    ...(invocation.env ? { env: invocation.env } : {}),
+  })
   if (run.error) {
-    return { ok: false, detail: `${run.error.code ?? run.error.name}: ${run.error.message}（bin=${bin}；确认 mnemon CLI 已装并在 PATH，或用 --bin 指到可执行文件）` }
+    return { ok: false, detail: `${run.error.code ?? run.error.name}: ${run.error.message}（bin=${invocation.resolvedPath}）` }
   }
   if (run.status !== 0) {
     const noise = [run.stderr, run.stdout].filter(Boolean).join('\n').trim().split('\n').slice(0, 3).join(' / ')
@@ -128,13 +136,25 @@ const registry = readRegistry(opts.dataDir)
 const results = []
 let failed = false
 
+// 先定位 CLI 再建库：内网常见形态是 mnemon 装了但不在宿主 PATH 里（同款发现序，无需先 export PATH）。
+let invocation = null
+if (!opts.check && !opts.dryRun) {
+  try {
+    invocation = resolveMnemonBin({ bin: opts.bin })
+    if (!opts.json) process.stdout.write(`mnemon CLI ${invocation.resolvedPath}${invocation.launcher ? '（JS 入口，经 node 运行）' : ''}\n`)
+  } catch (error) {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
+    process.exit(1)
+  }
+}
+
 for (const store of opts.stores) {
   const { dir, db } = storePaths(opts.dataDir, store)
   const before = existsSync(db)
   let action = before ? 'exists' : opts.check ? 'missing' : opts.dryRun ? 'would-create' : 'created'
   let detail = before ? db : ''
   if (!before && !opts.check && !opts.dryRun) {
-    const run = createStore({ bin: opts.bin, base: opts.dataDir, store })
+    const run = createStore({ invocation, base: opts.dataDir, store })
     action = run.ok ? 'created' : 'failed'
     detail = run.detail
     if (!run.ok) failed = true

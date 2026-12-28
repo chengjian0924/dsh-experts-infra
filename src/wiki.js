@@ -240,6 +240,53 @@ export function buildSummaryOptions({ provider, model, maxTokens, sessionId, sig
 
 const SETTLED_LIMIT = 256
 export const LEAD_LABEL = /^([a-z0-9]+(?:-[a-z0-9]+)*)\s+(?:lead|expert:\S+)$/
+/** Composed team skills carry this name prefix (src/compose.js: `experts-<team>`). */
+export const TEAM_SKILL_PREFIX = 'experts-'
+/**
+ * Lenient fallback for the dispatch-tag protocol (2026-12-23): the display layer names
+ * teams in Chinese (2026-12-18 拍板), so a model sometimes tags `description` with the
+ * Chinese team label instead of the kebab id the template prints. The protocol suffix
+ * stays ASCII, the prefix must be whitespace-free (so generic wording like "the team
+ * lead" cannot match), and an optional bracketed tail is tolerated. `collector` is
+ * deliberately NOT in this set: tests/guard.test.js pins that a collector dispatch must
+ * not give M3 a summary of a collection run (seams §18).
+ */
+export const LEAD_LABEL_LENIENT = /^(\S{2,60})\s+(?:lead|expert:\S+)(?:\s*[（(][^\n）)]{0,60}[）)])?$/
+/**
+ * Team-skill load markers that reach the model prompt as text. Both are formats this
+ * plugin owns, so matching them needs no new harness seam: `renderMentionedSkill`
+ * (src/mention.js) wraps an injected body in `<skill_content name="experts-…">`, and a
+ * composed body opens with the `# 专家团：<team>` header (src/compose.js). A slash load
+ * additionally arrives as a `user/message` whose `source.kind` is `skill-invocation`
+ * (dsh-tool-skill/src/index.ts:235, seam ledger).
+ */
+const TEAM_LOAD_MARKERS = [
+  /<skill_content\s+name="([^"]+)">/,
+  // m flag: the composed body starts with `# 专家团：<team>`, but a mention injection can
+  // arrive glued after the user's own text block, so the header is not always at index 0.
+  /^#[^\S\n]*专家团[^\S\n]*：[^\S\n]*([^\s#]+)/m,
+]
+
+/**
+ * Team id when a text blob inlines one of our bodies, else undefined.
+ *
+ * 2026-12-26 (三档边界): the flow now loads internal parts by name
+ * (`coordinator-…`, `specialist-…`, `collector-…`). Those names do NOT encode a team
+ * the way `experts-<team>` does, so slicing them would archive an entry under a
+ * nonexistent team like "njcb-digital-banking-director". An internal body that wants
+ * attribution carries the `# 专家团：<team>` header instead (the 总经理件 and the
+ * 单专家件 do; a 人设件 deliberately does not, so a specialist's own sub-session is
+ * not archived as a separate team entry).
+ */
+export function teamFromLoadMarkers(text) {
+  if (typeof text !== 'string' || text === '') return undefined
+  const skillHit = TEAM_LOAD_MARKERS[0].exec(text)
+  if (skillHit !== null && skillHit[1].startsWith(TEAM_SKILL_PREFIX)) {
+    return skillHit[1].slice(TEAM_SKILL_PREFIX.length)
+  }
+  const headerHit = TEAM_LOAD_MARKERS[1].exec(text)
+  return headerHit === null ? undefined : headerHit[1]
+}
 
 function turnKey(sessionId, turn) {
   return `${sessionId}:${turn}`
@@ -249,9 +296,9 @@ function turnKey(sessionId, turn) {
  * Create the `session/event` listener state machine.
  *
  * @param services - `{ resolved, dshHome, llm: {stream}, logger, model,
- *   now?, signalFactory?, spawn? }`; `model()` must return `{provider, model}`
- *   or undefined; `spawn` overrides the mnemon CLI spawner for tests;
- *   returns `{ onEvent, settledCount }`.
+ *   now?, signalFactory?, spawn?, resolveBin? }`; `model()` must return `{provider, model}`
+ *   or undefined; `spawn` overrides the mnemon CLI spawner and `resolveBin` the CLI
+ *   lookup (both for tests); returns `{ onEvent, settledCount }`.
  */
 export function createWikiTracker(services) {
   const { resolved, llm, logger } = services
@@ -267,10 +314,15 @@ export function createWikiTracker(services) {
         dataDir: resolved.wikiMemoryDataDir,
         timeoutMs: resolved.wikiTimeoutMs,
         spawnImpl: services.spawn,
+        resolveBinImpl: services.resolveBin,
       })
     : createWikiAppender(path)
   const settled = new Set() // (sessionId, turn) idempotency keys
   let warnedNoModel = false
+  const touched = new Set() // sessions whose turns loaded a team skill or tagged an expert
+  const counts = {} // wiki-record outcome -> count (panel ops hint)
+  let lastOutcome = ''
+  let lastOutcomeAt = 0
 
   const state = new Map() // sessionId -> current turn record
   const liveModel = new Map() // sessionId -> last durable model/selection {provider, model}
@@ -284,23 +336,43 @@ export function createWikiTracker(services) {
   }
 
   function recordWikiEvent(session, outcome, facts = {}) {
+    counts[outcome] = (counts[outcome] ?? 0) + 1
+    lastOutcome = outcome
+    lastOutcomeAt = facts.time ?? now().getTime?.() ?? Date.now()
     // S17: must go through the ignorable plugin-record channel — a raw
     // session.append of an unknown type permanently breaks history loading.
     record(session, `${RECORD_NAMESPACE}wiki`, { outcome, ...facts, time: now().getTime?.() ?? Date.now() })
   }
 
+  function markTouched(sessionId) {
+    if (touched.has(sessionId)) return
+    if (touched.size >= SETTLED_LIMIT) touched.delete(touched.values().next().value)
+    touched.add(sessionId)
+  }
+
   function expertCallIn(data) {
     for (const block of data.message?.content ?? []) {
       if (block.type !== 'tool-call') continue
-      if (block.name !== 'subagent') continue
-      let description = ''
+      let args
       try {
-        description = String(JSON.parse(block.arguments ?? '{}').description ?? '')
+        args = JSON.parse(block.arguments ?? '{}')
       } catch {
         continue
       }
+      // The model-side skill loader (dsh-tool-skill, name `skill`): loading a team
+      // skill IS the expert interaction the user asked about, independent of whether
+      // the model then walked the whole workflow.
+      if (block.name === 'skill') {
+        const skillName = String(args?.name ?? '')
+        if (skillName.startsWith(TEAM_SKILL_PREFIX)) {
+          return { skill: skillName, team: skillName.slice(TEAM_SKILL_PREFIX.length) }
+        }
+        continue
+      }
+      if (block.name !== 'subagent') continue
+      const description = String(args?.description ?? '')
       if (resolved.wikiTriggerScope === 'any-subagent') return { label: description || 'subagent' }
-      const match = LEAD_LABEL.exec(description)
+      const match = LEAD_LABEL.exec(description) ?? LEAD_LABEL_LENIENT.exec(description)
       if (match !== null) return { label: `${match[1]} 团队`, description }
     }
     return undefined
@@ -387,7 +459,7 @@ export function createWikiTracker(services) {
         return
       }
       if (event.type === 'turn/start') {
-        state.set(sessionId, { turn: data.turn, question: '', materials: [], teamLabel: '', lastText: '' })
+        state.set(sessionId, { turn: data.turn, question: '', materials: [], teamLabel: '', teamFromLoad: '', lastText: '', skillLoaded: false })
         return
       }
       const rec = state.get(sessionId)
@@ -398,17 +470,40 @@ export function createWikiTracker(services) {
         const current = state.get(sessionId) ?? (rec ?? undefined)
         if (current === undefined) return
         const sourceKind = data.source?.kind
+        const blocks = (data.content ?? []).filter((b) => b.type === 'text').map((b) => b.text)
         if (sourceKind === 'user') {
-          const text = (data.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim()
+          const text = blocks.join('\n').trim()
           if (text !== '') current.question = current.question === '' ? text : `${current.question}\n${text}`
           current.materials = extractMaterials([data])
+        }
+        // Skill loads arrive as user-role messages, never as `user` source: a slash load
+        // as `skill-invocation` (dsh-tool-skill/src/index.ts:235-236), a `@team` mention
+        // as our own `agent-inject` injection carrying the inlined body.
+        const invoked = sourceKind === 'skill-invocation' ? String(data.source?.name ?? '') : ''
+        const team = invoked.startsWith(TEAM_SKILL_PREFIX)
+          ? invoked.slice(TEAM_SKILL_PREFIX.length)
+          : teamFromLoadMarkers(blocks.join('\n'))
+        if (team !== undefined) {
+          current.skillLoaded = true
+          // 装载信号只记 teamFromLoad/skillLoaded，不占 teamLabel——teamLabel 非空即代表
+          // 「有带标签的派遣」，是 expert-label 严格档的判据，不能被装载信号污染。
+          if (current.teamFromLoad === '') current.teamFromLoad = team
+          markTouched(sessionId)
         }
         return
       }
       if (event.type === 'assistant/message') {
         if (data.turn !== rec?.turn) return
         const hit = expertCallIn(data)
-        if (hit !== undefined && rec.teamLabel === '') rec.teamLabel = hit.label
+        if (hit !== undefined) {
+          if (hit.skill !== undefined) {
+            rec.skillLoaded = true
+            if (rec.teamFromLoad === '') rec.teamFromLoad = hit.team
+          } else if (rec.teamLabel === '') {
+            rec.teamLabel = hit.label
+          }
+          markTouched(sessionId)
+        }
         const text = (data.message?.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim()
         if (text !== '') rec.lastText = text
         return
@@ -418,8 +513,32 @@ export function createWikiTracker(services) {
         state.delete(sessionId)
         const key = turnKey(sessionId, rec.turn)
         if (settled.has(key)) return // idempotency: never double-write one turn
-        if (data.reason?.kind !== 'completed') return
-        if (rec.teamLabel === '' && resolved.wikiTriggerScope === 'expert-label') return // no expert dispatch this turn
+        const expertTurn = rec.teamLabel !== ''
+          || (resolved.wikiTriggerScope === 'skill-load' && rec.skillLoaded === true)
+        if (expertTurn && rec.teamLabel === '' && rec.teamFromLoad !== '') {
+          rec.teamLabel = `${rec.teamFromLoad} 团队` // 触发即需署名，条目仍指向具体团队
+        }
+        if (expertTurn) markTouched(sessionId)
+        if (data.reason?.kind !== 'completed') {
+          // Fail loud, never silent: an expert turn that aborted still gets an outcome
+          // record so the operator can tell "no write" from "no attempt".
+          if (expertTurn) {
+            recordWikiEvent(session, 'skipped-turn-not-completed', {
+              turn: rec.turn,
+              reason: String(data.reason?.kind ?? 'unknown'),
+            })
+          }
+          return
+        }
+        if (!expertTurn) {
+          // 只记本轮真的见过团队技能的轮次：touched 是会话级的，一旦某轮装载过技能，
+          // 之后每个普通轮次都会跟着记一条 skip，运维看到的是一串噪音而不是原因。
+          if (rec.skillLoaded === true) {
+            recordWikiEvent(session, 'skipped-no-trigger', { turn: rec.turn, skillLoaded: rec.skillLoaded === true })
+            logger?.info?.(`dsh-experts: wiki skipped turn ${key} (team skill seen, no expert-dispatch trigger)`)
+          }
+          return
+        }
         rec.finalText = rec.lastText
         void runSummary(session, rec) // fire-and-forget: never blocks or rejects the turn
       }
@@ -428,7 +547,20 @@ export function createWikiTracker(services) {
     }
   }
 
-  return { onEvent, settleSize, appender, path, redactionPatterns: patterns }
+  /** Ops-facing summary of what M3 has been doing (panel hint; never a gate). */
+  function stats() {
+    return {
+      scope: resolved.wikiTriggerScope,
+      sink: resolved.wikiSink,
+      target: resolved.wikiSink === 'mnemon' ? resolved.wikiMemoryStore : path,
+      lastOutcome,
+      lastOutcomeAt,
+      counts: { ...counts },
+      sessionsTouched: touched.size,
+    }
+  }
+
+  return { onEvent, settleSize, stats, appender, path, redactionPatterns: patterns }
 }
 
 /** "YYYY-MM-DD HH:mm" in the machine's local timezone (host writes are local). */

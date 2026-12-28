@@ -700,6 +700,95 @@ test('M12 sink gate reads the payload, never the snapshot (host-shape regression
 
 // ---------- M12.1 collector-on plugin gate (seam S15: remote.pluginInventory) ----------
 
+// ---------- M13 纪要写入运维提示（2026-12-23 内网报障：面板要能回答「为什么记忆空间没东西」）----------
+
+const TRIGGER_SKIP_ZH = '最近一次跳过：本轮未触发专家流程（累计 {n} 次）'
+
+test('M13 wiki hint: renders the last outcome from the payload with {n} interpolated', async (t) => {
+  const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
+  const inv = fakeInventory({ entries: MNEMON_READY })
+  const panel = await readyPanel(t, {
+    form: fake.form,
+    remote: inv.remote,
+    translate: (key) => (key === 'ops.wiki.skipped-no-trigger' ? TRIGGER_SKIP_ZH : key),
+    payload: {
+      ...basePayload(),
+      wikiSink: 'mnemon',
+      wikiOps: {
+        scope: 'skill-load', sink: 'mnemon', target: 'experts-wiki',
+        lastOutcome: 'skipped-no-trigger', lastOutcomeAt: 1766000000000,
+        counts: { 'skipped-no-trigger': 3, written: 1 }, sessionsTouched: 2,
+      },
+    },
+  })
+  const texts = collectTexts(panel.tree).join('\n')
+  assert.ok(texts.includes('ops.wikiLabel'), `缺少提示行前缀：${texts.slice(0, 200)}`)
+  assert.ok(texts.includes('累计 3 次'), `计数未注入：${texts}`)
+  assert.equal(fake.sets.length, 0, '运维提示只读，不得触发任何配置写入')
+})
+
+test('M13 wiki hint: a written outcome and a failed outcome each get their own line', async (t) => {
+  const inv = fakeInventory({ entries: MNEMON_READY })
+  const stats = (lastOutcome, counts) => ({
+    scope: 'skill-load', sink: 'mnemon', target: 'experts-wiki',
+    lastOutcome, lastOutcomeAt: 1766000000000, counts, sessionsTouched: 1,
+  })
+  const written = await readyPanel(t, {
+    remote: inv.remote,
+    payload: { ...basePayload(), wikiSink: 'mnemon', wikiOps: stats('written', { written: 2 }) },
+  })
+  assert.ok(collectTexts(written.tree).join('\n').includes('ops.wiki.written'))
+  const failed = await readyPanel(t, {
+    remote: inv.remote,
+    payload: { ...basePayload(), wikiSink: 'mnemon', wikiOps: stats('failed', { failed: 1 }) },
+  })
+  const failedTexts = collectTexts(failed.tree).join('\n')
+  assert.ok(failedTexts.includes('ops.wiki.failed'), '失败口径必须指向 README P4')
+  assert.ok(!failedTexts.includes('ops.wiki.written'))
+})
+
+test('M13 wiki hint: absent wikiOps renders no line, empty stats read as 尚无写入尝试 not failure', async (t) => {
+  const inv = fakeInventory({ entries: MNEMON_READY })
+  // 老服务端/未接线：面板不知道，就不许编一句「尚未写入」冒充知情（红线 2 的诚实降级）。
+  const absent = await readyPanel(t, { remote: inv.remote, payload: { ...basePayload(), wikiSink: 'mnemon' } })
+  const absentTexts = collectTexts(absent.tree).join('\n')
+  assert.ok(!absentTexts.includes('ops.wikiLabel'), '无 wikiOps 时整行缺席')
+  assert.ok(absentTexts.includes('panel.expertCount') || absentTexts.includes('team.view'), '团队列表本身照常渲染')
+  const empty = await readyPanel(t, {
+    remote: inv.remote,
+    payload: { ...basePayload(), wikiSink: 'mnemon', wikiOps: { scope: 'skill-load', sink: 'mnemon', target: 'experts-wiki', lastOutcome: null, lastOutcomeAt: null, counts: {}, sessionsTouched: 0 } },
+  })
+  const emptyTexts = collectTexts(empty.tree).join('\n')
+  assert.ok(emptyTexts.includes('ops.wikiLabel'), '有 stats 就要出提示行')
+  assert.ok(emptyTexts.includes('ops.wiki.none'))
+  assert.ok(!emptyTexts.includes('ops.wiki.failed'), '零尝试不得渲染成失败')
+})
+
+test('M13 wiki hint: unknown outcome degrades to the raw value instead of dropping the line', async (t) => {
+  const inv = fakeInventory({ entries: MNEMON_READY })
+  const panel = await readyPanel(t, {
+    remote: inv.remote,
+    // 真实宿主按字典取值，兜底文案自带 {outcome} 占位；identity translate 会把占位吞掉，
+    // 所以这里按宿主形态给一条真文案，验「未知口径原样可见」而不是被抹成空串。
+    translate: (key) => (key === 'ops.wiki.other' ? '最近一次：{outcome}' : key),
+    payload: {
+      ...basePayload(), wikiSink: 'mnemon',
+      wikiOps: { scope: 'file', sink: 'file', target: '/x/wiki.md', lastOutcome: 'skipped-brand-new', lastOutcomeAt: 1, counts: { 'skipped-brand-new': 1 } },
+    },
+  })
+  const texts = collectTexts(panel.tree).join('\n')
+  assert.ok(texts.includes('ops.wikiLabel'), '兜底也要保留提示行前缀')
+  assert.ok(texts.includes('skipped-brand-new'), `兜底要带原始口径值：${texts}`)
+})
+
+test('M13 wiki hint: zh and en dictionaries stay in lockstep for the new keys', () => {
+  const source = readFileSync(MODULE_PATH, 'utf8')
+  for (const key of ['ops.wikiLabel', 'ops.wiki.none', 'ops.wiki.written', 'ops.wiki.failed', 'ops.wiki.rejected-redaction', 'ops.wiki.skipped-no-model', 'ops.wiki.skipped-no-trigger', 'ops.wiki.skipped-turn-not-completed', 'ops.wiki.other']) {
+    const hits = source.match(new RegExp(`'${key.replace(/\./g, '\\.')}':`, 'g')) ?? []
+    assert.equal(hits.length, 2, `${key} 必须 zh/en 各一份，实测 ${hits.length}`)
+  }
+})
+
 test('M12.1 gate: path-installed dsh-mnemon counts as installed', async (t) => {
   const fake = fakeForm({ value: { ...BASE_VALUE, collectorEnabled: false } })
   const inv = fakeInventory({ entries: [{ entryId: 'p', moduleName: '/Users/dev/repos/dsh-mnemon', enabled: true }] })

@@ -151,6 +151,88 @@ test('payload echoes the effective wikiSink so the panel gate reads truth', asyn
   assert.equal(payload.wikiSink, 'mnemon')
 })
 
+// ---------- M13 wikiOps（2026-12-23 内网报障：面板要能回答「为什么记忆空间没东西」）----------
+
+function fakeLogger() {
+  const lines = []
+  return {
+    lines,
+    warn: (message) => lines.push(String(message)),
+    info: (message) => lines.push(String(message)),
+    error: (message) => lines.push(String(message)),
+  }
+}
+
+test('payload carries the whitelisted wikiOps keys from the stats callback', async (t) => {
+  const root = await tempDir()
+  t.after(() => cleanup(root))
+  const { hostCtx, routes } = fakeWebServer()
+  registerTeamsRoute(hostCtx, {
+    resolved: testConfig({ wikiSink: 'mnemon', wikiMemoryStore: 'experts-wiki' }),
+    discover: async () => [],
+    wikiStats: () => ({
+      scope: 'skill-load',
+      sink: 'mnemon',
+      target: 'experts-wiki',
+      lastOutcome: 'skipped-no-trigger',
+      lastOutcomeAt: 1766000000000,
+      counts: { 'skipped-no-trigger': 3, written: 1 },
+      sessionsTouched: 2,
+      internalLeak: 'must not travel',
+    }),
+  })
+  const payload = await bodyOf(await routes[0].resource(request({ method: 'GET' })))
+  assert.deepEqual(payload.wikiOps, {
+    scope: 'skill-load',
+    sink: 'mnemon',
+    target: 'experts-wiki',
+    lastOutcome: 'skipped-no-trigger',
+    lastOutcomeAt: 1766000000000,
+    counts: { 'skipped-no-trigger': 3, written: 1 },
+    sessionsTouched: 2,
+  })
+  assert.ok(!JSON.stringify(payload).includes('must not travel'), 'stats 白名单外的字段不得进载荷')
+})
+
+test('payload keeps no wikiOps key when the route is wired without a stats callback', async (t) => {
+  const root = await tempDir()
+  t.after(() => cleanup(root))
+  const { hostCtx, routes } = fakeWebServer()
+  registerTeamsRoute(hostCtx, { resolved: testConfig({ wikiSink: 'file' }), discover: async () => [] })
+  const payload = await bodyOf(await routes[0].resource(request({ method: 'GET' })))
+  assert.equal('wikiOps' in payload, false, '未接线时不得凭空造一个提示对象')
+})
+
+test('a throwing stats callback drops only the hint; teams still serve and the reason is logged', async (t) => {
+  const root = await tempDir()
+  t.after(() => cleanup(root))
+  const { hostCtx, routes } = fakeWebServer()
+  const logger = fakeLogger()
+  registerTeamsRoute(hostCtx, {
+    resolved: testConfig(),
+    discover: async () => [],
+    logger,
+    wikiStats: () => {
+      throw new Error('tracker exploded')
+    },
+  })
+  const response = await routes[0].resource(request({ method: 'GET' }))
+  assert.ok(response.ok, '运维提示不得把路由打成错误响应')
+  const payload = await bodyOf(response)
+  assert.ok(Array.isArray(payload.teams))
+  assert.equal(payload.wikiOps, undefined)
+  assert.ok(logger.lines.join('\n').includes('tracker exploded'), `失败原因必须落日志：${logger.lines.join('\n')}`)
+})
+
+test('registerTeamsRoute rejects a non-function wikiStats at registration (红线 2)', () => {
+  const { hostCtx, routes } = fakeWebServer()
+  assert.throws(
+    () => registerTeamsRoute(hostCtx, { resolved: testConfig(), discover: async () => [], wikiStats: 'nope' }),
+    (error) => error.code === 'INVALID_CONFIG' && error.message.includes('wikiStats'),
+  )
+  assert.equal(routes.length, 0, '契约违规不得留下半截注册')
+})
+
 test('GET omits optional detail keys the manifest did not declare', async (t) => {
   const root = await tempDir()
   t.after(() => cleanup(root))

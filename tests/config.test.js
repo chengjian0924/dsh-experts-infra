@@ -14,8 +14,23 @@ describe('resolveConfig', () => {
     assert.equal(resolved.wikiEnabled, true)
     assert.equal(resolved.wikiPath, 'wiki.md')
     assert.equal(resolved.wikiModel, 'follow')
-    assert.equal(resolved.wikiTriggerScope, 'expert-label')
+    assert.equal(resolved.wikiTriggerScope, 'skill-load')
     assert.equal(resolved.wikiReadEnabled, true)
+  })
+
+  // 2026-12-23 内网报障「简单问题不走流程 → 记忆空间从不写入」的定版：
+  // 默认档改为 skill-load（本轮装载过团队技能即算专家交互），
+  // expert-label 保留为严格档，行为与旧默认逐字一致。
+  it('wikiTriggerScope accepts both gates and rejects anything else', () => {
+    assert.equal(resolveConfig({ wikiTriggerScope: 'skill-load' }).wikiTriggerScope, 'skill-load')
+    assert.equal(resolveConfig({ wikiTriggerScope: 'expert-label' }).wikiTriggerScope, 'expert-label')
+    for (const bad of ['always', '', 'SKILL-LOAD', null, 1]) {
+      assert.throws(
+        () => resolveConfig({ wikiTriggerScope: bad }),
+        (e) => e.code === 'INVALID_CONFIG' && e.message.includes('wikiTriggerScope'),
+        `wikiTriggerScope=${String(bad)} 必须 fail loud`,
+      )
+    }
   })
 
   it('wikiReadEnabled rejects wrong types and null', () => {

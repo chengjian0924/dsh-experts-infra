@@ -8,10 +8,18 @@ import {
   chunkContent,
   receiptInsightId,
   utf8ByteLength,
+  mnemonBinCandidates,
+  mnemonNpmLauncher,
+  resolveMnemonBin,
   MNEMON_MAX_CONTENT_BYTES,
 } from '../src/memory.js'
 
 const RECEIPT = JSON.stringify({ action: 'added', id: 'ins-1', importance: 3, category: 'context' })
+
+/** 桩：跳过真实文件系统发现，让 appender 用例与机器上装没装 mnemon 无关。 */
+function stubResolve(command = 'mnemon') {
+  return () => ({ command, argsPrefix: [], env: undefined, resolvedPath: command, launcher: false })
+}
 
 function fakeSpawnFactory(scripts) {
   const calls = []
@@ -84,7 +92,7 @@ describe('parseRememberReceipt', () => {
 describe('createMnemonAppender', () => {
   it('spawns the configured bin, resolves with the receipt, keeps FIFO order', async () => {
     const fake = fakeSpawnFactory([{ stdout: RECEIPT }, { stdout: JSON.stringify({ action: 'skipped' }) }])
-    const appender = createMnemonAppender({ bin: 'mnemon', store: 'default', timeoutMs: 5000, spawnImpl: fake.spawnImpl })
+    const appender = createMnemonAppender({ bin: 'mnemon', store: 'default', timeoutMs: 5000, spawnImpl: fake.spawnImpl, resolveBinImpl: stubResolve() })
     const results = await Promise.all([appender.append('甲'), appender.append('乙')])
     assert.equal(results[0].id, 'ins-1')
     assert.equal(results[1].action, 'skipped')
@@ -97,7 +105,7 @@ describe('createMnemonAppender', () => {
 
   it('non-zero exit fails loud with exit code and stderr in the message', async () => {
     const fake = fakeSpawnFactory([{ exit: 1, stderr: 'boom: store locked' }])
-    const appender = createMnemonAppender({ store: 'default', spawnImpl: fake.spawnImpl })
+    const appender = createMnemonAppender({ store: 'default', spawnImpl: fake.spawnImpl, resolveBinImpl: stubResolve() })
     await assert.rejects(
       appender.append('x'),
       (e) => e.code === 'MNEMON_WRITE_FAILED' && e.message.includes('exit 1') && e.message.includes('store locked'),
@@ -106,11 +114,33 @@ describe('createMnemonAppender', () => {
 
   it('spawn ENOENT fails loud naming bin and store', async () => {
     const fake = fakeSpawnFactory([{ spawnError: 'spawn /nope/mnemon ENOENT' }])
-    const appender = createMnemonAppender({ bin: '/nope/mnemon', store: 'default', spawnImpl: fake.spawnImpl })
+    const appender = createMnemonAppender({ store: 'default', spawnImpl: fake.spawnImpl, resolveBinImpl: stubResolve('/nope/mnemon') })
     await assert.rejects(
       appender.append('x'),
       (e) => e.code === 'MNEMON_WRITE_FAILED' && e.message.includes('/nope/mnemon') && e.message.includes('default'),
     )
+  })
+
+  // 内网实况（2026-12-22 报障）：GUI 宿主进程的 PATH 里没有 mnemon。缺 CLI 必须在
+  // spawn 之前就用可定位的错误说清「试了哪些路径、拧哪个旋钮」。
+  it('an unlocatable CLI fails loud with the candidate list and never spawns', async () => {
+    const fake = fakeSpawnFactory([{ stdout: RECEIPT }])
+    const appender = createMnemonAppender({
+      bin: 'mnemon',
+      store: 'experts-wiki',
+      spawnImpl: fake.spawnImpl,
+      env: { PATH: '/usr/bin' },
+      resolveBinImpl: (options) => resolveMnemonBin({ ...options, platform: 'linux', home: '/home/u', isExecutable: () => false }),
+    })
+    await assert.rejects(
+      appender.append('x'),
+      (e) =>
+        e.code === 'MNEMON_CLI_NOT_FOUND' &&
+        e.message.includes('/usr/bin/mnemon') &&
+        e.message.includes('/home/u/.local/bin/mnemon') &&
+        e.message.includes('wikiMemoryBin'),
+    )
+    assert.equal(fake.calls.length, 0, '定位失败不得先 spawn')
   })
 
   it('timeout kills the child and fails loud', async () => {
@@ -121,20 +151,20 @@ describe('createMnemonAppender', () => {
       child.kill = () => child.emit('close', null)
       return child
     }
-    const appender = createMnemonAppender({ store: 'default', timeoutMs: 20, spawnImpl })
+    const appender = createMnemonAppender({ store: 'default', timeoutMs: 20, spawnImpl, resolveBinImpl: stubResolve() })
     await assert.rejects(appender.append('x'), (e) => e.code === 'MNEMON_WRITE_FAILED' && e.message.includes('timed out'))
   })
 
   it('exit 0 with non-JSON stdout fails loud instead of passing silently', async () => {
     const fake = fakeSpawnFactory([{ stdout: 'warning: not a receipt\n' }])
-    const appender = createMnemonAppender({ store: 'default', spawnImpl: fake.spawnImpl })
+    const appender = createMnemonAppender({ store: 'default', spawnImpl: fake.spawnImpl, resolveBinImpl: stubResolve() })
     await assert.rejects(appender.append('x'), (e) => e.code === 'MNEMON_WRITE_FAILED' && e.message.includes('non-JSON'))
   })
 
   it('chunks an over-cap summary, keeps every piece under the byte cap, tags continuations', async () => {
     const receipt = (id) => JSON.stringify({ action: 'added', id })
     const fake = fakeSpawnFactory([{ stdout: receipt('ins-1') }, { stdout: receipt('ins-2') }, { stdout: receipt('ins-3') }])
-    const appender = createMnemonAppender({ store: 'default', spawnImpl: fake.spawnImpl })
+    const appender = createMnemonAppender({ store: 'default', spawnImpl: fake.spawnImpl, resolveBinImpl: stubResolve() })
     const content = Array.from({ length: 300 }, (_, i) => `小节 ${i}：这是一段用来撑破上限的中文纪要文本。`).join('\n') + '\n'
     assert.ok(utf8ByteLength(content) > MNEMON_MAX_CONTENT_BYTES, '构造用例本身必须超限')
     const out = await appender.append(content)
@@ -152,12 +182,99 @@ describe('createMnemonAppender', () => {
 
   it('safety valve: an absurd summary fails loud before any spawn', async () => {
     const fake = fakeSpawnFactory([{ stdout: RECEIPT }])
-    const appender = createMnemonAppender({ store: 'default', spawnImpl: fake.spawnImpl })
+    const appender = createMnemonAppender({ store: 'default', spawnImpl: fake.spawnImpl, resolveBinImpl: stubResolve() })
     await assert.rejects(
       appender.append('字'.repeat(30000)), // 90000 字节 → 12 片，超 8 片安全阀
       (e) => e.code === 'MNEMON_CONTENT_OVERFLOW' && e.message.includes('safety valve'),
     )
     assert.equal(fake.calls.length, 0)
+  })
+})
+
+describe('mnemonBinCandidates', () => {
+  const env = { PATH: ['/a/bin', '/b/bin'].join(':') }
+
+  it('an explicit path is used verbatim and nothing else is tried', () => {
+    assert.deepEqual(mnemonBinCandidates({ bin: '/srv/tools/mnemon', env, home: '/h' }), ['/srv/tools/mnemon'])
+  })
+
+  it('order = MNEMON_CLI_PATH → PATH → ~/.local/bin → common dirs', () => {
+    const list = mnemonBinCandidates({ bin: 'mnemon', env: { ...env, MNEMON_CLI_PATH: '/opt/mnemon' }, home: '/h', platform: 'darwin' })
+    assert.equal(list[0], '/opt/mnemon')
+    assert.deepEqual(list.slice(1, 3), ['/a/bin/mnemon', '/b/bin/mnemon'])
+    assert.equal(list[3], '/h/.local/bin/mnemon')
+    assert.deepEqual(list.slice(4), ['/opt/homebrew/bin/mnemon', '/usr/local/bin/mnemon', '/usr/bin/mnemon'])
+  })
+
+  it('a custom bin name is carried through the whole order', () => {
+    const list = mnemonBinCandidates({ bin: 'mnemon-0.2.15', env, home: '/h', platform: 'linux' })
+    assert.deepEqual(list, ['/a/bin/mnemon-0.2.15', '/b/bin/mnemon-0.2.15', '/h/.local/bin/mnemon-0.2.15', '/opt/homebrew/bin/mnemon-0.2.15', '/usr/local/bin/mnemon-0.2.15', '/usr/bin/mnemon-0.2.15'])
+  })
+
+  it('win32 skips the unix dirs and probes .exe first', () => {
+    const list = mnemonBinCandidates({ bin: 'mnemon', env: { Path: 'C:\\tools' }, home: 'C:\\Users\\u', platform: 'win32' })
+    assert.ok(list.some((p) => p.endsWith('mnemon.exe')))
+    assert.ok(!list.some((p) => p.includes('/opt/homebrew')))
+  })
+})
+
+describe('resolveMnemonBin', () => {
+  it('takes the first executable candidate and spawns it directly', () => {
+    const hit = resolveMnemonBin({
+      bin: 'mnemon',
+      env: { PATH: '/a/bin' },
+      home: '/h',
+      platform: 'linux',
+      isExecutable: (p) => p === '/a/bin/mnemon',
+    })
+    assert.deepEqual(hit, { command: '/a/bin/mnemon', argsPrefix: [], env: undefined, resolvedPath: '/a/bin/mnemon', launcher: false })
+  })
+
+  it('runs a JS launcher through execPath with ELECTRON_RUN_AS_NODE pinned (host parity)', () => {
+    const launcher = '/usr/local/lib/node_modules/@mnemon-dev/mnemon/bin/mnemon.js'
+    const hit = resolveMnemonBin({
+      bin: launcher,
+      env: { PATH: '/a/bin', ELECTRON_RUN_AS_NODE: 'stale' },
+      execPath: '/opt/dsh/deepseek',
+      isExecutable: () => true,
+    })
+    assert.equal(hit.command, '/opt/dsh/deepseek')
+    assert.deepEqual(hit.argsPrefix, [launcher])
+    assert.equal(hit.env.ELECTRON_RUN_AS_NODE, '1')
+    assert.equal(hit.launcher, true)
+  })
+
+  it('a configured path that is not executable fails loud, and says it was configured', () => {
+    assert.throws(
+      () => resolveMnemonBin({ bin: '/srv/mnemon', env: {}, isExecutable: () => false }),
+      (e) => e.code === 'MNEMON_CLI_NOT_FOUND' && e.message.includes('/srv/mnemon') && e.message.includes('DSH_EXPERTS_WIKI_MEMORY_BIN'),
+    )
+  })
+
+  // 内网实况（2026-12-22）：PATH 里的 mnemon 是指向 bin/mnemon.js 的软链，shebang
+  // `#!/usr/bin/env node`。按文件名扩展名判不出来（入口没有 .js 后缀），必须 realpath
+  // 后认包——否则 spawn 出去报 exit 127 `env: node: No such file or directory`。
+  it('a symlinked npm entry (no .js extension) is run through execPath, not via PATH node', () => {
+    const real = '/opt/homebrew/lib/node_modules/@mnemon-dev/mnemon/bin/mnemon.js'
+    const hit = resolveMnemonBin({
+      bin: '/opt/homebrew/bin/mnemon',
+      env: { PATH: '/usr/bin' },
+      execPath: '/Applications/DSH.app/Contents/MacOS/DSH',
+      isExecutable: () => true,
+      realpathImpl: () => real,
+      manifest: () => ({ name: '@mnemon-dev/mnemon', bin: { mnemon: 'bin/mnemon.js' } }),
+    })
+    assert.equal(hit.command, '/Applications/DSH.app/Contents/MacOS/DSH')
+    assert.deepEqual(hit.argsPrefix, [real])
+    assert.equal(hit.npmLauncher, true)
+    assert.equal(hit.env.ELECTRON_RUN_AS_NODE, '1')
+  })
+
+  it('rejects a bin/mnemon.js that does not belong to the mnemon npm package', () => {
+    const lookalike = '/srv/other-pkg/bin/mnemon.js'
+    assert.equal(mnemonNpmLauncher(lookalike, { realpathImpl: () => lookalike, manifest: () => ({ name: 'other' }) }), null)
+    assert.equal(mnemonNpmLauncher(lookalike, { realpathImpl: () => lookalike, manifest: () => undefined }), null)
+    assert.equal(mnemonNpmLauncher('/usr/bin/mnemon', { realpathImpl: () => '/usr/bin/mnemon', manifest: () => ({}) }), null)
   })
 })
 

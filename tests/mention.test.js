@@ -15,6 +15,7 @@ import {
   matchQualified,
   renderMentionInstruction,
   renderMentionedSkill,
+  renderNearMissInstruction,
   toLexiconAliases,
 } from '../src/mention.js'
 
@@ -124,6 +125,41 @@ describe('detectMentions', () => {
     assert.equal(hits[0].text, '数字银行管理部总经理')
   })
 
+  it('exact 边界拒绝的候选进 rejectedOut，供注入侧确认（不静默吞掉）', () => {
+    const rejected = []
+    const hits = detectMentions('@数字银行管理部总经理助手 是谁', lex, { matchMode: 'exact', rejectedOut: rejected })
+    assert.deepEqual(hits, [])
+    assert.equal(rejected.length, 1)
+    assert.equal(rejected[0].text, '数字银行管理部总经理')
+    assert.equal(rejected[0].tail, '助手 是谁')
+    assert.ok(Array.isArray(rejected[0].matches))
+    // prefix 模式本来就会命中，不该再产生 near-miss
+    const none = []
+    detectMentions('@数字银行管理部总经理助手 是谁', lex, { matchMode: 'prefix', rejectedOut: none })
+    assert.deepEqual(none, [])
+    // 空格分隔是真命中，也不进 rejectedOut
+    const spaced = []
+    assert.equal(detectMentions('@数字银行管理部总经理 是谁', lex, { matchMode: 'exact', rejectedOut: spaced }).length, 1)
+    assert.deepEqual(spaced, [])
+  })
+
+  it('detectMentions 的默认 matchMode 与出厂配置同为 exact（两处不得再分叉）', () => {
+    assert.deepEqual(detectMentions('@数字银行管理部总经理助手 是谁', lex), [])
+    assert.equal(detectMentions('@数字银行管理部总经理 是谁', lex).length, 1)
+  })
+
+  it('renderNearMissInstruction 只要求确认，不装载也不猜', () => {
+    const rejected = []
+    detectMentions('@数字银行管理部总经理助手 是谁', lex, { matchMode: 'exact', rejectedOut: rejected })
+    const text = renderNearMissInstruction(rejected)
+    assert.match(text, /最接近的是 @数字银行管理部总经理/)
+    assert.match(text, /确认/)
+    assert.match(text, /不要装载任何专家团或专家正文/)
+    assert.ok(!text.includes('请立即加载'))
+    assert.equal(renderNearMissInstruction([]), null)
+    assert.equal(renderNearMissInstruction(undefined), null)
+  })
+
   it('requireMentionLineStart restricts to line-initial @', () => {
     const lex2 = buildLexicon([{ skillName: 'experts-a', team: 'a', experts: [{ id: 'analyst', cardTitle: '分析师' }] }])
     assert.equal(detectMentions('请 @分析师 看下', lex2, { requireMentionLineStart: true }).length, 0)
@@ -185,6 +221,31 @@ describe('createMentionInjector (pre-step wiring)', () => {
       },
     }
   }
+
+  it('注入侧：exact 连写不装载团队正文，只提示确认（agent-inject 仍一条）', async () => {
+    const pack = services({
+      extra: {
+        resolved: {
+          mentionEnabled: true,
+          mentionMatchMode: 'exact',
+          mentionExtraTerms: [],
+          mentionAliases: { 数字银行管理部专家: 'njcb-digital-banking' },
+        },
+      },
+    })
+    const injector = createMentionInjector(pack.services)
+    const payload = { messages: [userMessage('@数字银行管理部专家团帮我看这份材料', 'm1')], turn: 1, agent: { id: 'a1' } }
+    const decision = await injector(payload, () => nextEnter(payload))
+    assert.equal(decision.kind, 'enter')
+    assert.equal(decision.messages.length, 2)
+    const injected = decision.messages[1]
+    assert.equal(injected.content.length, 1) // 只有一条确认提示，没有任何技能正文
+    const text = injected.content[0].text
+    assert.match(text, /最接近的是 @数字银行管理部专家/)
+    assert.ok(!text.includes('等价于用户直接调用'))
+    const again = await injector(payload, () => nextEnter(payload))
+    assert.equal(again.messages.length, 1) // 同一轮不重复提示
+  })
 
   it('injects one instruction message plus the skill body after next() enters', async () => {
     const { services: svcs } = services()

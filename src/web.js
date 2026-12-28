@@ -67,23 +67,58 @@ const JSON_HEADERS = {
 }
 
 /**
+ * M3 ops hint (2026-12-23): the panel line that answers "why is nothing being
+ * written to the memory space". `wikiStats` is the wiki tracker's stats()
+ * callback; a throwing callback only logs and omits the key — the teams
+ * payload must stay servable, and the hint is never a gate.
+ */
+function withWikiOps(payload, wikiStats, logger) {
+  if (wikiStats === undefined) return payload
+  let stats
+  try {
+    stats = wikiStats()
+  } catch (error) {
+    logger?.warn?.(`dsh-experts: teams payload omits wikiOps, stats() threw: ${String(error)}`)
+    return payload
+  }
+  if (stats === undefined || stats === null || typeof stats !== 'object') return payload
+  return {
+    ...payload,
+    wikiOps: {
+      scope: stats.scope,
+      sink: stats.sink,
+      target: stats.target,
+      lastOutcome: stats.lastOutcome ?? null,
+      lastOutcomeAt: stats.lastOutcomeAt ?? null,
+      counts: stats.counts ?? {},
+      sessionsTouched: stats.sessionsTouched ?? 0,
+    },
+  }
+}
+
+/**
  * Register the read-only teams API route on an acquired webServer.
  *
  * @param {{webServer: {register(route: object): () => void}}} hostCtx context
  *   that already resolved the webServer service (from ctx.inject).
- * @param {{resolved: object, discover?: (options: object) => Promise<object>, logger?: object}} options
+ * @param {{resolved: object, discover?: (options: object) => Promise<object>, logger?: object, wikiStats?: () => object}} options
  *   `discover` defaults to full-root discovery; tests inject a narrower one.
+ *   `wikiStats` (M3 ops hint) appends `wikiOps` to the payload when given.
  * @returns {() => void} disposer removing the route.
  * @throws INVALID_CONFIG when arguments do not match the contract (红线 2).
  */
-export function registerTeamsRoute(hostCtx, { resolved, discover, logger } = {}) {
+export function registerTeamsRoute(hostCtx, { resolved, discover, logger, wikiStats } = {}) {
+  // Contract check at registration time (红线 2), not per request.
+  if (wikiStats !== undefined && typeof wikiStats !== 'function') {
+    throw pluginError('dsh-experts: registerTeamsRoute options.wikiStats must be a function', 'INVALID_CONFIG')
+  }
   return registerApiRoute(hostCtx, {
     functionName: 'registerTeamsRoute',
     path: TEAMS_ROUTE_PATH,
     resolved,
     discover,
     logger,
-    serialize: serializeTeams,
+    serialize: (res, candidates, complete) => withWikiOps(serializeTeams(res, candidates, complete), wikiStats, logger),
   })
 }
 
@@ -207,6 +242,9 @@ function serializeTeams(resolved, candidates, complete) {
   const teams = []
   for (const candidate of candidates) {
     const metadata = candidate?.metadata
+    // 2026-12-26: internal parts (coordinator-/specialist-/collector-) are prompt
+    // bodies the flow loads by name — not panel rows, not mention terms.
+    if (metadata?.internal === true) continue
     if (
       metadata?.team === undefined
       || !Array.isArray(metadata.expertRoster)
@@ -291,6 +329,9 @@ function serializeMentionMenu(resolved, candidates, complete) {
   const pairs = []
   for (const candidate of candidates) {
     const metadata = candidate?.metadata
+    // 2026-12-26: internal parts (coordinator-/specialist-/collector-) are prompt
+    // bodies the flow loads by name — not panel rows, not mention terms.
+    if (metadata?.internal === true) continue
     if (
       typeof metadata?.team !== 'string'
       || metadata.team === ''

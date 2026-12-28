@@ -15,12 +15,14 @@ export const ERROR_CODES = Object.freeze([
   'INVALID_TEAM', // team manifest (team.json) failed validation
   'CARD_READ_FAILED', // an expert card referenced by the manifest is unreadable
   'TEMPLATE_MISSING', // the workflow named by a team has no template file
+  'TEAM_NOT_FOUND', // a mention or load asked for a team name that discovery does not know
   'TEAM_READ_FAILED', // team directory, team.json, or TEAM.md could not be read
   'DISCOVERY_FAILED', // scanning a team root or rendering a template failed
   'MODEL_UNAVAILABLE', // an injected model provider is required but missing
   'WIKI_FAILED', // an M3 summary request or its stream contract failed (never surfaces to the user turn)
   'MNEMON_WRITE_FAILED', // an M3 mnemon-sink CLI write failed (never surfaces to the user turn)
   'MNEMON_CONTENT_OVERFLOW', // mnemon content exceeds the CLI byte cap even after chunking (safety valve)
+  'MNEMON_CLI_NOT_FOUND', // no executable mnemon CLI could be located for the mnemon sink (see README P4)
 ])
 
 export function pluginError(message, code, details = {}) {

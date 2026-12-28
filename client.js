@@ -143,6 +143,15 @@ window.__ModuleLoader__.load({
       'ops.collector': '知识库缓存采集（experts-kb）',
       'ops.collectorOn': '开启后：专家调用结束由负责人惰性派遣 collector 子会话，把知识库摘要缓存进 experts-kb 空间，后续调用先读缓存；关闭则一切直查源知识库。三个空间（experts-kb / experts-wiki / experts-kb-state）由模型首用自动创建，无需手动预建；新建当轮只建不采，下一条消息起开始缓存',
       'ops.collectorNeedsSink': '需 wikiSink=mnemon（缓存写入依赖记忆空间）后才可开启',
+      'ops.wikiLabel': '纪要写入：',
+      'ops.wiki.none': '本会话尚无写入尝试（未出现专家轮次，或 wikiEnabled=false）',
+      'ops.wiki.written': '最近一次已写入',
+      'ops.wiki.failed': '最近一次写入失败（记忆空间或 mnemon CLI 不可用，见 README P4）',
+      'ops.wiki.rejected-redaction': '最近一次被脱敏规则拦下（未入库）',
+      'ops.wiki.skipped-no-model': '最近一次跳过：无可用模型选择',
+      'ops.wiki.skipped-no-trigger': '最近一次跳过：本轮未触发专家流程（累计 {n} 次）',
+      'ops.wiki.skipped-turn-not-completed': '最近一次跳过：本轮未完成（中止或超时）',
+      'ops.wiki.other': '最近一次：{outcome}',
       'ops.gateTitle': '需要 dsh-mnemon 插件',
       'ops.gateMissing': '知识库缓存采集要把摘要写入 dsh-mnemon 的记忆空间，但当前环境未安装 dsh-mnemon 插件。请先在「插件管理」安装 dsh-mnemon，再开启本开关；本次未写入任何配置。',
       'ops.gateDisabled': 'dsh-mnemon 插件已安装，但在当前环境中未启用。请先在「插件管理」启用 dsh-mnemon，再开启本开关；本次未写入任何配置。',
@@ -252,6 +261,15 @@ window.__ModuleLoader__.load({
       'ops.collector': 'KB cache collector (experts-kb)',
       'ops.collectorOn': 'When on: after an expert call the director lazily dispatches a collector sub-session that caches knowledge-base summaries into the experts-kb space; later calls read the cache first. When off, every query goes to the source library. The three spaces (experts-kb / experts-wiki / experts-kb-state) are auto-created by the model on first use — no manual provisioning; the first-use turn only provisions, caching starts on the next message',
       'ops.collectorNeedsSink': 'Requires wikiSink=mnemon (the cache writes through the memory-space sink)',
+      'ops.wikiLabel': 'Digest writes: ',
+      'ops.wiki.none': 'no write attempt in this session (no expert turn, or wikiEnabled=false)',
+      'ops.wiki.written': 'last attempt written',
+      'ops.wiki.failed': 'last write failed (memory space or mnemon CLI unavailable — see README P4)',
+      'ops.wiki.rejected-redaction': 'last summary blocked by redaction rules (not stored)',
+      'ops.wiki.skipped-no-model': 'last attempt skipped: no model selection available',
+      'ops.wiki.skipped-no-trigger': 'last attempt skipped: no expert trigger this turn ({n} so far)',
+      'ops.wiki.skipped-turn-not-completed': 'last attempt skipped: turn did not complete (aborted or timed out)',
+      'ops.wiki.other': 'last attempt: {outcome}',
       'ops.gateTitle': 'dsh-mnemon plugin required',
       'ops.gateMissing': 'The KB collector caches summaries into the dsh-mnemon memory spaces, but the dsh-mnemon plugin is not installed here. Install dsh-mnemon in the Plugin Manager first, then turn this switch on — no configuration was written.',
       'ops.gateDisabled': 'The dsh-mnemon plugin is installed but not enabled in this environment. Enable dsh-mnemon in the Plugin Manager first, then turn this switch on — no configuration was written.',
@@ -873,9 +891,38 @@ window.__ModuleLoader__.load({
           title: sinkReady ? t('ops.collectorOn') : t('ops.collectorNeedsSink'),
           disabled: busy === true || !sinkReady || probing === true,
         }),
-        h('span', { style: { ...MUTED, fontSize: 12 } },
-          sinkReady ? t('ops.collectorOn') : t('ops.collectorNeedsSink')),
-      )
+      h('span', { style: { ...MUTED, fontSize: 12 } },
+        sinkReady ? t('ops.collectorOn') : t('ops.collectorNeedsSink')),
+    )
+  }
+
+    /** M3 ops hint (2026-12-23): the last wiki write outcome plus per-outcome
+     *  counters, served as `wikiOps` by src/web.js. It answers the internal-network
+     *  question「为什么记忆空间里没有东西」at a glance — a hint only: it never
+     *  gates anything and an absent key renders nothing. */
+    const WIKI_OUTCOME_KEYS = {
+      written: 'ops.wiki.written',
+      failed: 'ops.wiki.failed',
+      'rejected-redaction': 'ops.wiki.rejected-redaction',
+      'skipped-no-model': 'ops.wiki.skipped-no-model',
+      'skipped-no-trigger': 'ops.wiki.skipped-no-trigger',
+      'skipped-turn-not-completed': 'ops.wiki.skipped-turn-not-completed',
+    }
+
+    function WikiOpsLine({ wikiOps }) {
+      if (wikiOps === undefined || wikiOps === null || typeof wikiOps !== 'object') return null
+      const counts = wikiOps.counts && typeof wikiOps.counts === 'object' ? wikiOps.counts : {}
+      const outcome = typeof wikiOps.lastOutcome === 'string' ? wikiOps.lastOutcome : ''
+      const attempts = Object.keys(WIKI_OUTCOME_KEYS).reduce((sum, key) => sum + (Number(counts[key]) || 0), 0)
+      const style = { ...MUTED, fontSize: 12, margin: '0 2px 8px' }
+      if (attempts === 0 && outcome === '') {
+        return h('p', { style }, `${t('ops.wikiLabel')}${t('ops.wiki.none')}`)
+      }
+      const text = tfmt(WIKI_OUTCOME_KEYS[outcome] ?? 'ops.wiki.other', {
+        n: String(Number(counts['skipped-no-trigger']) || 0),
+        outcome: outcome || 'unknown',
+      })
+      return h('p', { style }, `${t('ops.wikiLabel')}${text}`)
     }
 
     /** M9 filter card: the search box plus the refresh action. */
@@ -2003,6 +2050,8 @@ window.__ModuleLoader__.load({
             probing: probingCollector,
             onToggle: (next) => { void toggleCollector(next) },
           }),
+          // Hint only (never a gate, renders even when the panel is read-only).
+          WikiOpsLine({ wikiOps: data.wikiOps }),
           FilterRow({
             query, onQuery, onReload: reload, inputRef, busy,
             statusFilter, statusOpen,

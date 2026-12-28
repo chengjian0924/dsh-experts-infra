@@ -40,7 +40,7 @@
 import { liveCollectorEnabled, readTeamState, resolveConfig } from './config.js'
 import { createMentionInjector } from './mention.js'
 import { pluginError } from './errors.js'
-import { discoverTeams, loadTeam, teamRoots } from './teams.js'
+import { discoverTeams, loadExpertDirectBody, loadTeam, teamRoots } from './teams.js'
 import { createWikiTracker, splitModel } from './wiki.js'
 import { createEgressGuard } from './egress.js'
 import { createModelHintAuditor } from './modelhint.js'
@@ -119,6 +119,8 @@ export function apply(ctx, config = {}) {
       resolved,
       discover: (options) => discoverTeams(resolved, { ...options, teamState }),
       load: (candidate) => loadTeam(resolved, candidate, { teamState, collectorState }),
+      // 单专家正文（@团/专家 或 @中文头衔）：只组装这一位的人设卡 + 单专家协议。
+      loadDirectBody: (team, expertId) => loadExpertDirectBody(resolved, team, expertId, { teamState }),
       logger: ctx.logger,
       now: () => Date.now(),
       randomId: () => randomUuid(),
@@ -171,6 +173,10 @@ export function apply(ctx, config = {}) {
   // needs subagent/catalog lineage. Both are best-effort observers.
   const eventListeners = []
 
+  // M3 ops hint for the panel (2026-12-23): the tracker's outcome counters are
+  // runtime state, so the route gets a callback instead of a snapshot. Stays
+  // undefined when wikiEnabled=false — the payload then carries no wikiOps key.
+  let wikiStats
   if (resolved.wikiEnabled) {
     if (ctx.llm?.stream === undefined) {
       throw pluginError('dsh-experts: ctx.llm.stream is unavailable; set wikiEnabled=false or check the harness version', 'MODEL_UNAVAILABLE')
@@ -195,6 +201,7 @@ export function apply(ctx, config = {}) {
       }
       tracker.onEvent(session, event)
     })
+    wikiStats = () => tracker.stats()
   }
 
   if (resolved.egressEnabled) {
@@ -236,6 +243,7 @@ export function apply(ctx, config = {}) {
       teamState,
       onStateChange: invalidateAll,
       logger: ctx.logger,
+      ...(wikiStats === undefined ? {} : { wikiStats }),
     })
     // P3 composer '@' menu: same discovery, mention-derived payload; the
     // client module's inputTriggers source consumes it.

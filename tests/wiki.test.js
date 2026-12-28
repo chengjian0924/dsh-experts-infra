@@ -5,6 +5,7 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  teamFromLoadMarkers,
   DEFAULT_REDACTIONS,
   redactCheck,
   renderWikiSection,
@@ -33,6 +34,8 @@ function harness(options = {}) {
   const calls = []
   const events = []
   const logs = []
+  // 真实 CLI 发现要看机器上装没装 mnemon，wiki 用例必须与它无关（CI 上没装）。
+  const resolveBin = options.resolveBin ?? (() => ({ command: 'mnemon', argsPrefix: [], env: undefined, resolvedPath: 'mnemon', launcher: false }))
   const resolved = resolveConfig({ wikiPath: options.wikiPath ?? 'wiki.md', ...options.config })
   const session = {
     header: { id: options.sessionId ?? 'sess-1', origin: undefined, parentSession: undefined },
@@ -47,6 +50,7 @@ function harness(options = {}) {
     now: () => new Date('2026-12-15T10:00:00Z'),
     signalFactory: () => new AbortController().signal,
     ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
+    resolveBin,
     // S17: records must reach the fake session through the shared channel seam.
     recordSink: (session, type, data) => session.append(type, data),
   })
@@ -234,6 +238,106 @@ describe('createWikiTracker state machine', () => {
     h.tracker.onEvent(h.session, turnEnd(3))
     await drain()
     assert.equal(h.calls.length, 1)
+  })
+
+  // 2026-12-23 内网报障定版：简单问题不走完整流程也要写入。默认档 skill-load 把触发点
+  // 从「带 lead/expert 标签的派遣」前移到「本轮出现过团队技能」，三种装载信号都要认：
+  // @团队 mention 注入的正文、斜杠装载的 skill-invocation、模型自己调 skill 工具。
+  const teamBody = '\n\n# 专家团：njcb-digital-banking\n\n## 花名册\n\n| 专家 | 角色 |\n'
+  const loadMsg = (turn, text) => ({
+    type: 'user/message',
+    data: { source: { kind: 'agent-inject' }, content: [{ type: 'text', text: `${text}${teamBody}` }] },
+  })
+  const skillCall = (team) => ({ type: 'tool-call', name: 'skill', arguments: JSON.stringify({ name: `experts-${team}` }) })
+
+  it('scope=skill-load writes on a @team mention with no dispatch at all', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-mention-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path, summaryText: '### 结论\n口径A\n### 依据\n无\n### 风险\n无\n### 待办\n无' })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 11 } })
+    h.tracker.onEvent(h.session, userMsg(11, '这个口径是什么意思？'))
+    h.tracker.onEvent(h.session, loadMsg(11, '这个口径是什么意思？'))
+    h.tracker.onEvent(h.session, assistantMsg(11, '一句话结论'))
+    h.tracker.onEvent(h.session, turnEnd(11))
+    await drain()
+    assert.equal(h.calls.length, 1, '团队技能出现即应总结（无需 lead 派遣）')
+    assert.deepEqual(h.events.map((e) => e.data.outcome), ['written'])
+    const text = await readFile(path, 'utf8')
+    assert.ok(text.includes('njcb-digital-banking 团队 · turn 11'), `条目需署名团队：${text}`)
+    assert.ok(text.includes('口径A'))
+  })
+
+  it('scope=skill-load writes on slash load (skill-invocation) and on the skill tool call', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-slash-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 12 } })
+    h.tracker.onEvent(h.session, {
+      type: 'user/message',
+      data: { source: { kind: 'skill-invocation', name: 'experts-njcb-digital-banking' }, content: [{ type: 'text', text: '/experts-njcb-digital-banking 看下这个方案' }] },
+    })
+    h.tracker.onEvent(h.session, assistantMsg(12, '答复', [skillCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(12))
+    await drain()
+    assert.equal(h.calls.length, 1)
+    const text = await readFile(path, 'utf8')
+    assert.ok(text.includes('njcb-digital-banking 团队 · turn 12'), text)
+    assert.ok(h.events.every((e) => e.type === 'plugin:dsh-experts/wiki'), '记录只走 ignorable 插件通道')
+  })
+
+  it('scope=expert-label keeps the strict gate: a load alone writes nothing', async () => {
+    // 两档必须真的不同：装载信号只填 teamFromLoad，不污染 teamLabel（严格档判据）。
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-strict-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path, config: { wikiTriggerScope: 'expert-label' } })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 13 } })
+    h.tracker.onEvent(h.session, loadMsg(13, '简单问题'))
+    h.tracker.onEvent(h.session, assistantMsg(13, '答复'))
+    h.tracker.onEvent(h.session, turnEnd(13))
+    await drain()
+    assert.equal(h.calls.length, 0)
+    await assert.rejects(readFile(path, 'utf8'))
+    assert.deepEqual(h.events.map((e) => e.data.outcome), ['skipped-no-trigger'])
+    assert.equal(h.events[0].data.skillLoaded, true, '跳过记录要说明是装载过但没派遣')
+    assert.equal(h.tracker.stats().lastOutcome, 'skipped-no-trigger')
+  })
+
+  it('stats() reports scope, sink, target and outcome counts for the panel', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-stats-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 14 } })
+    h.tracker.onEvent(h.session, loadMsg(14, '问题'))
+    h.tracker.onEvent(h.session, assistantMsg(14, '答', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(14))
+    await drain()
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 15 } })
+    h.tracker.onEvent(h.session, userMsg(15, '无关问题'))
+    h.tracker.onEvent(h.session, assistantMsg(15, '直答'))
+    h.tracker.onEvent(h.session, turnEnd(15))
+    await drain()
+    const stats = h.tracker.stats()
+    assert.equal(stats.scope, 'skill-load')
+    assert.equal(stats.sink, 'file')
+    assert.equal(stats.target, path)
+    assert.equal(stats.counts.written, 1)
+    assert.equal(stats.counts['skipped-no-trigger'], undefined, '没装载过团队技能的普通轮次不得记账（噪音）')
+    assert.equal(stats.lastOutcome, 'written')
+    assert.ok(typeof stats.lastOutcomeAt === 'number' && stats.lastOutcomeAt > 0)
+  })
+
+  it('an aborted expert turn records skipped-turn-not-completed instead of vanishing', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-abort-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 16 } })
+    h.tracker.onEvent(h.session, loadMsg(16, '问题'))
+    h.tracker.onEvent(h.session, assistantMsg(16, '派 lead', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(16, 'aborted'))
+    await drain()
+    assert.equal(h.calls.length, 0)
+    assert.deepEqual(h.events.map((e) => [e.data.outcome, e.data.reason]), [['skipped-turn-not-completed', 'aborted']])
+    assert.equal(h.tracker.stats().lastOutcome, 'skipped-turn-not-completed')
   })
 
   it('failed/cancelled turn ends do not summarize', async () => {
@@ -513,5 +617,32 @@ describe('wiki sink = mnemon（P1 记忆空间写入）', () => {
     assert.ok(h.events[0].data.violations.includes('id-card'))
     const dump = JSON.stringify(h.events) + h.logs.join('\n')
     assert.ok(!dump.includes('110101190001010000'))
+  })
+})
+
+describe('teamFromLoadMarkers（三档边界下的装载归属）', () => {
+  it('maps experts-<team> loads to the team and internal parts to nothing', () => {
+    assert.equal(
+      teamFromLoadMarkers('<skill_content name="experts-njcb-digital-banking">\n团长协议正文'),
+      'njcb-digital-banking',
+    )
+    // 内部件名不编码团队：按 experts- 前缀切片会把归属写成
+    // "njcb-digital-banking-director" 这类根本不存在的团队。
+    for (const name of [
+      'coordinator-njcb-digital-banking-director',
+      'specialist-njcb-digital-banking-ai-innovation',
+      'collector-njcb-digital-banking',
+    ]) {
+      assert.equal(teamFromLoadMarkers(`<skill_content name="${name}">`), undefined, name)
+    }
+    // 想要归属的内部件靠正文头（总经理件、单专家件都有；人设件刻意不带）。
+    assert.equal(
+      teamFromLoadMarkers(
+        '<skill_content name="coordinator-njcb-digital-banking-director">\n\n# 专家团：njcb-digital-banking · 总经理：x（director）',
+      ),
+      'njcb-digital-banking',
+    )
+    assert.equal(teamFromLoadMarkers('# 专家人设：人工智能创新部经理（ai-innovation）· njcb-digital-banking'), undefined)
+    assert.equal(teamFromLoadMarkers('普通用户消息，没有装载痕迹'), undefined)
   })
 })

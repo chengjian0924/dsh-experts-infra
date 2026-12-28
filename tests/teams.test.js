@@ -32,13 +32,44 @@ describe('discoverTeams', () => {
     const candidates = await discoverTeams(testConfig(), {})
     const candidate = candidates.find((c) => c.name === 'experts-njcb-digital-banking')
     assert.equal(typeof candidate.description, 'string')
-    assert.deepEqual(candidate.invocation, { modelInvocable: true, userInvocable: true })
+    // 规则 1：团队只能由用户显式调用（斜杠 / @ 注入），模型不能自己选中专家团。
+    assert.deepEqual(candidate.invocation, { modelInvocable: false, userInvocable: true })
     assert.equal(candidate.provider, 'dsh-experts')
     assert.equal(typeof candidate.locator.teamDir, 'string')
     assert.ok(Array.isArray(candidate.metadata.experts))
     assert.equal(typeof candidate.metadata.coordinator, 'string')
     assert.equal(typeof candidate.metadata.workflow, 'string')
     assert.equal(candidate.resourceBase.kind, 'directory')
+  })
+
+  it('registers one on-demand body per role, never advertised as a team', async () => {
+    const candidates = await discoverTeams(testConfig(), {})
+    const team = candidates.find((c) => c.name === 'experts-njcb-digital-banking')
+    assert.equal(team.metadata.internal, undefined, 'the team itself is not an internal part')
+    const internals = candidates.filter((c) => c.metadata.internal === true)
+    assert.ok(internals.length >= 3, `expected coordinator + persona + collector bodies, got ${internals.length}`)
+    const ids = internals.map((c) => c.metadata.expertId).filter(Boolean)
+    assert.ok(ids.includes('director'), 'the coordinator has its own body')
+    for (const part of internals) {
+      // src/wiki.js slices `experts-` to resolve a load marker's team: a part named
+      // `experts-…` would be archived under a team id like "njcb…-ai-innovation".
+      assert.ok(!part.name.startsWith('experts-'), `internal body must not impersonate a team: ${part.name}`)
+      assert.deepEqual(part.invocation, { modelInvocable: true, userInvocable: false },
+        'parts are loadable by name from a dispatched child, not user-invocable')
+      assert.equal(part.metadata.team, 'njcb-digital-banking')
+      assert.equal(part.locator.teamDir, team.locator.teamDir)
+      assert.ok(['coordinator', 'persona', 'collector'].includes(part.locator.variant), part.locator.variant)
+    }
+    const persona = internals.find((c) => c.locator.variant === 'persona')
+    assert.equal(persona.name, `specialist-njcb-digital-banking-${persona.metadata.expertId}`)
+  })
+
+  it('internal bodies stay out of the user-facing team enumeration', async () => {
+    const candidates = await discoverTeams(testConfig(), {})
+    assert.deepEqual(
+      candidates.filter((c) => !c.metadata.internal).map((c) => c.name),
+      ['experts-njcb-digital-banking'],
+    )
   })
 
   it('teamRoots enumerates exactly one fixed bundled root (cwd param ignored)', async () => {

@@ -19,6 +19,10 @@
  *   store); the resolvable one is `replaced_id`. Callers must go through
  *   receiptInsightId() instead of reading `.id` raw.
  *
+ * CLI 定位（2026-12-22 内网故障驱动）：宿主 GUI 进程的 PATH 经常不含 CLI 安装目录，
+ * 裸 `mnemon` 会 ENOENT。`resolveMnemonBin` 复刻 dsh-mnemon 的发现序（见 CLAUDE.md
+ * 台账「mnemon CLI 发现序」行），失败时报出**试过的全部候选**与处置旋钮。
+ *
  * Hard rules (mirror createWikiAppender):
  * - serialization: writes run through one in-process queue (no interleave);
  * - no chunk is ever handed to the CLI above the byte cap;
@@ -26,6 +30,9 @@
  */
 
 import { spawn } from 'node:child_process'
+import { accessSync, constants as fsConstants, readFileSync, realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import { pluginError } from './errors.js'
 
 // Defaults for buildRememberArgs (2026-12-21 dead-code audit: zero importers
@@ -44,6 +51,140 @@ export const MNEMON_MAX_CONTENT_BYTES = 8000
 const MNEMON_MAX_CHUNKS = 8
 // 续片标记 `[续 i/n]\n` 的字节预留，保证加完标记仍在上限内。
 const MARKER_RESERVE_BYTES = 32
+
+/**
+ * 宿主在 PATH 之外还会试的常见安装目录（内网/ GUI 启动的典型形态：PATH 里没有，
+ * 文件其实在）。出处：dsh-mnemon-source-memory-spaces/lib/native-cli.js:120-125
+ * `UNIX_COMMON_CLI_PATHS`（本机装机版实码，2026-12-22 逐行核对）。宿主把这些
+ * 目录硬编码成 `mnemon`；本插件按同一顺序，但沿用 `wikiMemoryBin` 配的名字。
+ */
+export const MNEMON_COMMON_BIN_DIRS = Object.freeze(['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'])
+
+/** 与宿主同判据：能 X_OK 且是普通文件（native-cli.js:138-146 `isMnemonExecutable`）。 */
+function isExecutableFile(candidate) {
+  try {
+    accessSync(candidate, fsConstants.X_OK)
+    return statSync(candidate).isFile()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 候选清单（纯函数，可注入 env/home/platform）——顺序即宿主顺序：
+ * ① 显式路径（含分隔符就直接采用，宿主 native-cli.js:231-233 连可执行校验都不做）
+ * ② `$MNEMON_CLI_PATH`（:219、:262-266；与 dsh-mnemon 共用这一个旋钮）
+ * ③ PATH 逐目录（:218、:236-245）
+ * ④ `~/.local/bin` + 三个常见系统目录（:120-125）
+ */
+export function mnemonBinCandidates({ bin = 'mnemon', env = process.env, home = homedir(), platform = process.platform } = {}) {
+  const configured = typeof bin === 'string' ? bin.trim() : ''
+  if (configured.includes('/') || configured.includes('\\')) return [configured]
+  const basename = configured === '' ? 'mnemon' : configured
+  const names = platform === 'win32' ? [`${basename}.exe`, basename] : [basename]
+  const out = []
+  const push = (value) => {
+    const item = typeof value === 'string' ? value.trim() : ''
+    if (item !== '' && !out.includes(item)) out.push(item)
+  }
+  push(env.MNEMON_CLI_PATH ?? env.MnemonCliPath)
+  const pathVar = env.PATH ?? env.Path ?? ''
+  for (const dir of pathVar.split(delimiter)) {
+    if (dir === '') continue
+    for (const name of names) push(join(dir, name))
+  }
+  if (platform !== 'win32') {
+    push(join(home ?? homedir(), '.local/bin', basename))
+    for (const dir of MNEMON_COMMON_BIN_DIRS) push(join(dir, basename))
+  }
+  return out
+}
+
+/**
+ * 定位可执行的 mnemon CLI，返回可直接交给 spawn 的调用形状。
+ * JS launcher（npm 包里的 `bin/mnemon.js`）改由自己进程当 node 跑并钉
+ * `ELECTRON_RUN_AS_NODE=1` —— 宿主同源做法（native-cli.js:33-38、:103-119）；
+ * 直接 execve 一个 `.js` 依赖子 PATH 里有 node，GUI 启动时正好不成立。
+ * @throws MNEMON_CLI_NOT_FOUND 带完整候选清单与处置旋钮。
+ */
+const MNEMON_NPM_PACKAGE = '@mnemon-dev/mnemon'
+
+function readJsonManifest(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * npm 装的 mnemon，其 PATH 入口是指向 `bin/mnemon.js` 的软链，shebang 为
+ * `#!/usr/bin/env node`——直接 spawn 它等于把成败押在宿主进程的 PATH 上有 node
+ * （内网 2026-12-22 实测 exit 127：`env: node: No such file or directory`）。
+ * 判定复刻宿主 `verifiedLauncher`/`mnemonNpmLauncher`（native-cli.js:22-30、67-79）：
+ * realpath 后必须落在 `<包根>/bin/mnemon.js`，且 package.json 的 name 是该 npm 包、
+ * bin 指向 `bin/mnemon.js`。命中就走宿主同款调用形态 `execPath [launcher, ...args]`
+ * + `ELECTRON_RUN_AS_NODE='1'`（native-cli.js:33-38、103-110），不再依赖 PATH。
+ * 宿主另有 npmNativeBinary 直取平台原生二进制的捷径（:86-99），这里不复刻：
+ * 插件侧 execPath 恒可得，少一条判据就少一处与宿主漂移的可能。
+ */
+export function mnemonNpmLauncher(candidate, { realpathImpl = realpathSync, manifest = readJsonManifest } = {}) {
+  const text = typeof candidate === 'string' ? candidate.trim() : ''
+  if (text === '') return null
+  let real = text
+  try {
+    real = realpathImpl(text)
+  } catch {
+    // 软链读不动（权限/断链）：按原路径判，判据本身仍能识别直接写成的 .js 路径
+  }
+  if (!/[\\/]bin[\\/]mnemon\.js$/.test(real)) return null
+  const pkg = manifest(real.replace(/[\\/]bin[\\/]mnemon\.js$/, '/package.json'))
+  if (!pkg || pkg.name !== MNEMON_NPM_PACKAGE) return null
+  const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg?.bin?.mnemon
+  if (pkg.bin !== undefined && (typeof bin !== 'string' || bin.replace(/^\.\//, '') !== 'bin/mnemon.js')) return null
+  return real
+}
+
+export function resolveMnemonBin(options = {}) {
+  const {
+    bin = 'mnemon',
+    env = process.env,
+    home = homedir(),
+    platform = process.platform,
+    execPath = process.execPath,
+    isExecutable = isExecutableFile,
+    realpathImpl = realpathSync,
+    manifest = readJsonManifest,
+  } = options
+  const candidates = mnemonBinCandidates({ bin, env, home, platform })
+  const found = candidates.find((candidate) => isExecutable(candidate))
+  if (found === undefined) {
+    const configured = typeof bin === 'string' ? bin.trim() : ''
+    throw pluginError(
+      `dsh-experts: 找不到可执行的 mnemon CLI（wikiMemoryBin=${JSON.stringify(configured === '' ? 'mnemon' : configured)}）。` +
+        `依次试过：${candidates.length > 0 ? candidates.join(' | ') : '(无候选)'}。` +
+        '处置：把 `wikiMemoryBin` 配成绝对路径（或环境变量 DSH_EXPERTS_WIKI_MEMORY_BIN），' +
+        '或给宿主进程设 MNEMON_CLI_PATH（dsh-mnemon 与本插件同认这一个）；' +
+        '在宿主终端跑 node scripts/diagnose-mnemon-store.mjs 看完整体检。',
+      'MNEMON_CLI_NOT_FOUND',
+    )
+  }
+  const npmLauncher = mnemonNpmLauncher(found, { realpathImpl, manifest })
+  const launcher = npmLauncher ?? (/\.(js|mjs|cjs)$/i.test(found) ? found : null)
+  if (launcher === null) return { command: found, argsPrefix: [], env: undefined, resolvedPath: found, launcher: false }
+  // 复刻宿主 nodeLauncherEnvironment：剔除继承值再钉 '1'（native-cli.js:33-38）。
+  const childEnv = { ...env }
+  delete childEnv.ELECTRON_RUN_AS_NODE
+  childEnv.ELECTRON_RUN_AS_NODE = '1'
+  return {
+    command: execPath,
+    argsPrefix: [launcher],
+    env: childEnv,
+    resolvedPath: found,
+    launcher: true,
+    npmLauncher: npmLauncher !== null,
+  }
+}
 
 /** UTF-8 字节数——CLI 的计数口径，不是 String.length。 */
 export function utf8ByteLength(text) {
@@ -181,8 +322,18 @@ function combineReceipts(receipts) {
  * for mnemon).
  */
 export function createMnemonAppender(options = {}) {
-  const { bin = 'mnemon', store, dataDir, timeoutMs = 30000, spawnImpl = spawn } = options
+  const {
+    bin = 'mnemon',
+    store,
+    dataDir,
+    timeoutMs = 30000,
+    spawnImpl = spawn,
+    env = process.env,
+    resolveBinImpl = resolveMnemonBin,
+  } = options
   let queue = Promise.resolve()
+  // 成功即钉住（一次扫描），失败则下次写入重试——用户中途装好 CLI 不必重启宿主。
+  let resolvedBin
   function task(fn) {
     const run = queue.then(fn, fn)
     queue = run.catch(() => undefined)
@@ -190,11 +341,21 @@ export function createMnemonAppender(options = {}) {
   }
   function runRemember(content) {
     const args = buildRememberArgs({ content, store, dataDir })
-    const context = `bin=${bin}, store=${store}`
+    let invocation
+    try {
+      resolvedBin ??= resolveBinImpl({ bin, env })
+      invocation = resolvedBin
+    } catch (error) {
+      return Promise.reject(error)
+    }
+    const context = `bin=${invocation.resolvedPath}, store=${store}`
     return new Promise((resolve, reject) => {
       let child
       try {
-        child = spawnImpl(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+        child = spawnImpl(invocation.command, [...invocation.argsPrefix, ...args], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          ...(invocation.env === undefined ? {} : { env: invocation.env }),
+        })
       } catch (cause) {
         reject(pluginError(`dsh-experts: failed to spawn the mnemon CLI (${context}): ${String(cause)}`, 'MNEMON_WRITE_FAILED', { cause }))
         return

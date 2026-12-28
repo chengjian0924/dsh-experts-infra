@@ -30,6 +30,20 @@ const CARD_FENCE_PATTERN = /^\s*`{4,}/m
 // both for teamEdits card overrides so file cards and edited cards follow
 // exactly one rule set.
 export { MAX_CARD_BYTES, CARD_FENCE_PATTERN }
+
+/**
+ * Persona card title line — the ONE place this shape is parsed (compose renders
+ * dispatch targets and the `@team/expert` lexicon both need it, so it must not
+ * drift between them): `# 专家：ai-innovation（人工智能创新部经理）`.
+ * Group 1 is the expert id, group 2 the Chinese title (undefined when absent).
+ */
+export const CARD_TITLE = /^#\s*专家：\s*(\S+?)(?:（(.+?)）)?\s*$/m
+
+/** Chinese title of a persona card body, or undefined when the card has none. */
+export function cardTitle(cardText) {
+  const title = CARD_TITLE.exec(String(cardText ?? ''))
+  return title?.[2] !== undefined && title[2].trim() !== '' ? title[2].trim() : undefined
+}
 const MAX_TEAM_PROSE_BYTES = 64 * 1024
 
 function fail(teamDir, message) {

@@ -3,10 +3,12 @@
  *
  * The harness client is untouched, so `@数字银行管理部专家` arrives as plain
  * text inside the user's message. This module scans claimed user messages at
- * `agent/pre-step` and, on a roster hit, appends one injected instruction
- * message that asks the model to load and run `experts-<team>` — replicating
- * the determinism of a native user-explicit `/experts-<team>` invocation
- * without composer chips or URI support.
+ * `agent/pre-step` and, on a roster hit, appends one injected message carrying
+ * the prompt body itself: `@团` inlines the 团长协议, `@团/专家` inlines only that
+ * expert's 单专家正文 (2026-12-26 rules — no other persona text enters the session).
+ * Inlining (rather than telling the model to load the skill) is now mandatory:
+ * `experts-<team>` is modelInvocable=false, so only an explicit user gesture
+ * (this path, or the slash menu) can bring a team in.
  *
  * Everything here is pure (no fs, no ctx) so the unit tests can exercise the
  * matching rules directly; `src/index.js` wires the cache and the hook.
@@ -107,6 +109,10 @@ export function arbitrate(matches, strategy = 'ask') {
 
 /** Qualified mention syntax: `@<team>[/<expert>]` — an explicit, never-ambiguous target. */
 const QUALIFIED = /^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\/([A-Za-z0-9][A-Za-z0-9._-]*))?/
+// Persona card title line lives in src/manifest.js (shared with src/compose.js,
+// which renders the same Chinese title into the roster table).
+import { cardTitle } from './manifest.js'
+
 const TEAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 /**
@@ -138,16 +144,13 @@ export function matchQualified(rest, teamByName) {
   }
 }
 
-/** Persona card title line: `# 专家：director（数字银行管理部总经理）`. */
-const CARD_TITLE = /^#\s*专家：\s*(\S+?)(?:（(.+?)）)?\s*$/m
 
 /** Reduce one loaded team definition (`loadTeam` result) to lexicon input. */
 export function extractTeamDefinition(definition) {
   const experts = (definition.metadata?.expertRoster ?? []).map((expert) => {
-    const title = CARD_TITLE.exec(expert.card ?? '')
     return {
       id: expert.id,
-      cardTitle: title?.[2] !== undefined && title[2].trim() !== '' ? title[2].trim() : undefined,
+      cardTitle: cardTitle(expert.card ?? ''),
     }
   })
   return {
@@ -166,11 +169,19 @@ export function extractTeamDefinition(definition) {
  * Find mention hits in one text. Longest alias wins at each `@` position.
  *
  * matchMode:
- * - `prefix` (default): the alias must start right after `@`; trailing
- *   characters are the user's business ("@数字银行管理部专家帮我看" hits).
- * - `exact`: additionally the character after the alias must NOT be a word
- *   character (letters/digits/CJK/-_.), so "@director-general" does not hit
- *   "@director".
+ * - `exact` (default, 与出厂配置 `mentionMatchMode` 同源): the character right after
+ *   the alias must NOT be a word character (letters/digits/CJK/-_.), so
+ *   "@director-general" does not hit "@director" and "@数字银行管理部总经理助手" does
+ *   not hit "@数字银行管理部总经理". 汉字连写（"@数字银行管理部专家帮我看"）在 exact 下
+ *   同样**不**自动命中：边界拒绝意味着「看着像但不是同一个词」，引擎不替用户猜团队——
+ *   猜错会把整段人设静默装进上下文（fail quiet），漏触发却是可见、可重试的。
+ *   代价由 `rejectedOut` 兜住：被边界规则单独拒掉的候选交给注入侧提示用户确认。
+ * - `prefix`: the alias must start right after `@`; trailing characters are the
+ *   user's business for every alias（"@数字银行管理部专家帮我看" 与 "@director-general"
+ *   都命中）。想让用户省掉空格就显式配这个值。
+ *
+ * 默认值与 `resolveConfig` 的 `mentionMatchMode` 出厂默认对齐（2026-12-27 修正：本函数
+ * 曾默认 'prefix' 而配置默认 'exact'，直接调用本函数的路径会拿到与运行时不同的语义）。
  *
  * requireMentionLineStart: the `@` must be the first character of the message
  * or of a line.
@@ -180,11 +191,19 @@ export function extractTeamDefinition(definition) {
  * token with no known team is reported as unknownTeam so the engine can tell the
  * user instead of guessing.
  *
+ * rejectedOut: 可选数组，由调用方传入；凡是别名文本匹配上了、**仅**被 exact 边界规则
+ *   拒掉的候选，以 `{ text, tail, matches }` 收进来。只用于「差一点就命中」的确认提示，
+ *   不进入正常 hit 语义。
+ *
  * @returns array of `{ text, skillName, team, expertId?, ambiguous }`, deduped
  *   by skillName+text; `ambiguous` entries carry all candidate matches and no
  *   single skillName.
  */
-export function detectMentions(text, lexicon, { matchMode = 'prefix', requireMentionLineStart = false, teamByName, knownTeams = [] } = {}) {
+export function detectMentions(
+  text,
+  lexicon,
+  { matchMode = 'exact', requireMentionLineStart = false, teamByName, knownTeams = [], rejectedOut } = {},
+) {
   if (typeof text !== 'string' || text === '') return []
   const results = []
   const seen = new Set()
@@ -211,7 +230,15 @@ export function detectMentions(text, lexicon, { matchMode = 'prefix', requireMen
     const entry = lexicon.find((candidate) => rest.startsWith(candidate.text))
     if (entry === undefined) continue
     const after = rest[entry.text.length]
-    if (matchMode === 'exact' && isWordChar(after)) continue
+    if (matchMode === 'exact' && isWordChar(after)) {
+      // 边界拒绝＝「看着像但不是一个词」，引擎**不替用户猜**（宪法：fail loud 优先于顺手命中）。
+      // 中文连写因此默认不触发——用 rejectedOut 收下这次拒绝，让注入侧提示用户确认，
+      // 而不是静默什么都不发生（2026-12-27 m00405 体检第 14 项）。
+      if (rejectedOut !== undefined) {
+        rejectedOut.push({ text: entry.text, tail: rest.slice(entry.text.length, entry.text.length + 16), matches: entry.matches })
+      }
+      continue
+    }
     const key = entry.text
     if (seen.has(key)) continue
     seen.add(key)
@@ -241,12 +268,7 @@ export function renderMentionInstruction(hits) {
       continue
     }
     if (hit.qualified) {
-      const target = hit.expertId === undefined
-        ? `专家团 ${hit.skillName}（团队 ${hit.team}）`
-        : `专家团 ${hit.skillName}（团队 ${hit.team}）中的专家 ${hit.expertId}`
-      lines.push(
-        `用户通过 @${hit.text} 以限定格式显式请求 ${target}，不存在歧义。请立即加载并按该技能的工作流处理本轮请求（等价于用户直接调用 /${hit.skillName}），不要把这条注入当作普通用户发言转述。`,
-      )
+      lines.push(renderExplicitLine(hit, true))
       if (hit.unknownExpert !== undefined) {
         lines.push(`注意：该团队的花名册中没有 ${hit.unknownExpert}，请向用户确认专家 id，不要臆造成员。`)
       }
@@ -267,14 +289,58 @@ export function renderMentionInstruction(hits) {
       )
       continue
     }
-    const target = hit.expertId === undefined
-      ? `专家团 ${hit.skillName}（团队 ${hit.team}）`
-      : `专家团 ${hit.skillName}（团队 ${hit.team}）中的专家 ${hit.expertId}`
-    lines.push(
-      `用户通过 @${hit.text} 显式请求 ${target}。请立即加载并按该技能的工作流处理本轮请求（这等价于用户直接调用 /${hit.skillName}），不要把这条注入当作普通用户发言转述。`,
-    )
+    lines.push(renderExplicitLine(hit, false))
   }
   return `<system-reminder>\n${lines.join('\n')}\n</system-reminder>`
+}
+
+/**
+ * 「差一点就命中」的提示文本：exact 边界规则把看着像的别名拒掉时，引擎不猜团队，但也不能
+ * 静默——用户看到的就是「@ 了个团队名，什么都没发生」。这里只提示确认，不装载任何正文。
+ * 与 unknownTeam / ambiguous 同一套处置口径（宪法 2：fail loud，不替用户臆测）。
+ */
+export function renderNearMissInstruction(rejected) {
+  const lines = []
+  const seen = new Set()
+  for (const item of rejected ?? []) {
+    if (item?.text === undefined || seen.has(item.text)) continue
+    seen.add(item.text)
+    if (lines.length >= 3) break
+    const targets = [...new Set((item.matches ?? []).map((m) => `/experts-${m.team}`))].slice(0, 3)
+    const where = targets.length === 0 ? '' : `（候选命令：${targets.join('、')}）`
+    lines.push(
+      `用户写了 @${item.text}${item.tail ? String(item.tail) : ''}，词典里没有完全对应的专家/团队名，最接近的是 @${item.text}${where}。` +
+        '请向用户确认是否要调用它；确认之前不要装载任何专家团或专家正文，也不要自行选择团队或臆造成员。' +
+        '若用户本就要连写触发，提示把 `mentionMatchMode` 配成 "prefix"。',
+    )
+  }
+  if (lines.length === 0) return null
+  return `<system-reminder>\n${lines.join('\n')}\n</system-reminder>`
+}
+
+/**
+ * The explicit-invocation line (2026-12-26 three-rule rework). It used to say
+ * "请立即加载该技能" — with `experts-<team>` now modelInvocable=false the model
+ * cannot do that, and it does not need to: the matching body is inlined right
+ * below this line. The wording therefore states what was injected and which
+ * boundary applies (团 = 团长协议; 单专家 = 该专家正文 only, 完不成再提示用户改用团).
+ */
+function renderExplicitLine(hit, qualified) {
+  const via = qualified ? '以限定格式显式请求' : '显式请求'
+  if (hit.expertId === undefined) {
+    return [
+      `用户通过 @${hit.text} ${via}专家团 ${hit.skillName}（团队 ${hit.team}），等价于用户直接调用 /${hit.skillName}。`,
+      `团长协议正文已随本条注入（下方 skill_content），**不要再调用 \`skill\` 工具装载 \`${hit.skillName}\`**（该件仅显式调用可用）。`,
+      `按其中第 0 步与第 1 步处理本轮：先做记忆空间自检与采集派遣，再请总经理研判并回派遣清单；被派遣专家的人设件（\`specialist-${hit.team}-…\`）由第 2 步按需装载，不要提前把全部人设读进本会话。`,
+      '不要把这条注入当作普通用户发言转述。',
+    ].join('')
+  }
+  return [
+    `用户通过 @${hit.text} ${via}专家团 ${hit.skillName}（团队 ${hit.team}）中的专家 ${hit.expertId}，${qualified ? '限定格式已指明团队与专家，不存在歧义' : '该名称在本部署只匹配这一位专家，不存在歧义'}。`,
+    `该专家的人设卡与单专家协议已随本条注入（下方 skill_content），**不要装载团长协议，也不要装载其他专家的人设件**。`,
+    '本轮只启用这一位专家：按单专家协议作答（需要独立视角时用 subagent 派遣该专家本人，不派遣其他成员）；若任务明显超出其分管范围，把这一点告诉用户并建议改用 `/' + hit.skillName + '` 或 `@' + hit.team + '` 走专家团，不要擅自扩权。',
+    '不要把这条注入当作普通用户发言转述。',
+  ].join('')
 }
 
 /**
@@ -341,6 +407,10 @@ export function createMentionInjector(services) {
     const teamByName = new Map()
     for (const candidate of list) {
       try {
+        // Internal parts (coordinator-/specialist-/collector-) are loadable prompt
+        // bodies, not mentionable teams: they would add 13+ lexicon rows per team
+        // and their reduced definitions carry no team name of their own.
+        if (candidate.metadata?.internal === true) continue
         const definition = await load(candidate)
         if (definition === undefined) continue
         definitions.push(definition)
@@ -372,6 +442,19 @@ export function createMentionInjector(services) {
     return set
   }
 
+  /** 把 blocks 作为 agent-inject 用户消息追加到 next() 的进入结果上（早退则原样放行）。 */
+  async function emitInjection(blocks, next) {
+    const injection = {
+      id: randomId(),
+      role: 'user',
+      content: blocks,
+      source: { kind: 'agent-inject' },
+    }
+    const downstream = await next()
+    if (downstream.kind !== 'enter') return downstream // respects an earlier reject
+    return { ...downstream, messages: [...downstream.messages, injection] }
+  }
+
   async function mentionInjector(payload, next) {
     const { messages, turn, agent } = payload
     if (messages.length === 0) return next() // continuation steps carry no claimed input
@@ -385,6 +468,7 @@ export function createMentionInjector(services) {
 
     let hits
     let snap
+    const rejected = []
     try {
       snap = await snapshot(services.cwd?.())
       hits = detectMentions(userText, snap.lexicon, {
@@ -392,6 +476,7 @@ export function createMentionInjector(services) {
         requireMentionLineStart: false,
         teamByName: snap.teamByName,
         knownTeams: [...snap.teamByName.keys()],
+        rejectedOut: rejected,
       })
     } catch (error) {
       logger?.warn?.(`dsh-experts: mention detection failed, passing turn through: ${String(error)}`)
@@ -399,25 +484,40 @@ export function createMentionInjector(services) {
     }
     const dedupeKey = `${agent?.id ?? 'agent'}:${turn ?? 0}`
     const fresh = hits.filter((hit) => !seenSet(dedupeKey).has(hit.text))
-    if (fresh.length === 0) return next()
+    if (fresh.length === 0) {
+      // exact 边界拒绝过的别名：本轮一个真命中也没有时，提示用户确认，别让它静默消失。
+      const near = rejected.filter((item) => !seenSet(dedupeKey).has('nearmiss:' + item.text))
+      if (near.length === 0) return next()
+      for (const item of near) seenSet(dedupeKey).add('nearmiss:' + item.text)
+      const text = renderNearMissInstruction(near)
+      if (text === null) return next()
+      return emitInjection([{ type: 'text', text }], next)
+    }
     for (const hit of fresh) seenSet(dedupeKey).add(hit.text)
 
     const blocks = [{ type: 'text', text: renderMentionInstruction(fresh) }]
     for (const hit of fresh) {
       if (hit.ambiguous || hit.unknownTeam) continue // no target to inline
       const definition = snap.skillByName.get(hit.skillName)
-      if (definition !== undefined) blocks.push({ type: 'text', text: renderMentionedSkill(definition) })
+      if (definition === undefined) continue
+      let body = definition
+      if (hit.expertId !== undefined && typeof services.loadDirectBody === 'function') {
+        // 单专家（规则 2）：注入「这一位」的人设卡 + 单专家协议。团队名保持
+        // `experts-<team>`，src/wiki.js 的团队归属解析才能命中（它按前缀切片）。
+        try {
+          const direct = await services.loadDirectBody(hit.team, hit.expertId)
+          if (direct !== null) body = { name: definition.name, content: direct }
+        } catch (error) {
+          logger?.warn?.(`dsh-experts: single-expert body unavailable for ${hit.team}/${hit.expertId}: ${String(error)}`)
+          blocks.push({ type: 'text', text: `（注：专家 ${hit.expertId} 的正文未能注入——${String(error).split('\n')[0]}。请如实告知用户，不要冒充该专家人设作答。）` })
+          continue
+        }
+      }
+      blocks.push({ type: 'text', text: renderMentionedSkill(body) })
     }
-    const injection = {
-      id: randomId(),
-      role: 'user',
-      content: blocks,
-      source: { kind: 'agent-inject' },
-    }
-    const downstream = await next()
-    if (downstream.kind !== 'enter') return downstream // respects an earlier reject
-    return { ...downstream, messages: [...downstream.messages, injection] }
+    return emitInjection(blocks, next)
   }
+
 
   return Object.assign(mentionInjector, {
     /** M5-1: drop the team-definition cache so the next turn re-discovers. */

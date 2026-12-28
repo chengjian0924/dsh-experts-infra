@@ -409,11 +409,24 @@ function aliasMap(value) {
   return Object.freeze({ ...resolved })
 }
 
-/** Wiki trigger breadth: expert-label (default, lead tag protocol) or any subagent. */
+/**
+ * Wiki trigger breadth.
+ * - `skill-load` (default since 2026-12-23): the team skill was loaded this
+ *   turn (slash `/experts-<team>`, the `skill` tool, a `@team` mention
+ *   injection) OR a labelled expert dispatch happened. Fixes the reported
+ *   internal-deployment gap where a simple question got a one-shot answer
+ *   with no dispatch, so M3 never wrote and the memory space stayed empty.
+ * - `expert-label`: strict legacy — only a `subagent` call tagged with the
+ *   lead/expert protocol label counts.
+ * - `any-subagent`: any subagent dispatch in the turn counts.
+ */
 function triggerScope(value) {
-  const resolved = value === null ? invalidNull('wikiTriggerScope') : value ?? 'expert-label'
-  if (resolved !== 'expert-label' && resolved !== 'any-subagent') {
-    throw pluginError(`dsh-experts: wikiTriggerScope must be "expert-label" or "any-subagent", got ${JSON.stringify(value)}`, 'INVALID_CONFIG')
+  const resolved = value === null ? invalidNull('wikiTriggerScope') : value ?? 'skill-load'
+  if (resolved !== 'expert-label' && resolved !== 'any-subagent' && resolved !== 'skill-load') {
+    throw pluginError(
+      `dsh-experts: wikiTriggerScope must be "skill-load", "expert-label" or "any-subagent", got ${JSON.stringify(value)}`,
+      'INVALID_CONFIG',
+    )
   }
   return resolved
 }

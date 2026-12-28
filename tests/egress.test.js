@@ -36,6 +36,29 @@ describe('egress registry (subagent/catalog lineage)', () => {
     assert.equal(g.isGatedSession('nested-1'), false) // ungated parent: label protocol still applies
   })
 
+  it('gates every role the dispatch protocol emits, not just lead/expert (M4 axis)', () => {
+    // 2026-12-28 audit: the composed pieces tag children `<team> coordinator` and
+    // `<team> collector`; sharing src/wiki.js LEAD_LABEL left both ungated.
+    const g = guard()
+    const main = session('main')
+    const labels = [
+      ['dir-1', 'njcb-digital-banking coordinator'],
+      ['col-1', 'njcb-digital-banking collector'],
+      ['exp-1', 'njcb-digital-banking expert:retail-data'],
+      ['lead-1', 'njcb-digital-banking lead'],
+      ['zh-1', '数字银行专家团队 collector'], // lenient twin: Chinese team label
+    ]
+    for (const [childId, label] of labels) g.onEvent(main, catalog(childId, label))
+    for (const [childId] of labels) assert.equal(g.isGatedSession(childId), true, `${childId} must be gated`)
+    // And the negative controls: prose and unrelated delegations stay open.
+    g.onEvent(main, catalog('plain-1', 'general helper'))
+    g.onEvent(main, catalog('prose-1', 'the team lead'))
+    g.onEvent(main, catalog('noise-1', 'njcb-digital-banking wiki'))
+    for (const id of ['plain-1', 'prose-1', 'noise-1', 'main']) {
+      assert.equal(g.isGatedSession(id), false, `${id} must stay ungated`)
+    }
+  })
+
   it('any-subagent scope gates every delegated child', () => {
     const g = guard({ wikiTriggerScope: 'any-subagent' })
     g.onEvent(session('main'), catalog('any-1', 'bankApp points'))
@@ -83,6 +106,19 @@ describe('egress gate (tools/pre-execute)', () => {
     const decision = await g.onPreExecute({ name: 'web_search', arguments: {}, agent: { session: mainS } }, allow)
     assert.equal(decision.kind, 'allow') // from next()
     assert.equal(mainS.appended.length, 0)
+  })
+
+  it('gates a coordinator-labelled child and blocks the knowledge write channel only', async () => {
+    const g = guard()
+    g.onEvent(session('main'), catalog('dir-1', 'njcb-digital-banking coordinator'))
+    const web = await g.onPreExecute(execOf(g, 'web_search', { q: 'x' }, 'dir-1'), allow)
+    assert.equal(web.kind, 'deny')
+    assert.match(web.reason, /外发门控/)
+    const up = await g.onPreExecute(execOf(g, 'mcp__kb__kb_upload_files', { files: [] }, 'dir-1'), allow)
+    assert.equal(up.kind, 'deny')
+    assert.match(up.reason, /专家只读/)
+    const read = await g.onPreExecute(execOf(g, 'mcp__kb__kb_search', { keyword: 'x' }, 'dir-1'), allow)
+    assert.equal(read.kind, 'allow') // knowledge reads stay reachable inside the tree
   })
 
   it('honours a custom blocked list', async () => {

@@ -23,6 +23,11 @@
  * catalog emitted by a session already inside the tree extends it. Main
  * sessions are never gated — the user keeps full web access.
  *
+ * The label vocabulary is M4's own (`TREE_LABEL` below), not the M3 trigger's
+ * `LEAD_LABEL`: compliance gating must cover the coordinator and collector
+ * children the dispatch protocol actually emits, while M3 must keep on
+ * summarizing only lead/expert turns.
+ *
  * The guard is best-effort by construction (v1): it fires only for children
  * created while the plugin was loaded, and matching is on tool name / argument
  * strings, not sandbox enforcement. Deny messages are model-facing.
@@ -30,13 +35,41 @@
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { LEAD_LABEL, resolveWikiPath } from './wiki.js'
+import { resolveWikiPath } from './wiki.js'
 import { mcpServerOfToolName } from './mcp.js'
 import { createRecordChannel, RECORD_NAMESPACE } from './record.js'
 
 const TREE_LIMIT = 1024 // bounded session tree; oldest roots are not evicted, inserts stop instead
 
 const WEB_TOOL_FALLBACK = ['web_search', 'web_fetch'] // documented blacklist names when config stays default
+
+/**
+ * MCP tools that leave the building even when the knowledge server is allowlisted.
+ * `kb_upload_files` is the only outbound write channel on the simulated intranet
+ * mirror (and on the real package it uploads documents), so a gated expert session
+ * must never reach it — reading the knowledge base stays allowed, publishing to it
+ * is an outward write. Exact names, matched case-insensitively like the web list.
+ */
+const KB_WRITE_TOOLS = ['mcp__kb__kb_upload_files']
+
+/**
+ * M4 tree labels (2026-12-28 audit fix). The gate has to cover **every** role the
+ * composed dispatch protocol emits, i.e. `<team> lead` / `coordinator` / `collector`
+ * / `expert:<id>`. This is deliberately NOT `src/wiki.js`'s `LEAD_LABEL`: that matcher
+ * is the M3 summary trigger and must keep `collector` out of it (tests/guard.test.js
+ * pins it, seams §18 — a collection run must not get its own wiki section). Sharing one
+ * regex silently left coordinator and collector children with full web access, which the
+ * 2026-12-28 probe measured (`<team> collector` child: web_search/web_fetch allowed).
+ * Compliance needs its own axis, so M4 owns its label vocabulary here.
+ */
+const TREE_LABEL = /^([a-z0-9]+(?:-[a-z0-9]+)*)\s+(?:lead|coordinator|collector|expert:\S+)$/
+/** Lenient twin of the M3 matcher: Chinese team labels are a display-layer concern. */
+const TREE_LABEL_LENIENT = /^(\S{2,60})\s+(?:lead|coordinator|collector|expert:\S+)(?:\s*[（(][^\n）)]{0,60}[）)])?$/
+
+export function isTreeLabel(label) {
+  const text = typeof label === 'string' ? label : ''
+  return TREE_LABEL.test(text) || TREE_LABEL_LENIENT.test(text)
+}
 
 /**
  * dsh-mnemon read/traversal tool names as registered app-level by the plugin
@@ -66,6 +99,7 @@ export function createEgressGuard(services) {
   const blockedEntries = (resolved.egressBlockedTools ?? WEB_TOOL_FALLBACK).map((name) => name.toLowerCase())
   const blockedExact = new Set(blockedEntries.filter((name) => !name.endsWith('*')))
   const blockedPrefixes = blockedEntries.filter((name) => name.endsWith('*')).map((name) => name.slice(0, -1))
+  const kbWriteExact = new Set(KB_WRITE_TOOLS.map((name) => name.toLowerCase()))
   const mcpAllow =
     resolved.egressMcpAllowServers === undefined
       ? undefined
@@ -111,7 +145,7 @@ export function createEgressGuard(services) {
         roots.add(data.childId) // every delegation runs under the egress gate
         return
       }
-      if (LEAD_LABEL.test(label)) roots.add(data.childId)
+      if (isTreeLabel(label)) roots.add(data.childId)
     } catch (error) {
       logger?.warn?.(`dsh-experts: egress registry ignored an event: ${String(error)}`)
     }
@@ -129,6 +163,12 @@ export function createEgressGuard(services) {
       if (blockedExact.has(toolName) || blockedPrefixes.some((prefix) => toolName.startsWith(prefix))) {
         recordDenial(exec, `egress gate: tool ${toolName} is not allowed inside expert sub-sessions`)
         return deny(`[dsh-experts M4] 外发门控：专家子会话禁止调用 ${toolName}（材料内容不得外发）。请改用已读取的本地材料完成分析，并在报告中标注哪些外部信息需要人工另行核实（unverified）。`)
+      }
+      if (kbWriteExact.has(toolName)) {
+        // Read-only knowledge channel policy: an expert session may query the intranet
+        // knowledge base but never publish into it (upload = outbound write).
+        recordDenial(exec, `egress gate: knowledge write channel ${toolName} is not allowed inside expert sub-sessions`)
+        return deny(`[dsh-experts M4] 外发门控：专家子会话禁止调用 ${toolName}（向知识库写入/上传属于外发操作，专家只读）。请改为读取知识库已有条目完成分析；需要归档请由团队入口在用户确认后执行。`)
       }
       if (mcpAllow !== undefined) {
         const server = mcpServerOfToolName(toolName)

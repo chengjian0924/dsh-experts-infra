@@ -20,7 +20,17 @@ import { EMPTY_TEAM_STATE, liveCollectorEnabled } from './config.js'
 import { bundledTeamsDir, templatesDir } from './paths.js'
 import { validateTeam } from './manifest.js'
 import { applyTeamOverlay } from './overlay.js'
-import { composeTeamSkill, readWorkflowTemplate } from './compose.js'
+import {
+  COLLECTOR_SKILL_PREFIX,
+  SPECIALIST_SKILL_PREFIX,
+  COORDINATOR_SKILL_PREFIX,
+  composeCollectorSkill,
+  composeCoordinatorSkill,
+  composeExpertDirectSkill,
+  composePersonaSkill,
+  composeTeamSkill,
+  readWorkflowTemplate,
+} from './compose.js'
 
 const BUNDLED_RANK = 600
 
@@ -118,6 +128,11 @@ export async function discoverTeams(resolved, options = {}) {
       edited: edited || undefined,
       disabledRoster: disabledRoster.length > 0 ? disabledRoster : undefined,
     }))
+    candidates.push(...internalCandidates(resolved, effective, team.source, team.rank, {
+      disabled: state.disabledTeams.includes(manifest.name),
+      edited: edited || undefined,
+      disabledRoster: disabledRoster.length > 0 ? disabledRoster : undefined,
+    }))
   }
   candidates.sort((a, b) => a.name.localeCompare(b.name))
   if (!aborted) assertStateReferences(state, candidates)
@@ -175,12 +190,67 @@ export function dedupeBundledTeams(scanned) {
   return byName
 }
 
+/**
+ * Internal parts of a team (2026-12-26 three-rule rework): the 总经理件, one 人设件
+ * per expert, and the 采集件. They are loadable *prompt bodies*, not teams a user
+ * or model may browse:
+ * - `userInvocable: false` keeps them out of the slash menu, so a team can only be
+ *   entered through `experts-<team>` (slash) or `@` mention — the engine-level half
+ *   of "只有显式调用才加载提示词";
+ * - `modelInvocable: true` is required, because the entry session dispatches by
+ *   *name*: the specialist child loads its own 人设件 (that is what keeps 12 cards
+ *   out of the entry context), and the entry loads the 总经理件 for 第 1 步;
+ * - `metadata.internal` marks them for the panel, the mention lexicon and the
+ *   model-hint audit, which all skip them.
+ * Names never start with `experts-` (src/wiki.js:271 slices that prefix off any
+ * load marker to resolve the owning team, so a prefixed part would mis-attribute).
+ */
+function internalCandidates(resolved, manifest, source, rank, flags = {}) {
+  const disabled = flags.disabled === true
+  const out = []
+  const coordinator = manifest.experts.find((expert) => expert.role === 'coordinator')
+  const base = (name, expertId, role) => ({
+    name,
+    description: `dsh-experts 内部件（${manifest.name} · ${role}），仅在专家团流程内按名装载，不是团队，请勿自主调用。`,
+    invocation: { modelInvocable: true, userInvocable: false },
+    source,
+    provider: resolved.providerName,
+    resourceBase: { kind: 'directory', path: manifest.teamDir },
+    rank,
+    locator: { teamDir: manifest.teamDir, source, rank, variant: role, expertId },
+    path: join(manifest.teamDir, 'team.json'),
+    metadata: {
+      team: manifest.name,
+      internal: true,
+      role,
+      expertId,
+      ...(disabled ? { disabled: true } : {}),
+      ...(flags.edited === undefined ? {} : { edited: true }),
+    },
+  })
+  if (coordinator !== undefined) {
+    out.push(base(`${COORDINATOR_SKILL_PREFIX}${manifest.name}-${coordinator.id}`, coordinator.id, 'coordinator'))
+  }
+  for (const expert of manifest.experts) {
+    out.push(base(`${SPECIALIST_SKILL_PREFIX}${manifest.name}-${expert.id}`, expert.id, 'persona'))
+  }
+  if (resolved.wikiSink === 'mnemon') {
+    out.push(base(`${COLLECTOR_SKILL_PREFIX}${manifest.name}`, undefined, 'collector'))
+  }
+  return out
+}
+
 function toCandidate(resolved, manifest, source, rank, flags = {}) {
   return {
     name: `experts-${manifest.name}`,
     description: manifest.description,
     ...(manifest.whenToUse === undefined ? {} : { whenToUse: manifest.whenToUse }),
-    invocation: { modelInvocable: true, userInvocable: true },
+    // 2026-12-26: the 团长协议 is explicit-invocation only. modelInvocable=false keeps
+    // this candidate out of the model's skill catalog (dsh-tool-skill refuses the load
+    // with SKILL_NOT_MODEL_INVOCABLE), so an unrelated task never sees expert prompts
+    // at all; the slash menu and our `@` mention injection both still work, they go
+    // through userInvocable.
+    invocation: { modelInvocable: false, userInvocable: true },
     source,
     provider: resolved.providerName,
     resourceBase: { kind: 'directory', path: manifest.teamDir },
@@ -245,6 +315,71 @@ function candidateMetadata(manifest) {
  * stays listed for the panel but loads nothing — same semantics as any other
  * unloadable candidate), and teamEdits/card overlays apply to the body.
  */
+/**
+ * Resolve one team by name for callers that hold no candidate (the `@专家` mention
+ * path, 2026-12-26). Scans the single bundled layer, so a name that is not a
+ * discovered team fails loud with the roots searched; the overlay/live-state pass
+ * matches discoverTeams so a disabled team or expert never silently degrades.
+ */
+async function resolveTeamManifest(resolved, teamName, options = {}) {
+  const teamState = typeof options.teamState === 'function' ? options.teamState : () => EMPTY_TEAM_STATE
+  const availableWorkflows = await listWorkflows()
+  const state = teamState()
+  for (const root of teamRoots()) {
+    for (const team of await scanRoot(root.path, root.source, root.rank)) {
+      let name
+      try {
+        name = await readTeamName(team.teamDir)
+      } catch (error) {
+        if (teamName === undefined) throw error
+        continue
+      }
+      if (name !== teamName) continue
+      const manifest = await validateTeam(team.teamDir, { availableWorkflows })
+      const overlay = state.teamEdits.find((edit) => edit.team === manifest.name) ?? null
+      const { manifest: effective, disabledRoster } = applyTeamOverlay(manifest, state, overlay)
+      return { manifest: effective, state, disabledRoster, locator: { teamDir: team.teamDir, source: team.source, rank: team.rank } }
+    }
+  }
+  throw pluginError(
+    `dsh-experts: no team named "${teamName}" under ${teamRoots().map((root) => root.path).join(', ')}`,
+    'TEAM_NOT_FOUND',
+    { teamName },
+  )
+}
+
+/**
+ * 单专家正文（`@某专家`，2026-12-26）：只有这位专家的人设卡 + 单专家协议，
+ * 团长协议与其他 12 张卡都不进上下文。返回 null 表示团队整体停用（调用方据此
+ * 回落到团提示）；专家单独停用是配置状态错误，fail loud 给出可操作的键名。
+ */
+export async function loadExpertDirectBody(resolved, teamName, expertId, options = {}) {
+  const { manifest, state, disabledRoster, locator } = await resolveTeamManifest(resolved, teamName, options)
+  if (state.disabledTeams.includes(manifest.name)) return null
+  if (!manifest.experts.some((expert) => expert.id === expertId)) {
+    throw pluginError(
+      `dsh-experts: team "${manifest.name}" has no expert "${expertId}" (roster: ${manifest.experts.map((expert) => expert.id).join(', ')})`,
+      'INVALID_TEAM',
+      { team: manifest.name, expertId, teamDir: manifest.teamDir },
+    )
+  }
+  if (disabledRoster.some((expert) => expert.id === expertId)) {
+    throw pluginError(
+      `dsh-experts: expert "${manifest.name}/${expertId}" is disabled in the panel; re-enable it to invoke it directly`,
+      'INVALID_CONFIG',
+      { team: manifest.name, expertId },
+    )
+  }
+  const template = await readWorkflowTemplate(manifest.workflow)
+  return composeExpertDirectSkill(manifest, template, expertId, {
+    wikiReadEnabled: resolved.wikiReadEnabled,
+    wikiSink: resolved.wikiSink,
+    wikiMemoryStore: resolved.wikiMemoryStore,
+    teamName: manifest.name,
+    mcpServer: manifest.knowledge?.mcp?.server,
+  })
+}
+
 export async function loadTeam(resolved, candidate, options = {}) {
   if (candidate === null || typeof candidate !== 'object') {
     throw pluginError('dsh-experts: get() requires a candidate object from list()', 'INVALID_CONFIG')
@@ -272,7 +407,7 @@ export async function loadTeam(resolved, candidate, options = {}) {
   const overlay = state.teamEdits.find((edit) => edit.team === manifest.name) ?? null
   const { manifest: effective, disabledRoster, edited } = applyTeamOverlay(manifest, state, overlay)
   const template = await readWorkflowTemplate(manifest.workflow)
-  const content = composeTeamSkill(effective, template, {
+  const composeOptions = {
     wikiReadEnabled: resolved.wikiReadEnabled,
     wikiSink: resolved.wikiSink,
     wikiMemoryStore: resolved.wikiMemoryStore,
@@ -281,12 +416,45 @@ export async function loadTeam(resolved, candidate, options = {}) {
     collectorStateStore: resolved.collectorStateStore,
     collectorMinProbeHours: resolved.collectorMinProbeHours,
     collectorRecollectWeeks: resolved.collectorRecollectWeeks,
-  })
+    teamName: effective.name,
+    mcpServer: effective.knowledge?.mcp?.server,
+  }
+  // One candidate per body (2026-12-26): `locator.variant` picks which prompt the
+  // host is about to inject. The team candidate is the 团长协议; the internals are
+  // loaded by name during the flow. A persona for a roster member removed by
+  // teamEdits between list() and get() resolves to undefined, like any
+  // unloadable candidate.
+  const variant = typeof locator.variant === 'string' ? locator.variant : 'team'
+  const expertId = typeof locator.expertId === 'string' && locator.expertId !== '' ? locator.expertId : undefined
+  let name = `experts-${effective.name}`
+  let description = effective.description
+  let invocation = { modelInvocable: false, userInvocable: true }
+  let content
+  if (variant === 'coordinator' && expertId !== undefined) {
+    name = `${COORDINATOR_SKILL_PREFIX}${effective.name}-${expertId}`
+    description = `专家团内部件（${effective.name}）：${expertId} 的研判与定稿协议，仅由团长装载`
+    invocation = { modelInvocable: true, userInvocable: false }
+    content = composeCoordinatorSkill(effective, template, composeOptions)
+  } else if (variant === 'persona' && expertId !== undefined) {
+    if (!effective.experts.some((expert) => expert.id === expertId)) return undefined
+    name = `${SPECIALIST_SKILL_PREFIX}${effective.name}-${expertId}`
+    description = `专家团内部件（${effective.name}）：${expertId} 的人设卡与输出契约，仅由派遣方装载`
+    invocation = { modelInvocable: true, userInvocable: false }
+    content = composePersonaSkill(effective, template, expertId, composeOptions)
+  } else if (variant === 'collector') {
+    name = `${COLLECTOR_SKILL_PREFIX}${effective.name}`
+    description = `专家团内部件（${effective.name}）：知识库缓存采集作业手册，仅由采集子会话装载`
+    invocation = { modelInvocable: true, userInvocable: false }
+    content = composeCollectorSkill(effective, composeOptions)
+    if (content === null) return undefined
+  } else {
+    content = composeTeamSkill(effective, template, composeOptions)
+  }
   return {
-    name: `experts-${effective.name}`,
-    description: effective.description,
+    name,
+    description,
     ...(effective.whenToUse === undefined ? {} : { whenToUse: effective.whenToUse }),
-    invocation: { modelInvocable: true, userInvocable: true },
+    invocation,
     source: locator.source,
     // M5-3: rank travels with the definition so the mention layer can arbitrate
     // same-term hits across teams deterministically (additive field, no rename).
@@ -316,6 +484,7 @@ export async function loadTeam(resolved, candidate, options = {}) {
       // M8 live state flags (additive):
       ...(edited ? { edited: true } : {}),
       ...(disabledRoster.length > 0 ? { disabledExperts: disabledRoster } : {}),
+      ...(variant === 'team' ? {} : { internal: true, role: variant, ...(expertId === undefined ? {} : { expertId }) }),
     },
   }
 }

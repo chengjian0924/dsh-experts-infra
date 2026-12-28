@@ -7,7 +7,8 @@
   "knowledge": {
     "mcp": {
       "server": "kb"
-    }
+    },
+    "notes": "KB-NOTES.md"
   },
   "reportLanguage": "zh",
   "experts": [

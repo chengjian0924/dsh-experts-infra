@@ -18,7 +18,7 @@
  *          modelHint?, overridden?, card}],
  *          disabledExperts?:[{id, role, modelHint?, overridden?, card}],
   *          escalations:[{from,to,when,priority}],
-  *          reportLanguage, knowledge:{mcp:{server}}?, teamProse?}]} —
+   *          reportLanguage, knowledge:{mcp:{server},notes?}?, teamProse?}]} —
   *          `complete:false` is appended when an abort raced the scan
   *          (SkillCandidate observation semantics). M7-1b detail fields
   *          (escalations/reportLanguage/knowledge/teamProse) mirror the
@@ -286,7 +286,14 @@ function serializeTeams(resolved, candidates, complete) {
       // Optional manifest features stay optional in the payload:
       ...(metadata.knowledge?.mcp?.server === undefined
         ? {}
-        : { knowledge: { mcp: { server: metadata.knowledge.mcp.server } } }),
+        : {
+          knowledge: {
+            mcp: { server: metadata.knowledge.mcp.server },
+            ...(typeof metadata.knowledge.notes === 'string' && metadata.knowledge.notes !== ''
+              ? { notes: metadata.knowledge.notes }
+              : {}),
+          },
+        }),
       ...(typeof metadata.teamProse === 'string' && metadata.teamProse !== ''
         ? { teamProse: metadata.teamProse }
         : {}),

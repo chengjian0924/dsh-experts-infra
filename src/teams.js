@@ -301,7 +301,15 @@ function candidateMetadata(manifest) {
     // Optional features (present only when the team declares them):
     ...(manifest.knowledge?.mcp?.server === undefined
       ? {}
-      : { knowledge: { mcp: { server: manifest.knowledge.mcp.server } } }),
+      : {
+        knowledge: {
+          mcp: { server: manifest.knowledge.mcp.server },
+          // 库内实况文件只回显路径：正文是装配用的，面板不重复拿一份
+          ...(typeof manifest.knowledge.notes === 'string' && manifest.knowledge.notes !== ''
+            ? { notes: manifest.knowledge.notes }
+            : {}),
+        },
+      }),
     ...(manifest.teamProse === '' ? {} : { teamProse: manifest.teamProse }),
   }
 }
@@ -418,6 +426,8 @@ export async function loadTeam(resolved, candidate, options = {}) {
     collectorRecollectWeeks: resolved.collectorRecollectWeeks,
     teamName: effective.name,
     mcpServer: effective.knowledge?.mcp?.server,
+    // 采集手册内联的库内实况短式与面板同源（团队数据文件，热生效）。
+    kbNotesHandbook: effective.kbNotes?.handbook,
   }
   // One candidate per body (2026-12-26): `locator.variant` picks which prompt the
   // host is about to inject. The team candidate is the 团长协议; the internals are

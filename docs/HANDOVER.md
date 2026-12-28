@@ -21,7 +21,7 @@
 | M5-1 团队热更新 | 分层非递归 fs.watch + debounce 失效技能目录/词典缓存；watch 不可用自动退化 mtime+size 轮询（Node18/20/22 × ubuntu/windows 可移植） | `src/watch.js` | 单测 13 + 接线 e2e 3 + 真实 fs 冒烟 |
 | M5-2 modelHint 审计 | `subagent/descriptor` 事后一致性校验，偏差单条告警（无会话内容）；`modelHintAuditEnabled` 默认 true。**硬强制不可达**（seams S6），只审不拦 | `src/modelhint.js` | 单测 7 |
 | M5-3 `@` 冲突仲裁 | 限定语法 `@团队名/专家id`；`mentionArbitration=ask`（默认）/`nearest`；修复自家 id 自我碰撞误判 | `src/mention.js` | 测试 +16 |
-| M6 知识通道（MCP） | `team.json` 可选 `knowledge.mcp.server`（名字规则 `[A-Za-z0-9_-]{1,32}` 与 harness 同源）；模板注入知识纪律；`egressMcpAllowServers` 放行名单 | `src/mcp.js` | 测试 +25 |
+| M6 知识通道（MCP） | `team.json` 可选 `knowledge.mcp.server`（名字规则 `[A-Za-z0-9_-]{1,32}` 与 harness 同源）；模板注入知识纪律；`egressMcpAllowServers` 放行名单。2026-12-28 第十五轮补 `knowledge.notes`：指向团队目录根下的库内实况文件（`KB-NOTES.md`，两个单行分节 `检索实况`／`采集手册短式`），由 `src/manifest.js` 解析成 `manifest.kbNotes`、装配层注入——**改措辞走 watcher 热生效，不必重启宿主** | `src/mcp.js`、`src/manifest.js` | 测试 +25（notes 侧另 +16） |
 
 ### 面板与交互（M7–M9、M11–M12）
 

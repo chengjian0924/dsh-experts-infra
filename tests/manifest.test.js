@@ -179,6 +179,73 @@ describe('validateTeam (fail-loud violations)', () => {
     expectInvalid({ name: 't-mcpsrv', knowledge: { mcp: { server: 'kb server' } } }, (m) => m.includes('mcp.server must be an MCP server name')))
   it('blank knowledge.mcp.server rejected', () =>
     expectInvalid({ name: 't-mcpblank', knowledge: { mcp: { server: '   ' } } }, (m) => m.includes('mcp.server must be an MCP server name')))
+
+  // ---- knowledge.notes (库内实况数据文件，2026-12-28 从 compose.js 常量迁来) ----
+  // 文本要**逐字**拼进装配段落中间，所以这里的约束与卡片同源：单行、无竖线、无 4+ 反引号围栏。
+  // 拼错的键、坏路径、坏分节都必须 fail loud 且一次定位到字段——静默跳过等于把假阴性送回正文。
+  const NOTES_OK = '## 检索实况\n库内没有叫「月报」的文件。\n\n## 采集手册短式\n文件名与正文都不含「月报」二字\n'
+  const FENCE4 = '`'.repeat(4)
+
+  // `notes` 传 undefined = 整条 notes 不声明；传字符串 = 按声明走（含坏值，交给断言）。
+  async function notesTeam(name, notes, file = NOTES_OK, knowledge) {
+    return writeTeam(root, {
+      name,
+      knowledge: knowledge ?? { mcp: { server: 'njcb-kb' }, ...(notes === undefined ? {} : { notes }) },
+    }, file === null ? {} : { 'KB-NOTES.md': file })
+  }
+  async function expectNotesError(teamDir, code, matcher) {
+    await assert.rejects(
+      () => validateTeam(teamDir, WORKFLOWS),
+      (error) => error.code === code && error.message.includes('knowledge.notes') && (!matcher || matcher(error.message)),
+    )
+  }
+  /** 写一个 notes 变体团队，断言它按 code 报错。 */
+  async function notesFails(name, notes, file, matcher, code = 'INVALID_TEAM') {
+    await expectNotesError(await notesTeam(name, notes, file), code, matcher)
+  }
+
+  it('notes 未知键（拼写保护）', () =>
+    expectInvalid({ name: 't-notekey', knowledge: { mcp: { server: 'kb' }, note: 'KB-NOTES.md' } }, (m) => m.includes('unknown key')))
+  it('notes 非字符串', () => notesFails('t-notetype', 7, undefined, (m) => m.includes('must be a non-empty relative path')))
+  it('notes 空白串', () => notesFails('t-noteblank', '   ', undefined, (m) => m.includes('must be a non-empty relative path')))
+  it('只声明 notes、没声明 mcp.server → 要求补齐通道声明', async () => {
+    await expectNotesError(
+      await notesTeam('t-notenomcp', undefined, NOTES_OK, { notes: 'KB-NOTES.md' }),
+      'INVALID_TEAM',
+      (m) => m.includes('requires knowledge.mcp.server'),
+    )
+  })
+  it('notes 路径逃逸出团队目录', () => notesFails('t-noteescape', '../KB-NOTES.md', undefined, (m) => m.includes('escape')))
+  it('notes 文件缺失 → KB_NOTES_READ_FAILED（不是静默跳过）', () =>
+    notesFails('t-notemissing', 'KB-NOTES.md', null, (m) => m.includes('not found'), 'KB_NOTES_READ_FAILED'))
+  it('notes 指向目录而非文件 → KB_NOTES_READ_FAILED', async () => {
+    const teamDir = await notesTeam('t-notedir', 'KB-NOTES.md', null)
+    await mkdir(join(teamDir, 'KB-NOTES.md'), { recursive: true })
+    await expectNotesError(teamDir, 'KB_NOTES_READ_FAILED', (m) => m.includes('not a regular file'))
+  })
+  it('缺分节', () => notesFails('t-notes-missing-sec', 'KB-NOTES.md', '## 检索实况\n只有上半段。\n', (m) => m.includes('missing section "## 采集手册短式"')))
+  it('未知分节', () => notesFails('t-notes-unknown-sec', 'KB-NOTES.md', NOTES_OK + '\n## 随手加的\n无意义\n', (m) => m.includes('unknown section')))
+  it('重复分节', () => notesFails('t-notes-dup-sec', 'KB-NOTES.md', NOTES_OK + '\n## 检索实况\n又来一遍\n', (m) => m.includes('repeats section')))
+  it('空分节', () => notesFails('t-notes-empty-sec', 'KB-NOTES.md', '## 检索实况\n\n## 采集手册短式\n短式\n', (m) => m.includes('is empty')))
+  it('分节多行（拼进段落中间，必须单行）', () =>
+    notesFails('t-notes-multiline', 'KB-NOTES.md', '## 检索实况\n第一行\n第二行\n\n## 采集手册短式\n短式\n', (m) => m.includes('must be a single line')))
+  it('分节含竖线（破坏花名册表结构）', () =>
+    notesFails('t-notes-pipe', 'KB-NOTES.md', '## 检索实况\n含 | 的文本\n\n## 采集手册短式\n短式\n', (m) => m.includes('contains "|"')))
+  it('分节含 4+ 反引号围栏（破坏技能正文围栏）', () =>
+    notesFails('t-notes-fence', 'KB-NOTES.md', `## 检索实况\n${FENCE4}围栏内文本\n\n## 采集手册短式\n短式\n`, (m) => m.includes('4+ backtick fence')))
+  it('单节超 8KB', () =>
+    notesFails('t-notes-bigsec', 'KB-NOTES.md', `## 检索实况\n${'汉'.repeat(3000)}\n\n## 采集手册短式\n短式\n`, (m) => m.includes('exceeds 8192 bytes')))
+  it('整文件超 16KB', () =>
+    notesFails('t-notes-bigfile', 'KB-NOTES.md', `## 检索实况\n${'汉'.repeat(3000)}\n\n## 采集手册短式\n${'字'.repeat(3000)}\n`, (m) => m.includes('exceeds 16384 bytes')))
+
+  it('accepts knowledge.notes and freezes the parsed sections', async () => {
+    const teamDir = await notesTeam('demo-notes-ok', 'KB-NOTES.md')
+    const manifest = await validateTeam(teamDir, WORKFLOWS)
+    assert.deepEqual(manifest.knowledge, { mcp: { server: 'njcb-kb' }, notes: 'KB-NOTES.md' })
+    assert.ok(Object.isFrozen(manifest.knowledge))
+    assert.deepEqual(manifest.kbNotes, { search: '库内没有叫「月报」的文件。', handbook: '文件名与正文都不含「月报」二字' })
+    assert.ok(Object.isFrozen(manifest.kbNotes))
+  })
   it('oversized card rejected', async () => {
     const teamDir = await writeTeam(root, { name: 't-bigcard' })
     await writeFile(join(teamDir, 'experts', 'lead.md'), 'x'.repeat(32 * 1024 + 1), 'utf8')

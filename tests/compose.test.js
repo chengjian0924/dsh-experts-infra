@@ -13,6 +13,7 @@ import {
 } from '../src/compose.js'
 import { validateTeam } from '../src/manifest.js'
 import { bundledTeamsDir } from '../src/paths.js'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const WORKFLOWS = { availableWorkflows: ['review', 'advice'] }
@@ -225,9 +226,57 @@ describe('总经理件 (composeCoordinatorSkill)', () => {
   it('teams without a knowledge channel get the absent-policy line', async () => {
     const m = await manifest()
     const template = await readWorkflowTemplate('advice')
-    const bare = composeCoordinatorSkill({ ...m, knowledge: undefined }, template, COLLECTOR_OPTS)
+    const bare = composeCoordinatorSkill({ ...m, knowledge: undefined, kbNotes: undefined }, template, COLLECTOR_OPTS)
     assert.match(bare, /\*\*知识通道\*\*：本团队未声明知识库通道/)
     assert.ok(!/\{\{[A-Z_]+\}\}/.test(bare))
+  })
+  it('库内实况取自团队数据文件，装配层不留硬编码', async () => {
+    // 2026-12-28 数据化：文本从 src/compose.js 常量搬进 teams/njcb-digital-banking/KB-NOTES.md
+    // （team.json `knowledge.notes` 声明）。搬动的目的是**改措辞不必重启宿主**——那份文件落在
+    // watcher 监视的团队根目录里，改动即热失效重载。所以这里反过来锁：装配正文必须跟着数据走。
+    const m = await manifest()
+    assert.equal(typeof m.kbNotes?.search, 'string', 'validateTeam 要解析出 kbNotes.search')
+    assert.equal(typeof m.kbNotes?.handbook, 'string', 'validateTeam 要解析出 kbNotes.handbook')
+    // 随包团队的实况文件与装配正文同源：正文里那句话必须在文件里能原文找到
+    const notesFile = await readFile(join(bundledTeamsDir(), 'njcb-digital-banking', 'KB-NOTES.md'), 'utf8')
+    assert.ok(notesFile.includes(m.kbNotes.search), '装配注入的句子必须来自 KB-NOTES.md 原文')
+    assert.ok(notesFile.includes(m.kbNotes.handbook), '采集手册短式必须来自 KB-NOTES.md 原文')
+
+    // 换掉数据，六个面都要跟着换——证明常量真的没了，而不是两处各存一份
+    const SENTINEL = '哨兵文本-SENTINEL-KB-9F3'
+    const swapped = { ...m, kbNotes: Object.freeze({ search: SENTINEL, handbook: m.kbNotes.handbook }) }
+    const template = await readWorkflowTemplate('advice')
+    const bodies = {
+      团长件: composeTeamSkill(swapped, template, COLLECTOR_OPTS),
+      总经理件: composeCoordinatorSkill(swapped, template, COLLECTOR_OPTS),
+      人设件: composePersonaSkill(swapped, template, 'general-admin', COLLECTOR_OPTS),
+      单专家件: composeExpertDirectSkill(swapped, template, 'general-admin', COLLECTOR_OPTS),
+    }
+    for (const [name, body] of Object.entries(bodies)) {
+      assert.ok(body.includes(SENTINEL), `${name} 没吃到团队数据`)
+      assert.equal(body.split(SENTINEL).length - 1, 1, `${name} 重复注入了库内实况`)
+      assert.ok(!body.includes('库内没有叫「月报」的文件'), `${name} 残留装配层硬编码的旧常量`)
+    }
+    // 采集件吃的是 handbook 分节（短式），与 search 分节各自独立
+    const collector = composeCollectorSkill(swapped, COLLECTOR_OPTS)
+    assert.ok(collector.includes(m.kbNotes.handbook), '采集手册短式没吃到团队数据')
+    assert.ok(!collector.includes(SENTINEL), '采集手册不该内联长式')
+  })
+
+  it('库内实况缺席的团队，装配正文不留痕迹也不留空转标点', async () => {
+    // 未接知识库、或接了库但没写 notes 文件的团队，不得凭空出现检索实况。
+    // 注入闸门是**团队数据**（kbNotes），不是 mcp 通道声明：notes 缺席即整段消失，
+    // 装配层不留任何兜底文本（留了就等于把「随部署而变的事实」又钉回代码里）。
+    const TRAP = '库内没有叫「月报」的文件'
+    const m = await manifest()
+    const template = await readWorkflowTemplate('advice')
+    const bareTeam = composeTeamSkill({ ...m, knowledge: undefined, kbNotes: undefined }, template, COLLECTOR_OPTS)
+    assert.ok(!bareTeam.includes(TRAP), '没有库内实况就不该出现在团长件')
+    const bareCollector = composeCollectorSkill({ ...m, kbNotes: undefined }, COLLECTOR_OPTS)
+    assert.ok(!bareCollector.includes('库内文件名与正文都不含'), 'notes 缺席时采集手册短式也要整段消失')
+    // 消失得干净：短式连同它的分隔符一起走，不能留下空转的分号（${handbookFacts} 的尾「；」来自数据）
+    assert.ok(!bareCollector.includes('；；'), '采集手册留下空转的分号')
+    assert.ok(bareCollector.includes('取 `list[].id`；`keyword` 是单关键词模糊匹配'), '短式缺席后前后句要自然接上')
   })
 
   it('库内命名实况（部门当期材料无「月报」字样）覆盖到会查库的每一档，且只写一遍', async () => {

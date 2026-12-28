@@ -18,13 +18,21 @@ const PRIORITIES = ['P0', 'P1', 'P2']
 const EXPERT_KEYS = ['id', 'role', 'card', 'modelHint']
 const ESCALATION_KEYS = ['from', 'to', 'when', 'priority']
 const MANIFEST_KEYS = ['name', 'displayName', 'description', 'whenToUse', 'workflow', 'knowledge', 'experts', 'escalations', 'reportLanguage']
-const KNOWLEDGE_KEYS = ['mcp']
+const KNOWLEDGE_KEYS = ['mcp', 'notes']
 const KNOWLEDGE_MCP_KEYS = ['server']
 const MAX_EXPERTS = 13
 const MAX_DESCRIPTION = 500
 const MAX_DISPLAY_NAME = 100
 const MAX_CARD_BYTES = 32 * 1024
 const CARD_FENCE_PATTERN = /^\s*`{4,}/m
+
+// 2026-12-28: 「库内实况」从 compose.js 常量搬进团队数据文件（team.json
+// knowledge.notes 指向它）。文本被逐字拼进装配段落中间，所以约束与人设卡片同源：
+// 单行、无管道符、无 4+ 反引号围栏、有字节上限。分节名是封闭词汇表——多一节即拼写错误。
+const MAX_KB_NOTES_BYTES = 16 * 1024
+const MAX_KB_NOTES_SECTION_BYTES = 8 * 1024
+const KB_NOTES_SECTIONS = Object.freeze(['检索实况', '采集手册短式'])
+const KB_NOTES_KEYS = Object.freeze(['search', 'handbook'])
 
 // Single source of truth for the card-size/fence limits; config.js reuses
 // both for teamEdits card overrides so file cards and edited cards follow
@@ -77,23 +85,23 @@ function rejectUnknownKeys(teamDir, object, allowed, where) {
  * drive-relative on win32 and escapes via resolve), NUL bytes, and `..`
  * escapes are rejected on every platform.
  */
-async function assertInsideTeamDir(teamDir, cardPath) {
+async function assertInsideTeamDir(teamDir, cardPath, label = 'expert card') {
   if (typeof cardPath !== 'string' || cardPath.trim() === '') {
-    fail(teamDir, `expert card must be a non-empty relative path, got ${JSON.stringify(cardPath)}`)
+    fail(teamDir, `${label} must be a non-empty relative path, got ${JSON.stringify(cardPath)}`)
   }
   if (cardPath.includes('\0')) {
-    fail(teamDir, `expert card path contains a NUL byte: ${JSON.stringify(cardPath)}`)
+    fail(teamDir, `${label} path contains a NUL byte: ${JSON.stringify(cardPath)}`)
   }
   if (isAbsolute(cardPath)) {
-    fail(teamDir, `expert card must be relative, got absolute path ${cardPath}`)
+    fail(teamDir, `${label} must be relative, got absolute path ${cardPath}`)
   }
   if (/^[A-Za-z]:/.test(cardPath)) {
-    fail(teamDir, `expert card must not carry a drive prefix: ${cardPath}`)
+    fail(teamDir, `${label} must not carry a drive prefix: ${cardPath}`)
   }
   const resolved = resolve(teamDir, cardPath)
   const rel = relative(teamDir, resolved)
   if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`)) {
-    fail(teamDir, `expert card escapes the team directory: ${cardPath}`)
+    fail(teamDir, `${label} escapes the team directory: ${cardPath}`)
   }
   let realTarget
   let realTeamDir
@@ -105,9 +113,89 @@ async function assertInsideTeamDir(teamDir, cardPath) {
   }
   const realRel = relative(realTeamDir, realTarget)
   if (realRel === '' || realRel === '..' || realRel.startsWith('..\\') || realRel.startsWith('../')) {
-    fail(teamDir, `expert card escapes the team directory via symlink: ${cardPath}`)
+    fail(teamDir, `${label} escapes the team directory via symlink: ${cardPath}`)
   }
   return resolved
+}
+
+/**
+ * Read the team's KB-reality notes (team.json `knowledge.notes`) into
+ * `{ search, handbook }` — the two passages compose splices into the assembled
+ * bodies. Kept out of the skill text on purpose: the file's own preamble and
+ * maintainer comments are data-side only, never model-facing.
+ */
+async function readKbNotes(teamDir, notesPath) {
+  const resolved = await assertInsideTeamDir(teamDir, notesPath, 'knowledge.notes')
+  let info
+  try {
+    info = await stat(resolved)
+  } catch (cause) {
+    throw pluginError(
+      `dsh-experts: knowledge.notes file not found: ${resolved} (referenced by ${join(teamDir, 'team.json')})`,
+      'KB_NOTES_READ_FAILED',
+      { teamDir, path: resolved, cause },
+    )
+  }
+  if (!info.isFile()) {
+    throw pluginError(
+      `dsh-experts: knowledge.notes is not a regular file: ${resolved}`,
+      'KB_NOTES_READ_FAILED',
+      { teamDir, path: resolved },
+    )
+  }
+  if (info.size > MAX_KB_NOTES_BYTES) {
+    fail(teamDir, `knowledge.notes exceeds ${MAX_KB_NOTES_BYTES} bytes: ${notesPath} (${info.size} bytes)`)
+  }
+  let content
+  try {
+    content = await readFile(resolved, 'utf8')
+  } catch (cause) {
+    throw pluginError(
+      `dsh-experts: knowledge.notes unreadable: ${resolved}`,
+      'KB_NOTES_READ_FAILED',
+      { teamDir, path: resolved, cause },
+    )
+  }
+
+  const bodies = new Map()
+  let current = null
+  for (const line of content.split('\n')) {
+    const heading = /^##\s+(.+?)\s*$/.exec(line)
+    if (heading !== null) {
+      const title = heading[1].trim()
+      if (!KB_NOTES_SECTIONS.includes(title)) {
+        fail(teamDir, `knowledge.notes has unknown section "## ${title}" (${notesPath}); allowed: ${KB_NOTES_SECTIONS.map((section) => `## ${section}`).join(', ')}`)
+      }
+      if (bodies.has(title)) fail(teamDir, `knowledge.notes repeats section "## ${title}" (${notesPath})`)
+      current = []
+      bodies.set(title, current)
+      continue
+    }
+    current?.push(line)
+  }
+
+  const notes = {}
+  for (const [index, title] of KB_NOTES_SECTIONS.entries()) {
+    const key = KB_NOTES_KEYS[index]
+    if (!bodies.has(title)) {
+      fail(teamDir, `knowledge.notes is missing section "## ${title}" (${notesPath}); required sections: ${KB_NOTES_SECTIONS.map((section) => `## ${section}`).join(', ')}`)
+    }
+    const body = bodies.get(title).join('\n').trim()
+    if (body === '') fail(teamDir, `knowledge.notes section "## ${title}" is empty (${notesPath})`)
+    if (body.includes('\n')) {
+      fail(teamDir, `knowledge.notes section "## ${title}" must be a single line (it is spliced inline into an assembled paragraph): ${notesPath}`)
+    }
+    if (body.includes('|')) fail(teamDir, `knowledge.notes section "## ${title}" contains "|" (would break markdown structure): ${notesPath}`)
+    if (CARD_FENCE_PATTERN.test(body)) {
+      fail(teamDir, `knowledge.notes section "## ${title}" contains a 4+ backtick fence line which would break skill-body fencing: ${notesPath}`)
+    }
+    const bytes = Buffer.byteLength(body, 'utf8')
+    if (bytes > MAX_KB_NOTES_SECTION_BYTES) {
+      fail(teamDir, `knowledge.notes section "## ${title}" exceeds ${MAX_KB_NOTES_SECTION_BYTES} bytes (${bytes}): ${notesPath}`)
+    }
+    notes[key] = body
+  }
+  return Object.freeze(notes)
 }
 
 async function readCard(teamDir, cardPath) {
@@ -263,6 +351,7 @@ export async function validateTeam(teamDir, { availableWorkflows }) {
   }
 
   const knowledge = parsed.knowledge
+  let kbNotes
   if (knowledge !== undefined) {
     if (!isPlainObject(knowledge)) fail(teamDir, 'knowledge must be an object')
     rejectUnknownKeys(teamDir, knowledge, KNOWLEDGE_KEYS, 'knowledge')
@@ -273,6 +362,18 @@ export async function validateTeam(teamDir, { availableWorkflows }) {
       if (typeof mcp.server !== 'string' || !MCP_SERVER_NAME.test(mcp.server)) {
         fail(teamDir, `knowledge.mcp.server must be an MCP server name ([A-Za-z0-9_-]{1,32}), got ${JSON.stringify(mcp.server)}`)
       }
+    }
+    // 库内实况文件：只有接了知识库通道的团队才谈得上「库内怎么检索」，
+    // 声明 notes 却没 server 一律按拼写/配置错误对待（fail loud，不静默忽略）。
+    const notes = knowledge.notes
+    if (notes !== undefined) {
+      if (typeof notes !== 'string' || notes.trim() === '') {
+        fail(teamDir, `knowledge.notes must be a non-empty relative path, got ${JSON.stringify(notes)}`)
+      }
+      if (mcp?.server === undefined) {
+        fail(teamDir, 'knowledge.notes requires knowledge.mcp.server (库内实况只对声明了知识库通道的团队有意义)')
+      }
+      kbNotes = await readKbNotes(teamDir, notes.trim())
     }
   }
 
@@ -306,7 +407,11 @@ export async function validateTeam(teamDir, { availableWorkflows }) {
     whenToUse: whenToUse === undefined ? undefined : whenToUse.trim(),
     workflow,
     reportLanguage,
-    knowledge: knowledge === undefined ? undefined : Object.freeze({ mcp: knowledge.mcp === undefined ? undefined : Object.freeze({ server: knowledge.mcp.server }) }),
+    knowledge: knowledge === undefined ? undefined : Object.freeze({
+      mcp: knowledge.mcp === undefined ? undefined : Object.freeze({ server: knowledge.mcp.server }),
+      ...(knowledge.notes === undefined ? {} : { notes: knowledge.notes.trim() }),
+    }),
+    ...(kbNotes === undefined ? {} : { kbNotes }),
     experts: Object.freeze(
       experts.map((expert) => ({
         id: expert.id,

@@ -14,6 +14,7 @@ export const ERROR_CODES = Object.freeze([
   'INVALID_CONFIG', // plugin config failed validation
   'INVALID_TEAM', // team manifest (team.json) failed validation
   'CARD_READ_FAILED', // an expert card referenced by the manifest is unreadable
+  'KB_NOTES_READ_FAILED', // the knowledge.notes facts file referenced by team.json is missing or unreadable
   'TEMPLATE_MISSING', // the workflow named by a team has no template file
   'TEAM_NOT_FOUND', // a mention or load asked for a team name that discovery does not know
   'TEAM_READ_FAILED', // team directory, team.json, or TEAM.md could not be read

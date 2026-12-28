@@ -2,6 +2,40 @@
 
 ## 0.2.0 (2026-12-28)
 
+- **库内实况从代码常量改为团队数据文件**（2026-12-28 第十五轮；承接第十四轮收口时我提的那条建议——
+  「这类库内实况以后还会调，每次都要重启宿主挺烦」，用户拍板「按照你的建议，改一下吧」）。
+  （1）**动因**：第十四轮把事实钉在 `src/compose.js` 的 `KB_MONTHLY_NAMING_TRAP` 常量上，而插件是软链进
+  profile 的——宿主 ESM 模块缓存把装配正文钉在启动那一刻的代码版本，改常量必须重启宿主才见效（第十四轮
+  用户报「GUI 里还是旧文本」即此因）。改成团队数据后，文件落在 `src/watch.js` 监视的团队根目录里，
+  改动 → `SkillProviderControl.invalidate()` → 下次装载重读磁盘，**热生效、不必重启**。
+  监视是**分层非递归**的（团队根、团队目录本身、`<team>/experts` 三层），所以实况文件必须直接放在
+  团队目录**根下**，放子目录即脱离监视——这条写进了 `KB-NOTES.md` 的文件头注释。
+  （2）**新数据面**：`teams/njcb-digital-banking/KB-NOTES.md`（2,419B）由旧常量逐字倒出两个分节——
+  `## 检索实况`（1,492B／602 字，注进总经理件、人设件、单专家件、团长件）与 `## 采集手册短式`
+  （317B／131 字，内联进 collector 手册）；`team.json` 用 `knowledge.notes: "KB-NOTES.md"` 声明。
+  （3）**校验**（`src/manifest.js`）：`KNOWLEDGE_KEYS` 加 `notes`；`readKbNotes()` 走与卡片同源的边界与
+  形状约束——路径必须落在团队目录内（`assertInsideTeamDir` 加 label 形参，卡片报错文本不变）、缺文件／
+  指向目录 → 新错误码 `KB_NOTES_READ_FAILED`（**不静默跳过**，宪法红线 2）、整档 ≤16KB、必须恰好
+  `检索实况`＋`采集手册短式` 两个分节（缺／多／重／未知一律 `INVALID_TEAM`）、每节单行且不含竖线与
+  4+ 反引号围栏、单节 ≤8KB；`notes` 必须与 `knowledge.mcp.server` 同时声明，只写 notes 直接 fail loud。
+  解析结果挂 `manifest.kbNotes = {search, handbook}`（overlay 的 `{...manifest}` 展开自然存活）。
+  （4）**装配**（`src/compose.js`）：常量删除，改 `kbFacts(manifest, key = 'search')`；四处注入点
+  （人设件段尾、`knowledgePolicy` 列表尾、团长件「入口直接检索时的库内实况」段、采集手册短式）
+  全部吃数据，**notes 缺席即整段消失**——采集手册那条连尾分隔「；」一起来自数据，缺席时不留空转分号。
+  团长件那段的闸门由「声明了 mcp 通道」改成「有 notes」：没实况文本就不硬凑一节。
+  （5）**零改写取证**：迁移前后各跑一次装配（改动前＝常量版工作区，改动后＝团队数据版），对六档正文
+  （团长件／总经理件／人设件／负责人件／采集件／单专家件）× advice／review 共 12 个组合算字节数 + sha256
+  并逐行 diff，**全等**（advice 团长件 26,400B、总经理件 27,906B、人设件 14,030B、负责人件 18,428B、
+  采集件 14,812B、单专家件 15,630B；review 分别 25,934／27,946／14,215／18,608／14,812／15,733）——
+  未动任何措辞，只换了文本的来源。
+  （6）**测试**：496 → **515 全绿**（`npm run guard` 20/20）。`tests/manifest.test.js` +17 例反例
+  （含 `KB_NOTES_READ_FAILED` 两条与四条分节形状约束）；`tests/compose.test.js` 新增两例——哨兵替换证明
+  常量真没了（四个检索面跟着数据换、旧文本零残留）、notes 缺席证明不留痕迹与空转标点；原「未接知识库不注入」
+  断言从 `{knowledge: undefined}` 改为 `{knowledge: undefined, kbNotes: undefined}`（闸门已换）。
+  面板载荷（`src/teams.js` candidateMetadata / `src/web.js`）回显 `knowledge.notes` 路径，不重复带正文。
+  （7）**边界**：这是数据面扩容，不是给团队开脚本口子——`notes` 只是被读取校验的文本路径，引擎仍不执行
+  团队目录里的任何可执行内容（宪法红线 3 不变）；无 notes 的既有团队行为完全不变。
+
 - **M3 新增 `expert-load` 档：`@单专家` 也留痕**（2026-12-28 用户拍板）。`src/config.js` 的 `triggerScope`
   白名单加 `expert-load`（报错文案改枚举拼装）；`src/wiki.js` 新增 `loadMarkerDetails()` 分档（团卡 vs
   单专家件，靠装配正文头尾段 `· 单专家：<中文名>` 识别，`teamFromLoadMarkers` 保留原签名），turn 记录加

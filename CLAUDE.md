@@ -19,7 +19,7 @@
 | Node >= 18 可运行（开发机 v24） | engines 字段 + CI 的 node 矩阵 |
 | 所有抛错走 errors.js 的 `pluginError(msg, code, details)`，code 为稳定大写蛇值 | 代码评审清单 + guard: src/ 内 `throw new Error(` 直接出现即 fail |
 | 错误码词汇表是 errors.js 导出的 `ERROR_CODES`（单一事实源） | guard: 双向同步扫描——用了未声明的码、声明了未用的码都红 |
-| manifest 校验拒绝未知字段（拼写保护）、拒绝路径逃逸（含 Windows 盘符前缀与 NUL）、强制恰好一个 coordinator；内联进技能 body 的自由文本字段必须单行且不含管道符；卡片不得含 4+ 反引号围栏行 | tests/manifest.test.js 对应反例必须红 |
+| manifest 校验拒绝未知字段（拼写保护）、拒绝路径逃逸（含 Windows 盘符前缀与 NUL）、强制恰好一个 coordinator；内联进技能 body 的自由文本字段必须单行且不含管道符；卡片不得含 4+ 反引号围栏行；`knowledge.notes` 指向的库内实况文件受同样边界约束，且必须与 `knowledge.mcp.server` 同时声明、分节恰好是 `检索实况`／`采集手册短式`（缺文件或指向目录 → `KB_NOTES_READ_FAILED`，绝不静默跳过） | tests/manifest.test.js 对应反例必须红 |
 | 发现仅一个固定层：随包 teams/（rank 600）；用户自定义团队通道（项目/用户/teamDirs）已于 2026-12-17 拍板移除，残留配置键 fail loud 报未知键；层内同名团队 fail loud `INVALID_TEAM` 给出两个冲突路径（不再有跨层遮蔽语义） | tests/config.test.js 已删键防回归 + tests/teams.test.js dedupeBundledTeams 用例 |
 | 组装出的正文分五类，各自自包含（2026-12-26 三档边界）：**团长件** `experts-<team>`＝花名册表 + 升级矩阵表 + 工作流模板 + 团队约定 + 第 0 步入口义务，**不再内联人设卡与采集手册**；**总经理件** `coordinator-<team>-<id>`＝本人卡 + 研判纪律 + 派遣清单形状 + 报告交付结构；**人设件** `specialist-<team>-<id>`＝卡 + 回传契约；**采集件** `collector-<team>`；**单专家件**＝卡 + 单专家协议。团队候选 `invocation:{modelInvocable:false,userInvocable:true}`，内部件 `{modelInvocable:true,userInvocable:false}` 且名不得以 `experts-` 开头（`src/wiki.js` 按该前缀切团队 id） | tests/compose.test.js 断言五件各节存在且互不越界；tests/teams.test.js 锁 invocation 边界、内部件命名与团枚举 |
 | 专家发现协议只用保守 JSON Schema 子集（type/properties/items/required/additionalProperties/enum），作为 prompt 文本协议传给 specialist | 模板内 schema 由 tests/compose.test.js 解析断言子集 |

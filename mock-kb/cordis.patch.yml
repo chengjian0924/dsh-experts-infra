@@ -1,0 +1,95 @@
+# njcb-kb-mock 组合包补丁（link 安装后由 DSH 随包应用，与真实 kb-config 同机制）。
+#
+# 市场看 package.json 的 dsh 字段认插件，看 dsh.bundle.patch 认这个包是个 profile
+# 层补丁。所以这里必须自带补丁：装完就生效，不需要用户再跑 patch 命令。
+#
+# 两条行：
+#   njcb-kb-mock-config — 设置页表单；它的模块在被导入时会把包里的 payload/kb_mcp_server.py
+#                          同步到 <DSH_HOME>\kb-mcp-mock\，所以排在前面。
+#   mcp-kb              — MCP 桥接，args 指向上一步同步好的同一个脚本；起不来会自动重试。
+#
+# 这两个行会被按“包插入”的规则登记：卸载时只删这里的行，不动别人的配置。
+#
+# 本文件由 patch/rows-config.yml + patch/rows-mcp.yml 拼装，改补丁请改那两个分片再重新拼装，
+# 免得两处漂移（拼装方式见 mock-kb/README-MIRROR.md）。落盘目录用 kb-mcp-mock（真实包用
+# kb-mcp），两包可在同一台机器上并存试跑；但 serverName 同为 kb，**不要在同一 profile 里
+# 同时启用真实 kb-config 与本模拟件**。装完自检：node smoke-mirror.mjs（33 项断言）。
+# 遗留的 Node-only 变体见 patch/rows-node.yml（不被加载）。
+
+- insert:
+    - id: njcb-kb-mock-config
+      name: '@local/njcb-kb-mock'
+      config:
+        # settings.json 路径；缺省即 $DSH_HOME/kb-mcp-mock/settings.json（Windows 下为反斜杠路径）
+        settingsPath: !!js "dshHomePath('kb-mcp-mock', 'settings.json')"
+
+    - id: mcp-kb
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        # 工具命名空间：模型看到的工具名为 mcp__kb__<原始名>，如 mcp__kb__kb_ask
+        serverName: kb
+        transport: stdio
+
+        # 解释器：优先用环境变量 KB_PYTHON 指定的 Python；否则自动定位 DSH 自带
+        # Python（$DSH_HOME/dsh-runtimes/dsh-primary-runtime/dependencies/python，
+        # Windows 下为反斜杠路径）。mac/linux 的解释器在 bin/python3 这一级，win32 在
+        # bin/python.exe，所以这里按平台取三元；!!js 一行内做不了存在性探测，
+        # 带探测的完整发现序（再往后是 python/python.exe 与 PATH 上的 python3/python）
+        # 由 bin/patch.mjs 打印，不在位时把解释器绝对路径导出为 KB_PYTHON 覆盖本行即可。
+        command: !!js "process.env.KB_PYTHON || (process.platform === 'win32' ? dshHomePath('dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', 'bin', 'python.exe') : dshHomePath('dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', 'bin', 'python3'))"
+
+        # 桥接脚本：优先 KB_MCP_SCRIPT；否则默认 $DSH_HOME/kb-mcp-mock/kb_mcp_server.py（Windows 下为反斜杠路径）
+        args:
+          - !!js "process.env.KB_MCP_SCRIPT || dshHomePath('kb-mcp-mock', 'kb_mcp_server.py')"
+
+        # 单次工具调用超时：适配服务读取超时 120s，问答/导入可能更久，给 180s。
+        toolCallTimeoutMs: 180000
+        # 启动连接失败不拒绝插件激活（仍会记日志）；内网服务偶尔未就绪时更稳。
+        failOnStartupError: false
+        reconnect:
+          enabled: true
+          initialDelayMs: 500
+          maxDelayMs: 30000
+          maxAttempts: 10
+
+        # ── 桥接运行参数 ──────────────────────────────────────────────────
+        # 连接参数（KB_BASE_URL/KB_APP_CODE/KB_LOGIN_NAME/KB_USER_ID/KB_MODEL）
+        # 不在本文件填写，由“设置 → 知识库配置（模拟）”表单写入 settings.json，
+        # 桥接脚本每次调用前自动读取并覆盖环境变量，保存即生效。
+        env:
+          # settings.json 位置（配置插件写入到同一路径）
+          KB_SETTINGS_FILE: !!js "dshHomePath('kb-mcp-mock', 'settings.json')"
+
+          # 模拟专有：本地模拟库的数据目录与状态目录（真实包没有这两项）。
+          # 默认不在这里写死——配置插件导入时会把语料真实位置写进 $DSH_HOME/kb-mcp-mock/mock.json
+          # 侧车（link 安装即仓库里的 mock-kb/data/njcb-kb，1.7MB/437 篇，不复制进 DSH_HOME），
+          # 桥接脚本按 KB_MOCK_DATA_DIR > 侧车 > 包内默认的序取值。这里写死反而会把侧车盖掉、
+          # 指到一个不存在的目录。需要换位置时取消注释（同名环境变量同样优先于侧车）。
+          # KB_MOCK_DATA_DIR: !!js "process.env.KB_MOCK_DATA_DIR || dshHomePath('kb-mcp-mock', 'data', 'njcb-kb')"
+          # KB_MOCK_STATE_DIR: !!js "process.env.KB_MOCK_STATE_DIR || dshHomePath('kb-mcp-mock', 'state')"
+
+          # RSA 公钥：
+          #   公钥文件版（真实包变体 kb-config-plugin）—— 用户不填公钥，读下面路径的 .pem 文件；
+          #   公钥可填版（kb-config-plugin-key）与检索范围版（kb-config-plugin-scope）
+          #   —— 表单写 KB_PUBLIC_KEY，优先于本文件。变体名保留上游原样作历史对照：
+          #   模拟件只有一个交付形态（公钥可填版），不分变体。
+          # 文件内容可为完整 PEM 或纯 Base64 文本。
+          KB_PUBLIC_KEY_FILE: !!js "dshHomePath('kb-mcp-mock', 'public_key.pem')"
+          # KB_PUBLIC_KEY: '-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----'
+
+          # 默认检索范围（0 个或多个）：日常由前端表单填写，这里只是可选的兜底配置，
+          # 表单里的值优先。kb_ask 未传 libIds/categoryIds、kb_search 未传
+          # spaces/categoryIds 时自动使用。
+          # KB_LIB_IDS: '["lib-1","lib-2"]'        # 也可写 'lib-1,lib-2'
+          # KB_CATEGORY_IDS: 'cat-1,cat-2'
+
+          # 总开关（版本 D）：日常由前端“启用知识库插件”勾选后写入 settings.json，
+          # 这里的值只是没勾过时的兜底；缺省视为关闭。
+          # KB_ENABLED: 'true'
+
+          # 可选：静态 token。设置后跳过自动 getToken（适合已有长期 token 的场景）。
+          # KB_TOKEN: ''
+          KB_TOKEN_CACHE_MINUTES: '20'                # 自动 token 本地缓存分钟数(<适配服务25分钟)
+          KB_HTTP_TIMEOUT: '120'                      # 单次 HTTP 超时秒数
+
+    # ── 2. 前端配置表单：设置 → 知识库配置（模拟） ─────────────────────────

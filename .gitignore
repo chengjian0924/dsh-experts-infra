@@ -12,3 +12,6 @@ vendor/
 
 # 会话期调试脚本/抓包临时目录
 .tmp/
+
+# 本地模拟知识库的假数据（node mock-kb/gen-data.mjs 可重生，见 mock-kb/README.md）
+mock-kb/data/

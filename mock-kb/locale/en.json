@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "njcb-kb mock knowledge base (kb-config 1.7.2 mirror)",
+    "description": "A zero-network local mirror of the intranet plugin kb-config 1.7.2: same MCP server name `kb` and the same 12 tools (read side kb_health / kb_list_spaces / kb_query_knowledge / kb_find_files / kb_search / kb_ask / kb_preview_url, write side kb_upload_files / kb_import_docs / kb_import_result / kb_delete_docs / kb_delete_result), with a settings form under “Settings → 知识库配置（模拟）”. The corpus is deterministically generated fake data inside the package — 1 space, 2 root categories (department monthlies with 12 departments + macro strategy), 437 monthly reports (period YYYY-MM, 2024-01…2026-12) across 2598 parts; not real bank data, machine-local only.",
+    "detail": "docs/DETAIL.md"
+  }
+}

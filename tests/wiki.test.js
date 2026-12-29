@@ -14,6 +14,7 @@ import {
   resolveWikiPath,
   createWikiAppender,
   buildSummaryOptions,
+  unsupportedParamKeys,
   createWikiTracker,
   splitModel,
   parseWikiSections,
@@ -509,6 +510,95 @@ describe('createWikiTracker state machine', () => {
     assert.deepEqual(data.error, '（错误文本含敏感原文，已省略）')
     // 事件正文与日志都不得带上命中的身份证号（日志走 String(error)，本例仍含原文，故只锁事件）
     assert.ok(!JSON.stringify(h.events).includes('110101190001010000'))
+  })
+
+  // 2026-12-29 真机定位：内网 njcb/auto 回 400「auto does not support parameter(s):
+  // temperature」，纪要只有一个调用点，于是一整个部署零留痕。
+  it('上游点名「不支持参数」时剥掉被点名参数重发一次，成功记录带 droppedParams', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-param-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path })
+    const resolved = resolveConfig({ wikiPath: path })
+    const gatewayMsg = 'wiki: summary stream ended with error: 400: {"code":"invalid_parameter_error",'
+      + '"message":"auto does not support parameter(s): temperature; please remove them from your request",'
+      + '"type":"invalid_request_error"}'
+    const seen = []
+    const tracker = createWikiTracker({
+      resolved, dshHome: '/tmp/x',
+      llm: {
+        stream: (o) => {
+          seen.push(o)
+          if (seen.length === 1) {
+            return (async function* () {
+              yield { type: 'finish', reason: { kind: 'error', failure: { message: gatewayMsg } } }
+            })()
+          }
+          return fakeStream('### 结论\n无\n### 依据\n无\n### 风险\n无\n### 待办\n无')()
+        },
+      },
+      logger: { warn: (m) => h.logs.push(m) },
+      model: () => ({ provider: 'njcb', model: 'auto' }),
+      now: () => new Date('2026-12-29T10:00:00Z'),
+      signalFactory: () => new AbortController().signal,
+      recordSink: (session, type, data) => session.append(type, data),
+    })
+    const session = { header: { id: 's-param' }, append: (type, data) => h.events.push({ type, data }) }
+    tracker.onEvent(session, { type: 'turn/start', data: { turn: 1 } })
+    tracker.onEvent(session, userMsg(1, '问题'))
+    tracker.onEvent(session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    tracker.onEvent(session, turnEnd(1))
+    await drain()
+    assert.equal(seen.length, 2)
+    assert.equal(seen[0].temperature, 0.2)
+    assert.ok(!('temperature' in seen[1]), '被点名的参数必须整键消失，不能传 null')
+    assert.equal(seen[1].maxTokens, resolved.wikiMaxTokens) // 未被点名的参数原样保留
+    const written = h.events.find((e) => e.data?.outcome === 'written')?.data
+    assert.deepEqual(written?.droppedParams, ['temperature'])
+    assert.ok(h.logs.some((l) => String(l).includes('without unsupported parameter(s): temperature')))
+    assert.ok((await readFile(path, 'utf8')).includes('### 结论'))
+  })
+
+  it('非「不支持参数」故障不重发请求：只调一次，failed 记录不带 droppedParams', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-noretry-'))
+    const path = join(dir, 'wiki.md')
+    const resolved = resolveConfig({ wikiPath: path })
+    const seen = []
+    const tracker = createWikiTracker({
+      resolved, dshHome: '/tmp/x',
+      llm: {
+        stream: (o) => {
+          seen.push(o)
+          return (async function* () {
+            yield { type: 'finish', reason: { kind: 'error', failure: { message: '400: invalid api key' } } }
+          })()
+        },
+      },
+      logger: { warn() {} },
+      model: () => ({ provider: 'njcb', model: 'auto' }),
+      signalFactory: () => new AbortController().signal,
+      recordSink: (session, type, data) => session.append(type, data),
+    })
+    const seenEvents = []
+    const session = { header: { id: 's-noretry' }, append: (type, data) => seenEvents.push({ type, data }) }
+    tracker.onEvent(session, { type: 'turn/start', data: { turn: 1 } })
+    tracker.onEvent(session, userMsg(1, '问题'))
+    tracker.onEvent(session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    tracker.onEvent(session, turnEnd(1))
+    await drain()
+    assert.equal(seen.length, 1)
+    const failed = seenEvents.find((e) => e.data?.outcome === 'failed')?.data
+    assert.equal(failed.stage, 'summary')
+    assert.equal(failed.droppedParams, undefined)
+    assert.ok(failed.error.includes('invalid api key'))
+  })
+
+  it('unsupportedParamKeys 只认点名形，且只剔请求里真实存在的键', () => {
+    const opts = { temperature: 0.2, maxTokens: 600 }
+    assert.deepEqual(unsupportedParamKeys('auto does not support parameter(s): temperature; remove them', opts), ['temperature'])
+    assert.deepEqual(unsupportedParamKeys('模型不支持参数：top_p、max_tokens', opts), ['maxTokens'])
+    assert.deepEqual(unsupportedParamKeys('invalid api key', opts), [])
+    assert.deepEqual(unsupportedParamKeys(undefined, opts), [])
+    assert.deepEqual(unsupportedParamKeys('does not support parameter(s): presence_penalty', opts), [])
   })
 
   it('subagent/child sessions and foreign turns are ignored (main sessions only)', async () => {

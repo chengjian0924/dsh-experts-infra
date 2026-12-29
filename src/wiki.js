@@ -206,6 +206,36 @@ export async function readStreamText(stream) {
 }
 
 /**
+ * Some gateways reject sampling parameters by name (2026-12-29 内网实测：`njcb/auto` 回
+ * `400: {"message":"auto does not support parameter(s): temperature; please remove them
+ * from your request"}`). M3 has exactly one call site, so one unsupported parameter used
+ * to mean zero wiki writes for the whole deployment — and the failed record could not say
+ * why. Parse conservatively: only the `does not support parameter(s): <list>` shape, and
+ * only keys this plugin actually sent. Anything else returns [] — we never re-issue a
+ * request on an unrelated error, and we never guess at upstream wording.
+ */
+const UNSUPPORTED_RE = /(?:does not support parameter\(s\)|does not support parameters?|不支持参数)\s*[:：]\s*([^;；。\n)）]+)/i
+/** Wire names map to the option keys this plugin sends; nothing else is ever dropped. */
+const UNSUPPORTED_ALIASES = {
+  temperature: 'temperature',
+  top_p: 'topP',
+  max_tokens: 'maxTokens',
+  seed: 'seed',
+}
+
+/** @returns {string[]} option keys the upstream says it cannot accept (empty = no retry) */
+export function unsupportedParamKeys(message, options) {
+  const hit = UNSUPPORTED_RE.exec(String(message ?? ''))
+  if (hit === null || options === null || typeof options !== 'object') return []
+  const keys = []
+  for (const raw of hit[1].split(/[,，/、\s]+/)) {
+    const key = UNSUPPORTED_ALIASES[raw.trim().toLowerCase()]
+    if (key !== undefined && options[key] !== undefined && !keys.includes(key)) keys.push(key)
+  }
+  return keys
+}
+
+/**
  * Build the summary request options. `provider`/`model` come from the caller's
  * selection; the prompt hard-prohibits sensitive原文 (layer 1 of redaction).
  */
@@ -440,6 +470,7 @@ export function createWikiTracker(services) {
     const key = turnKey(session.header.id, rec.turn)
     // 阶段标记：failed 记录要能一眼看出挂在哪一段（宪法红线 2：报错一次定位到字段）。
     let stage = 'summary'
+    let droppedParams = []
     try {
       const signal = services.signalFactory?.(resolved.wikiTimeoutMs) ?? AbortSignal.timeout(resolved.wikiTimeoutMs)
       const options = buildSummaryOptions({
@@ -450,7 +481,19 @@ export function createWikiTracker(services) {
         signal,
         facts: rec,
       })
-      const summary = await readStreamText(llm.stream(options))
+      let summary
+      try {
+        summary = await readStreamText(llm.stream(options))
+      } catch (callError) {
+        // 一次「参数不被接受」的重试，用新信号（首个 signal 可能已接近超时）。
+        const drop = unsupportedParamKeys(callError?.message, options)
+        if (drop.length === 0) throw callError
+        droppedParams = drop
+        logger?.warn?.(`dsh-experts: wiki retrying turn ${key} without unsupported parameter(s): ${drop.join(', ')}`)
+        const retry = { ...options, signal: services.signalFactory?.(resolved.wikiTimeoutMs) ?? AbortSignal.timeout(resolved.wikiTimeoutMs) }
+        for (const param of drop) delete retry[param]
+        summary = await readStreamText(llm.stream(retry))
+      }
       const check = redactCheck(summary, patterns)
       if (!check.allowed) {
         logger?.warn?.(`dsh-experts: wiki write REJECTED for turn ${key} by redaction rules: ${check.violations.join(', ')}`)
@@ -481,9 +524,14 @@ export function createWikiTracker(services) {
           memoryAction: receipt.action,
           memoryId: receiptInsightId(receipt),
           ...(receipt.chunks === undefined ? {} : { memoryChunks: receipt.chunks }),
+          ...(droppedParams.length === 0 ? {} : { droppedParams }),
         })
       } else {
-        recordWikiEvent(session, 'written', { turn: rec.turn, bytes: section.length })
+        recordWikiEvent(session, 'written', {
+          turn: rec.turn,
+          bytes: section.length,
+          ...(droppedParams.length === 0 ? {} : { droppedParams }),
+        })
       }
     } catch (error) {
       logger?.warn?.(`dsh-experts: wiki summary failed for turn ${key} (main turn unaffected): ${String(error)}`)
@@ -497,6 +545,7 @@ export function createWikiTracker(services) {
         error: safe,
         provider,
         model,
+        ...(droppedParams.length === 0 ? {} : { droppedParams }),
       })
     }
   }

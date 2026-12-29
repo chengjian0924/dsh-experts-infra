@@ -52,6 +52,22 @@
   声明为 volatile（`src/schema.js` 加键、`src/config.js` 读侧走 `unwrapLive`）：钉死纪要路由在设置页写完即
   生效，换一次试验路由不必再重启一轮宿主。测试 +2（全套 517 pass）：`tests/wiki.test.js` 锁两阶段字段并锁
   脱敏命中时事件里无原文，`tests/config.test.js` 锁 live ref 解包／默认 `follow`／空白值 fail loud。
+- **纪要写侧自动剥掉「上游不认的采样参数」重发一次**（2026-12-29；上一条补字段的直接收获）。五字段一落地，
+  当天真机记录就自己报出了根因：`stage=summary`、`code=WIKI_FAILED`、
+  `error=… 400: {"message":"auto does not support parameter(s): temperature; please remove them from your
+  request"}`、`provider=njcb`、`model=auto`——**内网 `auto` 路由拒绝 `temperature`**，而 M3 全插件只有一个
+  模型调用点（`src/wiki.js` 的 `buildSummaryOptions` 里那行 `temperature: 0.2`），于是一整个部署零留痕。
+  （1）新增 `unsupportedParamKeys(message, options)`（`src/wiki.js`）：只认 `does not support parameter(s):`
+  /`不支持参数：` 这一形，按逗号／顿号／空格分词，经 `UNSUPPORTED_ALIASES`（`temperature`/`top_p`/
+  `max_tokens`/`seed`）映射回请求键，**且只保留请求里真实存在的键**——解析不出来即返回空数组，绝不臆测上游
+  文案、绝不为不相关的错误多打一次模型。（2）`runSummary` 只在命中时重试**一次**：整键删除（不传 `null`，
+  部分网关会把 null 再判成非法值）、换新 signal（首个 signal 可能已接近超时）、未被点名的参数原样保留；
+  重试仍失败则照旧落 `failed`。（3）可观测：命中重试即在 `written`／`failed` 记录里带
+  `droppedParams: ["temperature"]`，运维行与排查表据此能看出「这条路由不认采样参数」而不必再翻错误文本。
+  测试 +3（全套 520 pass）：`tests/wiki.test.js` 锁两次调用的参数形状（首次含 `temperature`、重发无该键且
+  `maxTokens` 保留）、`written` 带 `droppedParams`、非参数类故障只调一次且 `failed` 不带该字段，另有
+  `unsupportedParamKeys` 的解析单测（英文原形／多参数／中文／无关键点名一律不猜）。
+  真实网关文本取证：本会话 `session-ab4d03f7` seq3408 的 `plugin:dsh-experts/wiki` 记录。
 - **collector 首用轮放宽：「本轮新建即本轮不采」→ 首轮只写不读**（2026-12-28 用户拍板）。动因是核实
   「空间本轮新建，那本轮对话还会入库么」时暴露的混谈：M3 纪要写侧经 `src/memory.js` spawn `mnemon` CLI，
   库不存在时**首写自动建库**、不受 Memory View 按轮 pin 影响；只有 collector 的 KB 采集受门控（同轮

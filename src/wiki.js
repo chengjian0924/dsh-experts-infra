@@ -328,15 +328,22 @@ const SOLO_LOAD_MARKER = /·[^\S\n]*单专家[^\S\n]*：[^\S\n]*([^\n]+)$/
 export function loadMarkerDetails(text) {
   if (typeof text !== 'string' || text === '') return undefined
   const skillHit = TEAM_LOAD_MARKERS[0].exec(text)
-  if (skillHit !== null && skillHit[1].startsWith(TEAM_SKILL_PREFIX)) {
-    return { team: skillHit[1].slice(TEAM_SKILL_PREFIX.length), solo: '' }
-  }
+  const skillTeam = skillHit !== null && skillHit[1].startsWith(TEAM_SKILL_PREFIX)
+    ? skillHit[1].slice(TEAM_SKILL_PREFIX.length)
+    : undefined
   const headerHit = TEAM_LOAD_MARKERS[1].exec(text)
-  if (headerHit === null) return undefined
+  if (headerHit === null) {
+    return skillTeam === undefined ? undefined : { team: skillTeam, solo: '' }
+  }
   const lineEnd = text.indexOf('\n', headerHit.index)
   const line = lineEnd === -1 ? text.slice(headerHit.index) : text.slice(headerHit.index, lineEnd)
   const solo = SOLO_LOAD_MARKER.exec(line)
-  return { team: headerHit[1], solo: solo === null ? '' : solo[1].trim() }
+  // The skill-name marker wins for the team (it is the load's own identity), but it must
+  // NOT short-circuit the 档 discrimination: a real `@单专家` mention inlines the body under
+  // the TEAM's skill name (src/index.js:122 — the single-expert body is served as
+  // `experts-<team>`), so BOTH markers are present and only the header line tells them
+  // apart. Production payloads session-23b55184 / b364f333 / e49f02cf (seq 13) proved it.
+  return { team: skillTeam ?? headerHit[1], solo: solo === null ? '' : solo[1].trim() }
 }
 
 /** Team id carried by a load marker (undefined when the text has none). */

@@ -313,10 +313,17 @@ describe('createWikiTracker state machine', () => {
     assert.equal(loadMarkerDetails('普通正文里提到 · 单专家：徐小锋'), undefined)
     assert.equal(loadMarkerDetails('<skill_content name="specialist-njcb-digital-banking-director">\n正文'), undefined)
     assert.deepEqual(loadMarkerDetails('<skill_content name="experts-njcb-digital-banking">\n正文'), { team: 'njcb-digital-banking', solo: '' })
+    // 真机载荷形（session-23b55184 / b364f333 / e49f02cf 各 seq 13 实证）：@单专家 mention 把正文
+    // 挂在**团技能名**下（src/index.js:122 单专家件即 `experts-<team>`），所以 `<skill_content
+    // name="experts-…">` 与 `· 单专家：` 头**同时出现**。旧实现在 skill_content 分支提前
+    // return，单专家档被吃成团卡档（署名错、尾节错回「待办」）。
+    assert.deepEqual(loadMarkerDetails('<skill_content name="experts-njcb-digital-banking">\n<skill_instructions>\n# 专家团：njcb-digital-banking · 单专家：数字银行管理部总经理\n\n**本轮只启用一位专家**（用户显式点名 `数字银行管理部总经理`）\n'), { team: 'njcb-digital-banking', solo: '数字银行管理部总经理' }, '两标记同现的 mention 载荷仍须分出单专家档')
+    assert.deepEqual(loadMarkerDetails('<skill_content name="experts-njcb-digital-banking">\n<skill_instructions>\n# 专家团：njcb-digital-banking\n\n## 花名册\n'), { team: 'njcb-digital-banking', solo: '' }, '团卡 mention 不带单专家尾段')
     assert.equal(teamFromLoadMarkers('# 专家团：njcb-digital-banking · 单专家：徐小锋'), 'njcb-digital-banking', '旧签名保持不变')
   })
 
-  const soloBody = '\n\n# 专家团：njcb-digital-banking · 单专家：徐小锋\n\n## 你的定位\n'
+  // 按真机 mention 载荷形：`<skill_content name="experts-…">` 外壳 + 单专家头同现
+  const soloBody = '\n\n<skill_content name="experts-njcb-digital-banking">\n<skill_instructions>\n# 专家团：njcb-digital-banking · 单专家：徐小锋\n\n## 你的定位\n'
   const soloMsg = (turn, text) => ({
     type: 'user/message',
     data: { source: { kind: 'agent-inject' }, content: [{ type: 'text', text: `${text}${soloBody}` }] },

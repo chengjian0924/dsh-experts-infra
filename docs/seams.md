@@ -1051,6 +1051,26 @@ CHANGELOG 保留旧名作为历史记录）。全局性另需宿主 dsh-mnemon �
   应落 `outcome:failed, stage:summary` 且带 `provider`/`model`（卡在模型调用段的 temperature 400），
   这就同时证到档识别与工作字段；`outcome:written` 仍需重启载入 `532ac33`。
 
+## 20i. S18 第八次取证（2026-12-29）：真机 mention 载荷**同时带两个装载标记**，`expert-load` 档被短路吃掉
+
+- **取证通道**（不需用户配合、不写任何库）：`find ~/.dsh/sessions -name session.v4.jsonl.zstd` → `zstd -dc`
+  → 只挑含 `"type":"user/message"` 的行，`JSON.parse` 后取 `data.content[]` 中 `type:'text'` 的块拼接，直接喂给
+  `src/wiki.js` 导出的 `loadMarkerDetails()` 复算。**37 处命中**，其中 3 处是真实 `@单专家` mention：
+  `session-23b55184`／`session-b364f333`／`session-e49f02cf`（各 `seq 13`）。
+- **生产形状**（逐字摘）：`…t name="experts-njcb-digital-banking">\n<skill_instructions>\n# 专家团：njcb-digital-banking · 单专家：数字银行管理部总经理\n\n**本轮只启用一位专家**（用户显式点名 …）`。
+  单专家件由输入触发源挂在**团技能名**下发布（`src/index.js:122`），所以 `<skill_content name="experts-…">`
+  外壳与 `· 单专家：` 头不是「或」的关系，而是**必然同现**。
+- **缺陷**：`loadMarkerDetails` 旧实现在 `skill_content` 分支 `return { team, solo: '' }` 提前退出，头行从没被看到。
+  用户侧表现＝「`@单专家` 确实留痕了，但条目归到团、总结尾节是「待办」」——档识别在合成载荷上成立、在生产载荷上失效。
+  修法＝标记不再短路：技能名给的团身份仍是权威 `team`，但无条件对头行再跑一次 `SOLO_LOAD_MARKER`。
+- **教训（写死）**：**凡装配／触发判据的用例载荷必须取自真机会话日志原文**，不许手写裸头行。此前 46 例全绿的
+  `soloBody` 正是裸头，恰好绕过了外壳——合成载荷不自证。修完把外壳补进端到端用例，判别用例按原形加两例
+  （两标记同现须分出单专家档／团卡 mention 不带尾段）。
+- **同轮重启基线**：五空间全 `active:true`；`experts-wiki` 库 `select count(*), sum(deleted_at is null)` ＝ `2|0`
+  （两条软删＝12-28 自检 `fce1c06e` ＋ 12-29 探针 `c9b20607`）⇒ 此后任何 live 条目只能来自真实链路。
+  注意 `insights` 的正文字段叫 **`content`**（不是 `body`）；`.schema insights` 实证列集为
+  `id/content/category/importance/tags/entities/source/access_count/stored_at/created_at/updated_at/deleted_at/last_accessed_at/embedding/effective_importance`。
+
 ## 21. S17 追加：会话日志的**物理帧契约**（2026-12-28 事故取证）
 
 修完 `repair-session-tail.mjs` 的会话（session-2185e5b3）重启后**从列表里整个消失**——没有报错、

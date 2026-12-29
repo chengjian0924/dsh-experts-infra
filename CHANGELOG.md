@@ -68,6 +68,19 @@
   `maxTokens` 保留）、`written` 带 `droppedParams`、非参数类故障只调一次且 `failed` 不带该字段，另有
   `unsupportedParamKeys` 的解析单测（英文原形／多参数／中文／无关键点名一律不猜）。
   真实网关文本取证：本会话 `session-ab4d03f7` seq3408 的 `plugin:dsh-experts/wiki` 记录。
+- **真机 mention 载荷让 `expert-load` 档失效：单专家被记成团卡**（2026-12-29 生产日志取证）。留痕字段批次落地后
+  真机复测一直卡在「触发权在用户侧」（§20h），于是改为直接挖既有会话日志：全量解帧扫 `user/message` 文本块，
+  37 处含 `# 专家团：`，其中三条（`session-23b55184`／`session-b364f333`／`session-e49f02cf` 各 seq 13）是
+  **真实 `@单专家` mention**。它们的形状是 `<skill_content name="experts-njcb-digital-banking">` 外壳**套着**
+  `# 专家团：njcb-digital-banking · 单专家：数字银行管理部总经理` 头——单专家件本就挂在团技能名下发布
+  （`src/index.js:122`），所以两个装载标记**必然同现**。而 `loadMarkerDetails` 在 `skill_content` 分支提前
+  `return { team, solo: '' }`，档判别没机会跑：真机上触发是通的（会留痕、归到团），署名与尾节却退化成团模式
+  （条目不带「· 单专家：」、总结尾节是 `### 待办` 而非 `### 建议`）。修法：标记不再短路——技能名给的团身份仍为
+  权威 `team`，但**无条件**对头行再跑一次 `SOLO_LOAD_MARKER`（`src/wiki.js:328`）。测试补两条按**真机原形**的
+  判别（两标记同现须分出单专家档／团卡 mention 不带尾段），并把 tracker 端到端用例的 `soloBody` 换成带
+  `<skill_content>` 外壳的真机形：此前它是裸头，所以全绿 46 例却漏掉生产形状——**合成载荷不自证**。
+  全量 520 pass；同一份扫描脚本对那三条真机会话复检：修复前 `soloSigned: 0`、修复后 `soloSigned: 3`（团卡计数
+  相应 14→11）。取证通道与判据见 `docs/seams.md` §20i。
 - **collector 首用轮放宽：「本轮新建即本轮不采」→ 首轮只写不读**（2026-12-28 用户拍板）。动因是核实
   「空间本轮新建，那本轮对话还会入库么」时暴露的混谈：M3 纪要写侧经 `src/memory.js` spawn `mnemon` CLI，
   库不存在时**首写自动建库**、不受 Memory View 按轮 pin 影响；只有 collector 的 KB 采集受门控（同轮

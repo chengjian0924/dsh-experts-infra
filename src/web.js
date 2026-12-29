@@ -90,6 +90,7 @@ function withWikiOps(payload, wikiStats, logger) {
       target: stats.target,
       lastOutcome: stats.lastOutcome ?? null,
       lastOutcomeAt: stats.lastOutcomeAt ?? null,
+      lastChars: stats.lastChars ?? null,
       counts: stats.counts ?? {},
       sessionsTouched: stats.sessionsTouched ?? 0,
     },

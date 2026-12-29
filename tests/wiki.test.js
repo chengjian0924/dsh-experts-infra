@@ -422,6 +422,7 @@ describe('createWikiTracker state machine', () => {
     assert.equal(stats.counts['skipped-no-trigger'], undefined, '没装载过团队技能的普通轮次不得记账（噪音）')
     assert.equal(stats.lastOutcome, 'written')
     assert.ok(typeof stats.lastOutcomeAt === 'number' && stats.lastOutcomeAt > 0)
+    assert.ok(typeof stats.lastChars === 'number' && stats.lastChars > 0, '成功写入要报正文字数（面板据此暴露空壳纪要）')
   })
 
   it('an aborted expert turn records skipped-turn-not-completed instead of vanishing', async () => {
@@ -627,6 +628,7 @@ describe('createWikiTracker state machine', () => {
     assert.equal(failed?.stage, 'summary')
     assert.equal(failed?.code, 'WIKI_EMPTY_SUMMARY')
     await assert.rejects(readFile(path, 'utf8'))
+    assert.equal(tracker.stats().lastChars, null, '没有成功写入就不得报字数')
   })
 
   it('written 记录带 chars，运维能一眼看出纪要被截或偏薄', async () => {
@@ -652,6 +654,7 @@ describe('createWikiTracker state machine', () => {
     const written = events.find((e) => e.data?.outcome === 'written')?.data
     assert.equal(written?.chars, '### 结论\n口径以季末存量为准。'.length)
     assert.ok(typeof written?.bytes === 'number')
+    assert.equal(tracker.stats().lastChars, written?.chars, '面板字数与会话记录同源')
   })
 
   it('readStreamText：收尾帧的空 block 不得抹掉已收到的 text-delta', async () => {

@@ -146,6 +146,7 @@ window.__ModuleLoader__.load({
       'ops.wikiLabel': '纪要写入：',
       'ops.wiki.none': '本会话尚无写入尝试（未出现专家轮次，或 wikiEnabled=false）',
       'ops.wiki.written': '最近一次已写入',
+      'ops.wiki.chars': '（{n} 字）',
       'ops.wiki.failed': '最近一次写入失败（记忆空间或 mnemon CLI 不可用，见 README P4）',
       'ops.wiki.rejected-redaction': '最近一次被脱敏规则拦下（未入库）',
       'ops.wiki.skipped-no-model': '最近一次跳过：无可用模型选择',
@@ -264,6 +265,7 @@ window.__ModuleLoader__.load({
       'ops.wikiLabel': 'Digest writes: ',
       'ops.wiki.none': 'no write attempt in this session (no expert turn, or wikiEnabled=false)',
       'ops.wiki.written': 'last attempt written',
+      'ops.wiki.chars': ' ({n} chars)',
       'ops.wiki.failed': 'last write failed (memory space or mnemon CLI unavailable — see README P4)',
       'ops.wiki.rejected-redaction': 'last summary blocked by redaction rules (not stored)',
       'ops.wiki.skipped-no-model': 'last attempt skipped: no model selection available',
@@ -922,7 +924,12 @@ window.__ModuleLoader__.load({
         n: String(Number(counts['skipped-no-trigger']) || 0),
         outcome: outcome || 'unknown',
       })
-      return h('p', { style }, `${t('ops.wikiLabel')}${text}`)
+      // 只有成功写入才有正文字数可言；`lastChars` 缺席（旧载荷）时不显示括号，
+      // 绝不把 null 当 0 渲染成「（0 字）」。
+      const chars = outcome === 'written' && typeof wikiOps.lastChars === 'number' && Number.isFinite(wikiOps.lastChars)
+        ? tfmt('ops.wiki.chars', { n: String(wikiOps.lastChars) })
+        : ''
+      return h('p', { style }, `${t('ops.wikiLabel')}${text}${chars}`)
     }
 
     /** M9 filter card: the search box plus the refresh action. */

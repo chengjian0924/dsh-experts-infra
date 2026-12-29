@@ -392,6 +392,10 @@ export function createWikiTracker(services) {
   const counts = {} // wiki-record outcome -> count (panel ops hint)
   let lastOutcome = ''
   let lastOutcomeAt = 0
+  // 最近一次 written 的总结正文字符数（-1 = 尚无成功写入）。面板据此把「已写入」
+  // 显示成「已写入（N 字）」——2026-12-29 真机那条 163 字节空壳纪要在面板上
+  // 显示为「成功」，正文字数是把这类失败暴露出来的最短路径。
+  let lastChars = -1
 
   const state = new Map() // sessionId -> current turn record
   // sessionId -> {provider, model, source}. `source` is 'selection' (the durable
@@ -425,6 +429,7 @@ export function createWikiTracker(services) {
     counts[outcome] = (counts[outcome] ?? 0) + 1
     lastOutcome = outcome
     lastOutcomeAt = facts.time ?? now().getTime?.() ?? Date.now()
+    if (typeof facts.chars === 'number') lastChars = facts.chars
     // S17: must go through the ignorable plugin-record channel — a raw
     // session.append of an unknown type permanently breaks history loading.
     record(session, `${RECORD_NAMESPACE}wiki`, { outcome, ...facts, time: now().getTime?.() ?? Date.now() })
@@ -699,6 +704,7 @@ export function createWikiTracker(services) {
       target: resolved.wikiSink === 'mnemon' ? resolved.wikiMemoryStore : path,
       lastOutcome,
       lastOutcomeAt,
+      lastChars: lastChars < 0 ? null : lastChars,
       counts: { ...counts },
       sessionsTouched: touched.size,
     }

@@ -729,22 +729,39 @@ test('M13 wiki hint: renders the last outcome from the payload with {n} interpol
 
 test('M13 wiki hint: a written outcome and a failed outcome each get their own line', async (t) => {
   const inv = fakeInventory({ entries: MNEMON_READY })
-  const stats = (lastOutcome, counts) => ({
+  const stats = (lastOutcome, counts, lastChars = null) => ({
     scope: 'skill-load', sink: 'mnemon', target: 'experts-wiki',
-    lastOutcome, lastOutcomeAt: 1766000000000, counts, sessionsTouched: 1,
+    lastOutcome, lastOutcomeAt: 1766000000000, lastChars, counts, sessionsTouched: 1,
   })
+  const charsTranslate = (key) => (key === 'ops.wiki.chars' ? '（{n} 字）' : key)
   const written = await readyPanel(t, {
     remote: inv.remote,
-    payload: { ...basePayload(), wikiSink: 'mnemon', wikiOps: stats('written', { written: 2 }) },
+    translate: charsTranslate,
+    payload: { ...basePayload(), wikiSink: 'mnemon', wikiOps: stats('written', { written: 2 }, 412) },
   })
-  assert.ok(collectTexts(written.tree).join('\n').includes('ops.wiki.written'))
+  const writtenTexts = collectTexts(written.tree).join('\n')
+  assert.ok(writtenTexts.includes('ops.wiki.written'))
+  // 2026-12-29 真机那条 163 字节空壳纪要在面板上只显示「已写入」；正文字数是把这类
+  // 失败暴露出来的最短路径，所以 written 行必须带字数。
+  assert.ok(writtenTexts.includes('（412 字）'), `written 行要带正文字数：${writtenTexts}`)
+  // 老服务端载荷没有 lastChars：照常出 written 行，但绝不把缺席渲染成（0 字）。
+  const legacy = await readyPanel(t, {
+    remote: inv.remote,
+    translate: charsTranslate,
+    payload: { ...basePayload(), wikiSink: 'mnemon', wikiOps: stats('written', { written: 1 }) },
+  })
+  const legacyTexts = collectTexts(legacy.tree).join('\n')
+  assert.ok(legacyTexts.includes('ops.wiki.written'), '旧载荷没有 lastChars 也照常出 written 行')
+  assert.ok(!legacyTexts.includes('字）'), '缺席的字数不得渲染成（0 字）或（null 字）')
   const failed = await readyPanel(t, {
     remote: inv.remote,
-    payload: { ...basePayload(), wikiSink: 'mnemon', wikiOps: stats('failed', { failed: 1 }) },
+    translate: charsTranslate,
+    payload: { ...basePayload(), wikiSink: 'mnemon', wikiOps: stats('failed', { failed: 1 }, 0) },
   })
   const failedTexts = collectTexts(failed.tree).join('\n')
   assert.ok(failedTexts.includes('ops.wiki.failed'), '失败口径必须指向 README P4')
   assert.ok(!failedTexts.includes('ops.wiki.written'))
+  assert.ok(!failedTexts.includes('字）'), '字数只属于成功写入')
 })
 
 test('M13 wiki hint: absent wikiOps renders no line, empty stats read as 尚无写入尝试 not failure', async (t) => {

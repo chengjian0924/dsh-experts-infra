@@ -176,6 +176,7 @@ test('payload carries the whitelisted wikiOps keys from the stats callback', asy
       target: 'experts-wiki',
       lastOutcome: 'skipped-no-trigger',
       lastOutcomeAt: 1766000000000,
+      lastChars: 412,
       counts: { 'skipped-no-trigger': 3, written: 1 },
       sessionsTouched: 2,
       internalLeak: 'must not travel',
@@ -188,6 +189,7 @@ test('payload carries the whitelisted wikiOps keys from the stats callback', asy
     target: 'experts-wiki',
     lastOutcome: 'skipped-no-trigger',
     lastOutcomeAt: 1766000000000,
+    lastChars: 412,
     counts: { 'skipped-no-trigger': 3, written: 1 },
     sessionsTouched: 2,
   })

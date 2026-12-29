@@ -194,6 +194,12 @@ describe('resolveConfig: M10 collector keys', () => {
     assert.throws(() => resolveConfig({ collectorEnabled: { get: () => 'yes' } }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('collectorEnabled'))
   })
 
+  it('wikiModel 是活键：live ref 解包、默认 follow、空白值 fail loud', () => {
+    assert.equal(resolveConfig({ wikiModel: { get: () => 'njcb/qwen3.6-plus' } }).wikiModel, 'njcb/qwen3.6-plus')
+    assert.equal(resolveConfig({}).wikiModel, 'follow')
+    assert.throws(() => resolveConfig({ wikiModel: { get: () => '   ' } }), (e) => e.code === 'INVALID_CONFIG' && e.message.includes('wikiModel'))
+  })
+
   it('liveCollectorEnabled: refs, non-boolean loud, sink re-check on late flips', () => {
     assert.equal(liveCollectorEnabled({}, 'mnemon'), false)
     assert.equal(liveCollectorEnabled({ collectorEnabled: undefined }, 'file'), false)

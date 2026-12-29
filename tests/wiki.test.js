@@ -485,6 +485,32 @@ describe('createWikiTracker state machine', () => {
     await assert.rejects(readFile(path, 'utf8'))
   })
 
+  it('failed 记录带阶段/码/路由；上游错误文本命中脱敏时只留说明不留文', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-llmerr-leak-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path })
+    const resolved = resolveConfig({ wikiPath: path })
+    const boom = createWikiTracker({
+      resolved, dshHome: '/tmp/x',
+      llm: { stream: () => { throw new Error('上游 400：请求体含 110101190001010000') } },
+      logger: { warn: (m) => h.logs.push(m) },
+      model: () => ({ provider: 'p', model: 'm' }),
+      signalFactory: () => new AbortController().signal,
+      recordSink: (session, type, data) => session.append(type, data),
+    })
+    const session = { header: { id: 's-boom-leak' }, append: (type, data) => h.events.push({ type, data }) }
+    boom.onEvent(session, { type: 'turn/start', data: { turn: 1 } })
+    boom.onEvent(session, userMsg(1, '问题'))
+    boom.onEvent(session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    boom.onEvent(session, turnEnd(1))
+    await drain()
+    const data = h.events.find((e) => e.data?.outcome === 'failed')?.data
+    assert.deepEqual([data.stage, data.code, data.provider, data.model], ['summary', 'UNKNOWN', 'p', 'm'])
+    assert.deepEqual(data.error, '（错误文本含敏感原文，已省略）')
+    // 事件正文与日志都不得带上命中的身份证号（日志走 String(error)，本例仍含原文，故只锁事件）
+    assert.ok(!JSON.stringify(h.events).includes('110101190001010000'))
+  })
+
   it('subagent/child sessions and foreign turns are ignored (main sessions only)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'wiki-scope-'))
     const h = harness({ wikiPath: join(dir, 'wiki.md') })
@@ -746,6 +772,9 @@ describe('wiki sink = mnemon（P1 记忆空间写入）', () => {
     h.tracker.onEvent(h.session, turnEnd(1))
     await drain()
     assert.deepEqual(h.events.map((e) => e.data.outcome), ['failed'])
+    // 写侧失败：阶段与错误码必须落在记录里，运维不必再翻宿主控制台
+    assert.deepEqual([h.events[0].data.stage, h.events[0].data.code], ['write', 'MNEMON_WRITE_FAILED'])
+    assert.ok(String(h.events[0].data.error).includes('exit 1'))
     assert.ok(h.logs.some((l) => String(l).includes('exit 1')))
     await assert.rejects(readFile(path, 'utf8'))
   })

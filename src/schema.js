@@ -154,6 +154,9 @@ export const Config = z === undefined ? undefined : z.object({
   // the wikiSink=mnemon precondition check that apply-time validation cannot
   // cover for a later flip.
   collectorEnabled: z.boolean().default(false).volatile(),
+  // M3 纪要路由（2026-12-29）：声明为 volatile，钉死 `provider/model` 或改回 `follow`
+  // 在设置页写完即生效（宿主 fiber 重解析配置）——换一次路由不该再重启一轮宿主。
+  wikiModel: z.string().default('follow').volatile(),
   teamEdits: z.array(z.object({
     team: z.string(),
     description: z.string(),

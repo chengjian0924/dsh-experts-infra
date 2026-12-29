@@ -237,7 +237,7 @@ export function resolveConfig(config = {}) {
     mentionRenderBody: strictBoolean(config.mentionRenderBody, true, 'mentionRenderBody'),
     wikiEnabled: strictBoolean(config.wikiEnabled, true, 'wikiEnabled'),
     wikiPath: nonEmptyString(config.wikiPath, 'wiki.md', 'wikiPath'),
-    wikiModel: nonEmptyString(config.wikiModel, 'follow', 'wikiModel'),
+    wikiModel: nonEmptyString(unwrapLive(config.wikiModel), 'follow', 'wikiModel'),
     wikiMaxTokens: positiveInt(config.wikiMaxTokens, 600, 'wikiMaxTokens'),
     wikiRedactPatterns: stringArray(config.wikiRedactPatterns, [], 'wikiRedactPatterns'),
     wikiMaxTranscriptChars: positiveInt(config.wikiMaxTranscriptChars, 16000, 'wikiMaxTranscriptChars'),

@@ -42,6 +42,16 @@
   `soloTitle/soloSigned`，署名 `<团队> · 单专家：<中文名>`，`buildSummaryOptions` 按档别切尾节标题
   （团卡「待办」／单专家「建议」）。同拍 `skill-load` 收紧为「只认团卡装载」——单专家装载只在
   `expert-load` 下算专家回合。留痕不改「@单专家零编排」边界。测试 +7（496 pass）。
+- **M3 失败记录补定位字段、`wikiModel` 转活键**（2026-12-29 真机复测）。重启后三轮 `@单专家`／`@专家团`
+  在 `expert-load` 下**都触发了纪要尝试**（比此前的零记录前进一大步），但 outcome 全为 `failed`，且都落在
+  `turn/end` 后 0.14–0.40s——快得不像模型调用失败，而像一开始就抛。旧记录只有一个 `turn` 字段，原因只进
+  `ctx.logger.warn`（本机 `~/.dsh` 下没有任何日志文件可翻），等于把故障又变成一次不可取证。按红线 2 补齐：
+  `src/wiki.js` 的 `runSummary` 现跟踪 `stage`（`summary`＝模型调用段／`write`＝写侧段），catch 落
+  `stage`/`code`/`error`/`provider`/`model` 五字段。错误文本**与纪要同规则过脱敏**（上游 4xx 常回显请求体，
+  「刚出模型校验」不是免检理由），命中即只留「（错误文本含敏感原文，已省略）」，只留码。另把 `wikiModel`
+  声明为 volatile（`src/schema.js` 加键、`src/config.js` 读侧走 `unwrapLive`）：钉死纪要路由在设置页写完即
+  生效，换一次试验路由不必再重启一轮宿主。测试 +2（全套 517 pass）：`tests/wiki.test.js` 锁两阶段字段并锁
+  脱敏命中时事件里无原文，`tests/config.test.js` 锁 live ref 解包／默认 `follow`／空白值 fail loud。
 - **collector 首用轮放宽：「本轮新建即本轮不采」→ 首轮只写不读**（2026-12-28 用户拍板）。动因是核实
   「空间本轮新建，那本轮对话还会入库么」时暴露的混谈：M3 纪要写侧经 `src/memory.js` spawn `mnemon` CLI，
   库不存在时**首写自动建库**、不受 Memory View 按轮 pin 影响；只有 collector 的 KB 采集受门控（同轮

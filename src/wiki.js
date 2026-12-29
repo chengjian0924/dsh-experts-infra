@@ -438,6 +438,8 @@ export function createWikiTracker(services) {
       return
     }
     const key = turnKey(session.header.id, rec.turn)
+    // 阶段标记：failed 记录要能一眼看出挂在哪一段（宪法红线 2：报错一次定位到字段）。
+    let stage = 'summary'
     try {
       const signal = services.signalFactory?.(resolved.wikiTimeoutMs) ?? AbortSignal.timeout(resolved.wikiTimeoutMs)
       const options = buildSummaryOptions({
@@ -467,6 +469,7 @@ export function createWikiTracker(services) {
         summary,
         todos: rec.todos ?? [],
       })
+      stage = 'write'
       const receipt = await appender.append(section)
       rememberSettled(key)
       if (receipt !== undefined) {
@@ -484,7 +487,17 @@ export function createWikiTracker(services) {
       }
     } catch (error) {
       logger?.warn?.(`dsh-experts: wiki summary failed for turn ${key} (main turn unaffected): ${String(error)}`)
-      recordWikiEvent(session, 'failed', { turn: rec.turn })
+      // 上游错误文本可能回显请求内容，故与纪要同样过脱敏：命中即只留码，不留文。
+      const message = String(error?.message ?? error)
+      const safe = redactCheck(message, patterns).allowed ? clip(message, 240) : '（错误文本含敏感原文，已省略）'
+      recordWikiEvent(session, 'failed', {
+        turn: rec.turn,
+        stage,
+        code: typeof error?.code === 'string' ? error.code : 'UNKNOWN',
+        error: safe,
+        provider,
+        model,
+      })
     }
   }
 

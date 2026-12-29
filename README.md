@@ -635,7 +635,7 @@ my-team/
 | `mentionRenderBody` | `true` | M1：注入块是否附带技能全文 |
 | `wikiEnabled` | `true` | M3：专家回合总结写入 LLM Wiki 开关 |
 | `wikiPath` | `wiki.md` | M3：落盘路径（裸相对名锚定到 `<dshHome>/experts/` 下） |
-| `wikiModel` | `follow` | M3：`follow` 跟随会话模型，或钉死 `provider/model` |
+| `wikiModel` | `follow` | M3：`follow` 跟随会话模型，或钉死 `provider/model`。2026-12-29 起为 **volatile 活键**：设置页/面板改完即生效（宿主重解析配置），换纪要路由不必重启宿主 |
 | `wikiMaxTokens` | `600` | M3：总结请求的最大输出 token |
 | `wikiRedactPatterns` | `[]` | M3：追加脱敏正则（内置身份证/手机号/卡号/凭据赋值） |
 | `wikiMaxTranscriptChars` | `16000` | M3：送入总结 prompt 的转写截断 |
@@ -689,7 +689,7 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - **改了团队没生效**：M5-1 起默认热更新（`DSH_EXPERTS_TEAM_WATCH=0` 会关掉它）。仍不生效时先看插件日志有无 `team watch unavailable`（降级为轮询，最长延迟 = 轮询间隔），再确认目录落在某个发现根内、`team.json` 校验通过。
 - **专家派遣失败**：看 lead 的调度记录；无 subagent 或 report 工具时必须明确标记团队运行时不可用，不得伪装成专家已经工作。
 - **确定性排查**：`list()`/`get()` 的行为由 `src/teams.js` 覆盖测试锁定（层级、rank、契约形状）。
-- **wiki 没写**：先看专家面板运维行尾的「最近一次纪要写入：…」（M13）——它直接区分「没尝试」与「尝试了但失败」。没尝试：确认本轮是否**装载过团队技能**（`@团队` mention、`/experts-<团队>` 斜杠、`skill` 工具任一），默认口径 `skill-load` 下装载即触发；仍不触发说明被改成了严格档 `expert-label`，此时需要 `subagent` 的 `description` 以 `<团队名> lead`/`expert:` 开头。已尝试：查会话事件 `plugin:dsh-experts/wiki` 的 outcome（`skipped-no-model`＝没解析到可用模型 / `skipped-turn-not-completed`＝本轮中止或超时 / `rejected-redaction`＝脱敏命中 / `failed`＝写入或流式契约失败 / `written`＝成功）。
+- **wiki 没写**：先看专家面板运维行尾的「最近一次纪要写入：…」（M13）——它直接区分「没尝试」与「尝试了但失败」。没尝试：确认本轮是否**装载过团队技能**（`@团队` mention、`/experts-<团队>` 斜杠、`skill` 工具任一），默认口径 `skill-load` 下团卡装载即触发（`@单专家` 要留痕得改成 `expert-load`）；仍不触发说明被改成了严格档 `expert-label`，此时需要 `subagent` 的 `description` 以 `<团队名> lead`/`expert:` 开头。已尝试：查会话事件 `plugin:dsh-experts/wiki` 的 outcome（`skipped-no-model`＝没解析到可用模型 / `skipped-turn-not-completed`＝本轮中止或超时 / `rejected-redaction`＝脱敏命中 / `failed`＝写入或流式契约失败 / `written`＝成功）。`failed` 自 2026-12-29 起带五个定位字段：`stage`（`summary`＝模型调用段 / `write`＝写侧段）、`code`（如 `MNEMON_WRITE_FAILED`，无码错误记 `UNKNOWN`）、`error`（错误文本截断 240 字，**同样过脱敏**——命中即写成「（错误文本含敏感原文，已省略）」，只留码）、`provider` 与 `model`（实际使用的路由，`follow` 时即会话 latch 到的那对）。排查不必再开宿主控制台。
 - **知识通道不可用**：专家报告 blockers 出现「知识库通道不可用」时，检查 `team.json` 的 `knowledge.mcp.server` 与宿主 MCP 配置的服务器名一致；MCP deny 查会话事件 `plugin:dsh-experts/egress`（detail 含 `MCP server`）。
 - **collector 上报 `KB_SPACE_MISSING`**：kb 空间不在该子会话的固定源里——通常是**首用轮**（主会话本轮才建好，本轮读不到，属正常），或空间停用 / 宿主 `writeEnabled=false`（报 `dsh-mnemon is configured read-only`）。处置顺序：让用户再发一条消息、下一轮重派 → 仍不通就在记忆面板确认该空间已启用且「存储正常」→ 显示「存储异常」按上节排查表查 `dataDir`（网络盘 / uid / 满盘 / CLI 版本）。绝不在采集子会话里自建空间。
 - **主会话自检上报 `KB_SPACE_PROVISION_FAILED`**（2026-12-22 新增）：空间 create 回执成功但哨兵写不进，多半是「目录建了、`mnemon.db` 没建出来」（面板显示「存储异常」）或 `dataDir` 不可写；也可能是宿主根本找不到 `mnemon` CLI（见上节发现序）。本轮终止采集派遣，按上节排查表定位——首选在**宿主终端**跑 `node scripts/diagnose-mnemon-store.mjs --probe` 一次看全；不 fallback 到 bash、不直写 `~/.mnemon`。

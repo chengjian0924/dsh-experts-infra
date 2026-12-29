@@ -1027,6 +1027,30 @@ CHANGELOG 保留旧名作为历史记录）。全局性另需宿主 dsh-mnemon �
   active 回潮」与「wiki-demo 路径」两句假取证，均已撤回。凡进 README/台账的取证句，必须回会话日志或
   sqlite 逐字复核后才落笔。
 
+## 20h. S18 第七次取证（2026-12-29）：**M3 触发点在结构上只吃用户侧装载**，另附「不重启的版本探针」
+
+- **为什么我（模型侧）跑不出一轮留痕测试**：`src/wiki.js:582-598` 的装载判定只消费 **`user/message` 事件里
+  `type:'text'` 的块**，可达路径只有两条——① `data.source.kind === 'skill-invocation'` 且技能名以 `experts-`
+  开头（`/experts-<团队>` 斜杠装载，出 `dsh-tool-skill/src/index.ts:235-236`）；② 正文含 `# 专家团：<team>`
+  头（`@团队`／`@单专家` mention 由输入触发源把装配正文内联进用户消息）。模型侧 `skill` 工具装载内部件
+  （`coordinator-*`／`specialist-*`／`collector-*`）**两条都不满足**：既不是 `user/message`，名字也没有
+  `experts-` 前缀；而团卡自身 `modelInvocable:false`（`src/teams.js:253`），`skill` 工具会直接抛
+  `SKILL_NOT_MODEL_INVOCABLE`；单专家件更是「**不注册技能**」（`src/compose.js:12`），只由输入触发源内联。
+  ⇒ 2026-12-26 三档边界「专家团只能显式调用」的另一面：**M3 两档留痕的触发权在用户手里，模型自测不可能**。
+  此前两轮能测，都是因为你在输入栏做了 mention。
+- **顺带堵一个诱惑**：既然判定只看正文有没有那个头，理论上我在 root 会话写一段带 `# 专家团：… · 单专家：…`
+  的文本就能骗过触发器。不做——那会往 `experts-wiki` 写进一条本轮没真发生过的纪要，属于伪造证据。
+- **不重启的版本探针**（`skill` 装载 `collector-<团队>` 是 `modelInvocable:true`，零副作用、不落库）：装载后
+  在回显正文里 grep 哨兵短语——含「回填没做完就不得写该部门的」⇒ `dd7aaf3` 已载入；含「不得援引本句跳过」
+  ⇒ `905e9a9` 已载入；两者皆无而仍是「水位线按本轮**实际覆盖到**的期次写」⇒ 载入的是 `f708204`～`dae3a45`
+  区间。**局限**：哨兵只覆盖 `src/compose.js` 的装配文本；`src/wiki.js` 的行为改动（`532ac33` 剥参数重发）
+  没有装配哨兵，只能靠会话记录里的 `outcome`/`stage` 判。
+- **本机 15:05 实测**：探针回显全是旧措辞 ⇒ 宿主停在 `dae3a45`（12-29 10:54）一带，未含 `532ac33`
+  （14:11）／`905e9a9`（14:32）／`dd7aaf3`（15:03）——与「14:02 那次重启早于 14:11」吻合。但 `dae3a45`
+  已含 expert-load 档与 failed 五字段 ⇒ **重启前也能验半程**：用户现在 `@单专家` 发一句，本轮 turn/end
+  应落 `outcome:failed, stage:summary` 且带 `provider`/`model`（卡在模型调用段的 temperature 400），
+  这就同时证到档识别与工作字段；`outcome:written` 仍需重启载入 `532ac33`。
+
 ## 21. S17 追加：会话日志的**物理帧契约**（2026-12-28 事故取证）
 
 修完 `repair-session-tail.mjs` 的会话（session-2185e5b3）重启后**从列表里整个消失**——没有报错、

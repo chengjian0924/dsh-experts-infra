@@ -185,13 +185,18 @@ export function createWikiAppender(path) {
 
 /* --------------------------- llm small call -------------------------- */
 
-/** Minimal stream-to-text reader: collects the final text block, errors on abort/failure. */
+/**
+ * Minimal stream-to-text reader: collects the final text block, errors on abort/failure.
+ * `block-end` 的 `block.text` 只在非空时作准：若收尾帧带空 block，按原样赋值会把已经
+ * 收到的 text-delta 抹成空文本（真机 2026-12-29 的剥参重发轮即拿到「completed 但无正文」）。
+ */
 export async function readStreamText(stream) {
   let text = ''
   let finished = false
   for await (const chunk of stream) {
     if (chunk.type === 'text-delta') text += chunk.text
-    else if (chunk.type === 'block-end' && chunk.block?.type === 'text') text = chunk.block.text
+    else if (chunk.type === 'block-end' && chunk.block?.type === 'text'
+      && typeof chunk.block.text === 'string' && chunk.block.text.trim() !== '') text = chunk.block.text
     else if (chunk.type === 'finish') {
       finished = true
       const kind = chunk.reason?.kind
@@ -501,6 +506,14 @@ export function createWikiTracker(services) {
         for (const param of drop) delete retry[param]
         summary = await readStreamText(llm.stream(retry))
       }
+      if (String(summary).trim() === '') {
+        // 空正文不是「写成」：落一条空壳纪要会把失败伪装成成功（红线 2），所以按 failed 记账、不写入。
+        throw pluginError(
+          `wiki: summary stream completed with no text (provider=${provider}, model=${model}, dropped=${droppedParams.length === 0 ? 'none' : droppedParams.join(',')})`,
+          'WIKI_EMPTY_SUMMARY',
+          { provider, model },
+        )
+      }
       const check = redactCheck(summary, patterns)
       if (!check.allowed) {
         logger?.warn?.(`dsh-experts: wiki write REJECTED for turn ${key} by redaction rules: ${check.violations.join(', ')}`)
@@ -531,12 +544,14 @@ export function createWikiTracker(services) {
           memoryAction: receipt.action,
           memoryId: receiptInsightId(receipt),
           ...(receipt.chunks === undefined ? {} : { memoryChunks: receipt.chunks }),
+          chars: summary.length,
           ...(droppedParams.length === 0 ? {} : { droppedParams }),
         })
       } else {
         recordWikiEvent(session, 'written', {
           turn: rec.turn,
           bytes: section.length,
+          chars: summary.length,
           ...(droppedParams.length === 0 ? {} : { droppedParams }),
         })
       }

@@ -126,6 +126,31 @@
   `watermarkPeriod`」；（f）第（9）步补 **8 篇是硬上限、超采即按未按手册执行**，预算在部门间轮流分配，数十轮
   回填是设计预期不是失败；（g）第（10）（12）步的形状与上报项同步。`CLAUDE.md` 产品路线、`README.md` M10 段、
   `docs/seams.md` §20g 记录取证链；`tests/compose.test.js` +4 断言并更新旧措辞（全套 520 pass）。
+- **纪要流零正文不再落空壳条目（新增 `WIKI_EMPTY_SUMMARY`），`written` 补 `chars`**（2026-12-29 真机复测的直接收获）。
+  现象：真机第一个 `written` 记录（`seq:5333`，turn 20、`droppedParams:["temperature"]`、`memoryId
+  8db48151-28ae-4146-9019-601de973cc4a`）在 `experts-wiki` 里只有 **163 字节**——标题行、`### 问题 _未捕获_`、
+  `### 材料 _本轮无材料引用（对话内容）。_`，到 `### 结论/建议` 就断了，正文一节都没有。两处根因叠加：
+  （a）`src/wiki.js` 的 `readStreamText` 在 `block-end` 事件上**无条件**用收尾帧的 `block.text` 覆盖已累积的
+  `text-delta`（该部署收尾帧的 text 为空，于是正文被抹平）；（b）`renderWikiSection` 把空串 summary 照样渲染成节。
+  这违反宪法红线 2：**一条空壳条目把失败伪装成了成功**，运维行还会显示「最近一次纪要写入：成功」。
+  修复：`readStreamText` 只采纳非空收尾文本；正文去空白后为空即在脱敏检查**之前**抛 `pluginError(...,
+  `WIKI_EMPTY_SUMMARY`, { provider, model })`，走既有 `failed` 通道（`stage=summary`）落记录、不落库；
+  `written` 记录新增 `chars`（总结正文字符数），偏薄一眼可见。`src/errors.js` 的 `ERROR_CODES` 与
+  `tests/guard.test.js` 的 `CODE_SHAPE`（该码不合 `*_FAILED` 形，按 `TEMPLATE_MISSING`/`MODEL_UNAVAILABLE`
+  先例列名）各加一项；`tests/wiki.test.js` +3 例（空正文不写库且只调一次流、written 带 chars、空收尾帧不抹
+  deltas），全套 **523 pass**。
+  同轮顺带修掉两条文档错误：README「触发权在用户手里」段原写「让模型自己跑一轮留痕自测在结构上不成立」——
+  只对**团卡装载信号**成立；`expertCallIn`（`src/wiki.js:439`）读的是 `assistant/message` 的 tool-call 块，
+  入口自己派 `description: <团队> expert:<id>` 的子会话即置 `teamLabel`，`:657` 的 `expertTurn` 判据因此为真
+  ⇒ **模型侧真派专家可以自触发留痕**（turn 20 即此路而来），但这类轮没有用户问题也没有 @ 材料，条目会写成
+  「问题 _未捕获_」，README 已明写**自测留痕不等于业务资产**。另一处：README 采集通道段引用的
+  `KB_SOURCE_MISSING` 在 `src/` 全库不存在（实际手册码集只有 `KB_STATE_UNWRITABLE` /
+  `KB_SPACE_MISSING` / `KB_SPACE_PROVISION_FAILED`），已改。
+  并把「工具面缺席」这条真机形态钉进采集手册第（3）步的**通道在场证明**：一个 `kb_*` 检索工具都没有 ⇒
+  立即按 `KB_TOOL_CHANNEL_UNAVAILABLE` 收工（0 篇入采、写明非权限非寻址），**不得**据此上报「该期未发布」
+  （未发布＝已核实库内没有），也不得拿记忆通道条目冒充检索结果。
+  仍未解决（未拍板，先不实现）：自派专家轮的纪要正文天然缺「问题／材料」两节，要不要让 M3 在这种轮如实标注
+  「本轮为自派专家轮、无用户问题」而非空着，属留痕内容质量问题，与写入通道无关。
 - **库内命名实况：按「月报」检索是假阴性陷阱**（2026-12-28 第十四轮；用户报内网实况——各部门放进知识库的
   「月报」是**把当月周报汇总处理后**落库的月度稿，文件名与正文里都不出现「月报」二字，模型按月报检索很可能一无所获）。
   （1）**单点持有事实**：新增 `src/compose.js` 的 `KB_MONTHLY_NAMING_TRAP` 常量——写清「库内没有叫『月报』的文件」、

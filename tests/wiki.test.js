@@ -15,6 +15,7 @@ import {
   createWikiAppender,
   buildSummaryOptions,
   unsupportedParamKeys,
+  readStreamText,
   createWikiTracker,
   splitModel,
   parseWikiSections,
@@ -597,6 +598,69 @@ describe('createWikiTracker state machine', () => {
     assert.equal(failed.stage, 'summary')
     assert.equal(failed.droppedParams, undefined)
     assert.ok(failed.error.includes('invalid api key'))
+  })
+
+  it('总结流完成但正文为空：不落空壳纪要，failed 记 WIKI_EMPTY_SUMMARY', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-empty-'))
+    const path = join(dir, 'wiki.md')
+    const resolved = resolveConfig({ wikiPath: path })
+    const seen = []
+    const tracker = createWikiTracker({
+      resolved, dshHome: '/tmp/x',
+      llm: { stream: (o) => { seen.push(o); return fakeStream('   ')() } },
+      logger: { warn() {} },
+      model: () => ({ provider: 'njcb', model: 'auto' }),
+      now: () => new Date('2026-12-29T10:00:00Z'),
+      signalFactory: () => new AbortController().signal,
+      recordSink: (session, type, data) => session.append(type, data),
+    })
+    const events = []
+    const session = { header: { id: 's-empty' }, append: (type, data) => events.push({ type, data }) }
+    tracker.onEvent(session, { type: 'turn/start', data: { turn: 1 } })
+    tracker.onEvent(session, userMsg(1, '问题'))
+    tracker.onEvent(session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    tracker.onEvent(session, turnEnd(1))
+    await drain()
+    assert.equal(seen.length, 1, '空正文是终态，不该再触发剥参重发')
+    assert.equal(events.some((e) => e.data?.outcome === 'written'), false, '空正文绝不能记 written——那是把失败伪装成成功')
+    const failed = events.find((e) => e.data?.outcome === 'failed')?.data
+    assert.equal(failed?.stage, 'summary')
+    assert.equal(failed?.code, 'WIKI_EMPTY_SUMMARY')
+    await assert.rejects(readFile(path, 'utf8'))
+  })
+
+  it('written 记录带 chars，运维能一眼看出纪要被截或偏薄', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-chars-'))
+    const path = join(dir, 'wiki.md')
+    const resolved = resolveConfig({ wikiPath: path })
+    const tracker = createWikiTracker({
+      resolved, dshHome: '/tmp/x',
+      llm: { stream: () => fakeStream('### 结论\n口径以季末存量为准。')() },
+      logger: { warn() {} },
+      model: () => ({ provider: 'njcb', model: 'auto' }),
+      now: () => new Date('2026-12-29T10:00:00Z'),
+      signalFactory: () => new AbortController().signal,
+      recordSink: (session, type, data) => session.append(type, data),
+    })
+    const events = []
+    const session = { header: { id: 's-chars' }, append: (type, data) => events.push({ type, data }) }
+    tracker.onEvent(session, { type: 'turn/start', data: { turn: 1 } })
+    tracker.onEvent(session, userMsg(1, '问题'))
+    tracker.onEvent(session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    tracker.onEvent(session, turnEnd(1))
+    await drain()
+    const written = events.find((e) => e.data?.outcome === 'written')?.data
+    assert.equal(written?.chars, '### 结论\n口径以季末存量为准。'.length)
+    assert.ok(typeof written?.bytes === 'number')
+  })
+
+  it('readStreamText：收尾帧的空 block 不得抹掉已收到的 text-delta', async () => {
+    const text = await readStreamText((async function* () {
+      yield { type: 'text-delta', index: 0, text: '### 结论\n真实内容' }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: '' } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })())
+    assert.equal(text, '### 结论\n真实内容')
   })
 
   it('unsupportedParamKeys 只认点名形，且只剔请求里真实存在的键', () => {

@@ -16,6 +16,7 @@ import {
   buildSummaryOptions,
   unsupportedParamKeys,
   readStreamText,
+  readStreamDetail,
   createWikiTracker,
   splitModel,
   parseWikiSections,
@@ -23,13 +24,13 @@ import {
 } from '../src/wiki.js'
 import { resolveConfig } from '../src/config.js'
 
-function fakeStream(text, { failWith } = {}) {
+function fakeStream(text, { failWith, finish = 'stop' } = {}) {
   return async function* gen() {
     if (failWith !== undefined) throw failWith
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'text-delta', index: 0, text }
     yield { type: 'block-end', index: 0, block: { type: 'text', text } }
-    yield { type: 'finish', reason: { kind: 'stop' } }
+    yield { type: 'finish', reason: { kind: finish } }
   }
 }
 
@@ -664,6 +665,37 @@ describe('createWikiTracker state machine', () => {
       yield { type: 'finish', reason: { kind: 'stop' } }
     })())
     assert.equal(text, '### 结论\n真实内容')
+  })
+
+  it('readStreamDetail：报正文与收尾 reason，readStreamText 仍是纯文本', async () => {
+    const detail = await readStreamDetail(fakeStream('### 结论\n口径以季末存量为准。', { finish: 'max-tokens' })())
+    assert.deepEqual(detail, { text: '### 结论\n口径以季末存量为准。', reasonKind: 'max-tokens' })
+    assert.equal(await readStreamText(fakeStream('x')()), 'x')
+  })
+
+  it('空正文失败文本带 finish=<reason>：max-tokens 指向 wikiMaxTokens，不是「模型坏了」', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-finish-'))
+    const path = join(dir, 'wiki.md')
+    const resolved = resolveConfig({ wikiPath: path })
+    const tracker = createWikiTracker({
+      resolved, dshHome: '/tmp/x',
+      llm: { stream: () => fakeStream('   ', { finish: 'max-tokens' })() },
+      logger: { warn() {} },
+      model: () => ({ provider: 'njcb', model: 'auto' }),
+      now: () => new Date('2026-12-29T10:00:00Z'),
+      signalFactory: () => new AbortController().signal,
+      recordSink: (session, type, data) => session.append(type, data),
+    })
+    const events = []
+    const session = { header: { id: 's-finish' }, append: (type, data) => events.push({ type, data }) }
+    tracker.onEvent(session, { type: 'turn/start', data: { turn: 1 } })
+    tracker.onEvent(session, userMsg(1, '问题'))
+    tracker.onEvent(session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    tracker.onEvent(session, turnEnd(1))
+    await drain()
+    const failed = events.find((e) => e.data?.outcome === 'failed')?.data
+    assert.equal(failed?.code, 'WIKI_EMPTY_SUMMARY')
+    assert.ok(failed?.error.includes('finish=max-tokens'), `失败文本要带收尾 reason：${failed?.error}`)
   })
 
   it('unsupportedParamKeys 只认点名形，且只剔请求里真实存在的键', () => {

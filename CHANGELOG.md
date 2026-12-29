@@ -138,7 +138,12 @@
   `written` 记录新增 `chars`（总结正文字符数），偏薄一眼可见。`src/errors.js` 的 `ERROR_CODES` 与
   `tests/guard.test.js` 的 `CODE_SHAPE`（该码不合 `*_FAILED` 形，按 `TEMPLATE_MISSING`/`MODEL_UNAVAILABLE`
   先例列名）各加一项；`tests/wiki.test.js` +3 例（空正文不写库且只调一次流、written 带 chars、空收尾帧不抹
-  deltas），全套 **523 pass**。
+  deltas），全套 **525 pass**（含同日 `readStreamDetail` 收尾 reason 两例）。
+  收尾 reason 单列一句：`readStreamText` 拆出 `readStreamDetail(stream) → { text, reasonKind }`（原函数改为薄封装，
+  签名与既有测试不变），空正文的错误文本随之带上 `finish=<reason>`——`max-tokens`（宿主
+  `dsh-agent-loop/lib/index.js:988` 在 step 撞 token 上限时返回 `{ kind: "max-tokens" }`）指向「调大 `wikiMaxTokens`
+  或减少本轮材料」，`completed` 才是「模型确实没吐正文」；两者处置完全不同，此前都只报同一句「零正文」。
+  面板运维行同步显示正文字数（`wikiOps.lastChars`，见下条）。
   同轮顺带修掉两条文档错误：README「触发权在用户手里」段原写「让模型自己跑一轮留痕自测在结构上不成立」——
   只对**团卡装载信号**成立；`expertCallIn`（`src/wiki.js:439`）读的是 `assistant/message` 的 tool-call 块，
   入口自己派 `description: <团队> expert:<id>` 的子会话即置 `teamLabel`，`:657` 的 `expertTurn` 判据因此为真

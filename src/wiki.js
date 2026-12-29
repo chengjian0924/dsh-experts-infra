@@ -190,16 +190,24 @@ export function createWikiAppender(path) {
  * `block-end` 的 `block.text` 只在非空时作准：若收尾帧带空 block，按原样赋值会把已经
  * 收到的 text-delta 抹成空文本（真机 2026-12-29 的剥参重发轮即拿到「completed 但无正文」）。
  */
-export async function readStreamText(stream) {
+/**
+ * Same read, but also reports the terminal `finish` reason kind. A blank summary needs
+ * a cause, not just a complaint: `max-tokens` (dsh-agent-loop/lib/index.js:988 returns
+ * `{ kind: "max-tokens" }` when the step hit the token cap) means raise `wikiMaxTokens`
+ * or shrink the material, while `completed` means the model genuinely returned nothing.
+ * Reason kinds are read, never guessed: error text and records carry whatever the host sent.
+ */
+export async function readStreamDetail(stream) {
   let text = ''
   let finished = false
+  let reasonKind = ''
   for await (const chunk of stream) {
     if (chunk.type === 'text-delta') text += chunk.text
     else if (chunk.type === 'block-end' && chunk.block?.type === 'text'
       && typeof chunk.block.text === 'string' && chunk.block.text.trim() !== '') text = chunk.block.text
     else if (chunk.type === 'finish') {
       finished = true
-      const kind = chunk.reason?.kind
+      const kind = reasonKind = String(chunk.reason?.kind ?? '')
       if (kind === 'error' || kind === 'aborted') {
         const failure = chunk.reason.failure ?? {}
         throw pluginError(`wiki: summary stream ended with ${kind}: ${failure.message ?? failure.code ?? 'unknown'}`, 'WIKI_FAILED')
@@ -207,7 +215,12 @@ export async function readStreamText(stream) {
     }
   }
   if (!finished) throw pluginError('wiki: summary stream produced no terminal finish', 'WIKI_FAILED')
-  return text.trim()
+  return { text: text.trim(), reasonKind }
+}
+
+/** Minimal stream-to-text reader kept as the public shape for callers that ignore the reason. */
+export async function readStreamText(stream) {
+  return (await readStreamDetail(stream)).text
 }
 
 /**
@@ -499,8 +512,11 @@ export function createWikiTracker(services) {
         facts: rec,
       })
       let summary
+      let reasonKind = ''
       try {
-        summary = await readStreamText(llm.stream(options))
+        const detail = await readStreamDetail(llm.stream(options))
+        summary = detail.text
+        reasonKind = detail.reasonKind
       } catch (callError) {
         // 一次「参数不被接受」的重试，用新信号（首个 signal 可能已接近超时）。
         const drop = unsupportedParamKeys(callError?.message, options)
@@ -509,12 +525,15 @@ export function createWikiTracker(services) {
         logger?.warn?.(`dsh-experts: wiki retrying turn ${key} without unsupported parameter(s): ${drop.join(', ')}`)
         const retry = { ...options, signal: services.signalFactory?.(resolved.wikiTimeoutMs) ?? AbortSignal.timeout(resolved.wikiTimeoutMs) }
         for (const param of drop) delete retry[param]
-        summary = await readStreamText(llm.stream(retry))
+        const detail = await readStreamDetail(llm.stream(retry))
+        summary = detail.text
+        reasonKind = detail.reasonKind
       }
       if (String(summary).trim() === '') {
         // 空正文不是「写成」：落一条空壳纪要会把失败伪装成成功（红线 2），所以按 failed 记账、不写入。
+        // 带上收尾 reason：max-tokens＝把 wikiMaxTokens 调大或缩材料，completed＝模型真的没吐正文。
         throw pluginError(
-          `wiki: summary stream completed with no text (provider=${provider}, model=${model}, dropped=${droppedParams.length === 0 ? 'none' : droppedParams.join(',')})`,
+          `wiki: summary stream ended with no text (provider=${provider}, model=${model}, finish=${reasonKind || 'unknown'}, dropped=${droppedParams.length === 0 ? 'none' : droppedParams.join(',')})`,
           'WIKI_EMPTY_SUMMARY',
           { provider, model },
         )

@@ -66,6 +66,31 @@ describe('buildRememberArgs', () => {
     assert.throws(() => buildRememberArgs({ content: 'x', store: '' }), (e) => e.code === 'INVALID_CONFIG')
   })
 
+  // 2026-12-29 拍板：留痕条目必须可按档别筛（origin/trigger/team），CLI 的 --tags 逗号分隔
+  // 是实测可用形状（台账「mnemon CLI 写入限额与检索」行），所以逗号内嵌要在本地就拦掉。
+  it('tags: --tags a,b appended, deduped, and never when empty', () => {
+    const args = buildRememberArgs({ content: 'x', store: 's', tags: ['dsh-experts:wiki', 'origin:team', 'origin:team'] })
+    const at = args.indexOf('--tags')
+    assert.ok(at > 0, '--tags 应出现在参数里')
+    assert.equal(args[at + 1], 'dsh-experts:wiki,origin:team')
+    assert.ok(!buildRememberArgs({ content: 'x', store: 's', tags: [] }).includes('--tags'))
+    assert.ok(!buildRememberArgs({ content: 'x', store: 's' }).includes('--tags'))
+  })
+
+  it('tags: 坏形状（含逗号、中文、前导分隔符、非数组）fail loud INVALID_CONFIG', () => {
+    for (const bad of [['a,b'], ['中文标签'], [':lead'], [''], [null], [undefined, 1]]) {
+      assert.throws(
+        () => buildRememberArgs({ content: 'x', store: 's', tags: bad }),
+        (e) => e.code === 'INVALID_CONFIG',
+        `应拒绝 tags=${JSON.stringify(bad)}`,
+      )
+    }
+    assert.throws(
+      () => buildRememberArgs({ content: 'x', store: 's', tags: 'origin:team' }),
+      (e) => e.code === 'INVALID_CONFIG',
+    )
+  })
+
   // 2026-12-21 本机实测：CLI 的 "max 8000" 计的是 UTF-8 字节（8100 汉字报成
   // content too long (24300 chars)），所以这里必须按字节拦。
   it('refuses an over-cap payload measured in bytes, not characters', () => {
@@ -144,6 +169,25 @@ describe('createMnemonAppender', () => {
         e.message.includes('wikiMemoryBin'),
     )
     assert.equal(fake.calls.length, 0, '定位失败不得先 spawn')
+  })
+
+  it('append(content, {tags})：标签随每次 remember 传下去，分片的每一片都带', async () => {
+    const fake = fakeSpawnFactory([{ stdout: RECEIPT }, { stdout: RECEIPT }])
+    const appender = createMnemonAppender({ store: 'experts-wiki', spawnImpl: fake.spawnImpl, resolveBinImpl: stubResolve() })
+    const tags = ['dsh-experts:wiki', 'origin:single-expert', 'trigger:model', 'team:njcb-digital-banking']
+    await appender.append('短纪要', { tags })
+    assert.deepEqual(fake.calls[0].args.slice(-2), ['--tags', tags.join(',')])
+    // 超限分片：两片都要带（否则第二片变成无标签条目，复用侧筛不出来）
+    const fake2 = fakeSpawnFactory([{ stdout: RECEIPT }, { stdout: RECEIPT }])
+    const appender2 = createMnemonAppender({ store: 'experts-wiki', spawnImpl: fake2.spawnImpl, resolveBinImpl: stubResolve() })
+    await appender2.append('超'.repeat(MNEMON_MAX_CONTENT_BYTES), { tags })
+    assert.ok(fake2.calls.length >= 2, '应发生分片')
+    for (const call of fake2.calls) assert.deepEqual(call.args.slice(-2), ['--tags', tags.join(',')])
+    // 不带 meta 的旧调用形状保持原样（file sink 与既有调用不受影响）
+    const fake3 = fakeSpawnFactory([{ stdout: RECEIPT }])
+    const appender3 = createMnemonAppender({ store: 'experts-wiki', spawnImpl: fake3.spawnImpl, resolveBinImpl: stubResolve() })
+    await appender3.append('短纪要')
+    assert.ok(!fake3.calls[0].args.includes('--tags'))
   })
 
   it('timeout kills the child and fails loud', async () => {

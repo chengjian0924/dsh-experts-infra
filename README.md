@@ -252,6 +252,15 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   `expert-label`=只认带团队标签的派遣（严格档，简单问题不派专家就不写）；
   `any-subagent`=任何子智能体派遣都算。改默认值的原因见「简单问题走不完流程」一节——内网实况是
   简单问题连 lead 都不派，`expert-label` 口径下写端永不触发，记忆空间看起来就是"插件不写东西"。
+- **条目双轴标注（2026-12-29 拍板）**：每轮纪要都带 `origin`（`team`=专家团 / `single-expert`=单专家
+  直出）与 `trigger`（`user`=用户装载触发 / `model`=入口自派触发）。mnemon 侧写成条目标签：
+  `dsh-experts:wiki`、`origin:*`、`trigger:*`，拿得到 kebab 团 id 时再加 `team:<id>`（标签形状由
+  `src/memory.js` 的 `normalizeTags` 把关——含逗号、中文、前导分隔符一律 fail loud `INVALID_CONFIG`，
+  因为 CLI 的 `--tags` 按逗号切，坏形状会静默变成两条错标签）。正文里同样落一行
+  `- 归档：…（触发：…）`：标签在 `search` 摘要里看不见，文件 sink 更是没有标签可用。
+  `trigger:model` 那一轮额外明写「本轮为**入口自派专家轮**……不当业务资产复用」，材料节改成「自派轮
+  只有对话内容」——自派轮没有用户提问也没有 @ 材料，只有过程价值，不该长得像业务纪要。这条落地后
+  `expert-load` 档**不必暂缓**（此前总经理建议先关掉单专家留痕，理由是库里两种纪要肉眼难分）。
 - 跳过也留痕：专家回合但本轮未完成（中止/超时）落 `skipped-turn-not-completed`；本轮看见了团队技能
   却没有触发派遣（严格档 `expert-label` 下的典型形态）落 `skipped-no-trigger`，都进会话事件
   `plugin:dsh-experts/wiki` 并计入面板运维行（见 M7-1）——
@@ -715,7 +724,7 @@ npm run validate-team teams/njcb-digital-banking   # 校验内置团队
 - **改了团队没生效**：M5-1 起默认热更新（`DSH_EXPERTS_TEAM_WATCH=0` 会关掉它）。仍不生效时先看插件日志有无 `team watch unavailable`（降级为轮询，最长延迟 = 轮询间隔），再确认目录落在某个发现根内、`team.json` 校验通过。
 - **专家派遣失败**：看 lead 的调度记录；无 subagent 或 report 工具时必须明确标记团队运行时不可用，不得伪装成专家已经工作。
 - **确定性排查**：`list()`/`get()` 的行为由 `src/teams.js` 覆盖测试锁定（层级、rank、契约形状）。
-- **wiki 没写**：先看专家面板运维行尾的「最近一次纪要写入：…」（M13）——它直接区分「没尝试」与「尝试了但失败」。没尝试：确认本轮是否**装载过团队技能**（`@团队` mention、`/experts-<团队>` 斜杠、`skill` 工具任一），默认口径 `skill-load` 下团卡装载即触发（`@单专家` 要留痕得改成 `expert-load`）；仍不触发说明被改成了严格档 `expert-label`，此时需要 `subagent` 的 `description` 以 `<团队名> lead`/`expert:` 开头。已尝试：查会话事件 `plugin:dsh-experts/wiki` 的 outcome（`skipped-no-model`＝没解析到可用模型 / `skipped-turn-not-completed`＝本轮中止或超时 / `rejected-redaction`＝脱敏命中 / `failed`＝写入或流式契约失败 / `written`＝成功，自 2026-12-29 起还带 `chars`＝总结正文字符数，纪要偏薄一眼可见）。`failed` 自 2026-12-29 起带五个定位字段：`stage`（`summary`＝模型调用段 / `write`＝写侧段）、`code`（如 `MNEMON_WRITE_FAILED`，无码错误记 `UNKNOWN`；`WIKI_EMPTY_SUMMARY`＝流正常结束但零正文，这种轮**不落空壳纪要**——真机首个写成条目就是一条 163 字节的空壳，把失败伪装成了成功，同日改为 fail loud）、`error`（错误文本截断 240 字，**同样过脱敏**——命中即写成「（错误文本含敏感原文，已省略）」，只留码；空正文那类的 `error` 里带 `finish=<收尾 reason>`——`max-tokens`＝正文被 `wikiMaxTokens` 截光（默认 600：调大它或减少本轮材料），`completed`＝模型确实没吐正文，两者处置不同）、`provider` 与 `model`（实际使用的路由，`follow` 时即会话 latch 到的那对）。排查不必再开宿主控制台。**触发权在用户手里**：装载判定只吃 `user/message` 的文本块（`src/wiki.js:582-598`），可达路径仅
+- **wiki 没写**：先看专家面板运维行尾的「最近一次纪要写入：…」（M13）——它直接区分「没尝试」与「尝试了但失败」。没尝试：确认本轮是否**装载过团队技能**（`@团队` mention、`/experts-<团队>` 斜杠、`skill` 工具任一），默认口径 `skill-load` 下团卡装载即触发（`@单专家` 要留痕得改成 `expert-load`）；仍不触发说明被改成了严格档 `expert-label`，此时需要 `subagent` 的 `description` 以 `<团队名> lead`/`expert:` 开头。已尝试：查会话事件 `plugin:dsh-experts/wiki` 的 outcome（`skipped-no-model`＝没解析到可用模型 / `skipped-turn-not-completed`＝本轮中止或超时 / `rejected-redaction`＝脱敏命中 / `failed`＝写入或流式契约失败 / `written`＝成功，自 2026-12-29 起还带 `chars`＝总结正文字符数（纪要偏薄一眼可见）、`origin` 与 `trigger`（档别与触发方，与写进条目的 `--tags` 同源））。`failed` 自 2026-12-29 起带五个定位字段：`stage`（`summary`＝模型调用段 / `write`＝写侧段）、`code`（如 `MNEMON_WRITE_FAILED`，无码错误记 `UNKNOWN`；`WIKI_EMPTY_SUMMARY`＝流正常结束但零正文，这种轮**不落空壳纪要**——真机首个写成条目就是一条 163 字节的空壳，把失败伪装成了成功，同日改为 fail loud）、`error`（错误文本截断 240 字，**同样过脱敏**——命中即写成「（错误文本含敏感原文，已省略）」，只留码；空正文那类的 `error` 里带 `finish=<收尾 reason>`——`max-tokens`＝正文被 `wikiMaxTokens` 截光（默认 600：调大它或减少本轮材料），`completed`＝模型确实没吐正文，两者处置不同）、`provider` 与 `model`（实际使用的路由，`follow` 时即会话 latch 到的那对）。排查不必再开宿主控制台。**触发权在用户手里**：装载判定只吃 `user/message` 的文本块（`src/wiki.js:582-598`），可达路径仅
   `/experts-<团队>` 斜杠与 `@` mention 内联正文两条；模型用 `skill` 工具装载内部件**不算装载信号**，团卡又
   `modelInvocable:false`，所以**靠团卡装载自测**这一路不成立。但留痕还有第二条真路：`expertCallIn`（`src/wiki.js:439`）读的是
   `assistant/message` 里的 tool-call 块，入口自己用 `subagent` 派 `description` 为 `<团队> expert:<id>` 的子会话即置 `teamLabel`，

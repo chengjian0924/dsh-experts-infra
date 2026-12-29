@@ -15,6 +15,7 @@ import {
   createWikiAppender,
   buildSummaryOptions,
   unsupportedParamKeys,
+  archiveLabels,
   readStreamText,
   readStreamDetail,
   createWikiTracker,
@@ -148,6 +149,45 @@ describe('rendering & materials', () => {
     assert.deepEqual(splitModel('a/b', 'fb'), { provider: 'a', model: 'b' })
     assert.deepEqual(splitModel('solo', 'fb'), { provider: 'fb', model: 'solo' })
     assert.equal(splitModel('solo', undefined), undefined)
+  })
+})
+
+describe('archiveLabels（档别与触发方的可筛标签）', () => {
+  it('单专家直出＝origin:single-expert，团队＝origin:team；无装载信号＝trigger:model', () => {
+    assert.deepEqual(archiveLabels({ soloSigned: true, userLoad: true, teamFromLoad: 'njcb-digital-banking' }), {
+      origin: 'single-expert',
+      trigger: 'user',
+      tags: ['dsh-experts:wiki', 'origin:single-expert', 'trigger:user', 'team:njcb-digital-banking'],
+    })
+    assert.deepEqual(archiveLabels({ teamFromLoad: 'njcb-digital-banking' }), {
+      origin: 'team',
+      trigger: 'model',
+      tags: ['dsh-experts:wiki', 'origin:team', 'trigger:model', 'team:njcb-digital-banking'],
+    })
+  })
+
+  it('团 id 不是 kebab slug（中文标签、空值）时不硬造 team 标签', () => {
+    assert.deepEqual(archiveLabels({ userLoad: true, teamFromLoad: '数字银行管理部' }).tags,
+      ['dsh-experts:wiki', 'origin:team', 'trigger:user'])
+    assert.deepEqual(archiveLabels({ userLoad: true }).tags,
+      ['dsh-experts:wiki', 'origin:team', 'trigger:user'])
+  })
+
+  it('条目正文自带「归档」行；自派轮再加一条「不当业务资产复用」的注', () => {
+    const solo = renderWikiSection({
+      time: '2026-12-29 15:00', sessionId: 's1', turn: 3, teamLabel: 'njcb-digital-banking · 单专家：徐小锋',
+      origin: 'single-expert', trigger: 'user', question: '口径怎么定', materials: [], summary: '### 结论\n先试点', todos: [],
+    })
+    assert.ok(solo.includes('- 归档：单专家直出（触发：用户装载）'), solo)
+    assert.ok(!solo.includes('不当业务资产复用'), '用户装载轮不该有自派注')
+    const selfrun = renderWikiSection({
+      time: '2026-12-29 15:00', sessionId: 's1', turn: 4, teamLabel: 'njcb-digital-banking 团队',
+      origin: 'team', trigger: 'model', question: '', materials: [], summary: '### 结论\n先试点', todos: [],
+    })
+    assert.ok(selfrun.includes('- 归档：专家团（触发：入口自派，非用户装载）'), selfrun)
+    assert.ok(selfrun.includes('本轮为**入口自派专家轮**'), selfrun)
+    assert.ok(selfrun.includes('_本轮无材料引用（自派轮只有对话内容）。_'), selfrun)
+    assert.ok(selfrun.includes('### 问题\n\n_未捕获_'), selfrun)
   })
 })
 
@@ -911,7 +951,65 @@ describe('wiki sink = mnemon（P1 记忆空间写入）', () => {
     assert.equal(h.events[0].data.memoryChunks, undefined) // 单片不记 chunk
   })
 
-  // 2026-12-21 实测：逐字重复的 skipped 回执带的 id 是幽灵 id（库里查不到），
+  // 2026-12-29 拍板：库里必须能按档别筛（团队纪要 vs 单专家直出）与按触发方筛
+  // （用户装载 vs 入口自派），否则复用侧会把单专家的个人判断当部门口径、把自测轮当业务资产。
+  it('mnemon tags carry origin/trigger/team so the reuse side can filter by 档别', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-mnemon-tags-'))
+    const mem = memorySpawnFactory({ stdout: JSON.stringify({ action: 'added', id: 'ins-77' }) })
+    const h = harness({
+      wikiPath: join(dir, 'wiki.md'),
+      spawn: mem.spawnImpl,
+      config: { wikiSink: 'mnemon', wikiMemoryStore: 'default', wikiTriggerScope: 'expert-load' },
+      summaryText: '### 结论\n口径以季末存量为准\n### 依据\n无\n### 风险\n无\n### 建议\n无',
+    })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, userMsg(1, '这个指标口径怎么定？'))
+    h.tracker.onEvent(h.session, {
+      type: 'user/message',
+      data: {
+        source: { kind: 'agent-inject' },
+        content: [{
+          type: 'text',
+          text: '\n\n<skill_content name="experts-njcb-digital-banking">\n<skill_instructions>\n# 专家团：njcb-digital-banking · 单专家：徐小锋\n\n## 你的定位\n',
+        }],
+      },
+    })
+    h.tracker.onEvent(h.session, assistantMsg(1, '直出'))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    assert.equal(mem.calls.length, 1)
+    const at = mem.calls[0].args.indexOf('--tags')
+    assert.ok(at > 0, `--tags 必须随纪要写入传下去：${mem.calls[0].args.join(' ')}`)
+    const tags = mem.calls[0].args[at + 1].split(',')
+    assert.deepEqual(tags, ['dsh-experts:wiki', 'origin:single-expert', 'trigger:user', 'team:njcb-digital-banking'])
+    assert.equal(h.events[0].data.origin, 'single-expert')
+    assert.equal(h.events[0].data.trigger, 'user')
+  })
+
+  it('self-dispatched round (no user load) is tagged trigger:model and says so in the body', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-selfrun-'))
+    const path = join(dir, 'wiki.md')
+    const mem = memorySpawnFactory({ stdout: JSON.stringify({ action: 'added', id: 'ins-88' }) })
+    const h = harness({
+      wikiPath: path,
+      spawn: mem.spawnImpl,
+      config: { wikiSink: 'mnemon', wikiMemoryStore: 'default' },
+      summaryText: '### 结论\n先试点\n### 依据\n无\n### 风险\n无\n### 待办\n无',
+    })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, userMsg(1, '请数据治理专家看这个口径'))
+    h.tracker.onEvent(h.session, assistantMsg(1, '启动专家', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    const at = mem.calls[0].args.indexOf('--tags')
+    const tags = mem.calls[0].args[at + 1].split(',')
+    assert.ok(tags.includes('trigger:model'), `自派轮须标 trigger:model：${tags.join(',')}`)
+    assert.ok(tags.includes('origin:team'))
+    assert.ok(!tags.includes('team:njcb-digital-banking'), '没有装载信号那轮拿不到团 id，不硬造 team 标签')
+    assert.equal(h.events[0].data.trigger, 'model')
+  })
+
+  // 逐字重复的 skipped 回执带的 id 是幽灵 id（库里查不到），
   // 可解析的是 replaced_id。会话记录必须写后者。
   it('duplicate summary: recorded memoryId is replaced_id, never the phantom id', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'wiki-mnemon-dup-'))

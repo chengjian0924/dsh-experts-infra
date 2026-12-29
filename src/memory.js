@@ -41,6 +41,33 @@ const MNEMON_CATEGORY = 'context' // 会话纪要：历史事实类
 const MNEMON_IMPORTANCE = 3
 const MNEMON_SOURCE = 'agent'
 
+/**
+ * Tag shape accepted by `mnemon remember --tags a,b` (verified flag, 2026-12-19). The CLI
+ * splits on commas, so a comma inside a tag would silently create two tags — hence the
+ * hard charset and the fail-loud check. Our own namespace prefixes (`dsh-experts:wiki`,
+ * `origin:team`, `team:njcb-digital-banking`) stay inside it.
+ */
+const TAG_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
+
+/** @returns {string[]} deduped, validated tags (empty array when none given) */
+export function normalizeTags(tags) {
+  if (tags === undefined || tags === null) return []
+  if (!Array.isArray(tags)) {
+    throw pluginError('dsh-experts: mnemon tags must be an array of strings', 'INVALID_CONFIG')
+  }
+  const out = []
+  for (const tag of tags) {
+    if (typeof tag !== 'string' || !TAG_RE.test(tag)) {
+      throw pluginError(
+        `dsh-experts: invalid mnemon tag ${JSON.stringify(tag)} (must match ${TAG_RE}, no comma, no leading separator)`,
+        'INVALID_CONFIG',
+      )
+    }
+    if (!out.includes(tag)) out.push(tag)
+  }
+  return out
+}
+
 const OUTPUT_CAP = 1024 * 1024
 const CLIP = 400
 
@@ -196,7 +223,7 @@ function clip(text) {
 }
 
 /** Build the argv for one `mnemon remember` call (pure; test-visible). */
-export function buildRememberArgs({ content, store, dataDir, category = MNEMON_CATEGORY, importance = MNEMON_IMPORTANCE, source = MNEMON_SOURCE }) {
+export function buildRememberArgs({ content, store, dataDir, category = MNEMON_CATEGORY, importance = MNEMON_IMPORTANCE, source = MNEMON_SOURCE, tags }) {
   if (typeof store !== 'string' || store.trim() === '') {
     throw pluginError('dsh-experts: the mnemon sink requires a non-empty wikiMemoryStore', 'INVALID_CONFIG')
   }
@@ -210,6 +237,10 @@ export function buildRememberArgs({ content, store, dataDir, category = MNEMON_C
     )
   }
   const args = ['remember', content, '--store', store, '--cat', category, '--imp', String(importance), '--source', source]
+  // 标签让复用侧按档别筛条目（`origin:team` / `origin:single-expert` / `trigger:user|model`），
+  // 不必靠肉眼读署名行；标签本身进 CLI 参数，所以字节数也要算进上限。
+  const tagList = normalizeTags(tags)
+  if (tagList.length > 0) args.push('--tags', tagList.join(','))
   if (dataDir !== undefined) args.push('--data-dir', dataDir)
   return args
 }
@@ -339,8 +370,8 @@ export function createMnemonAppender(options = {}) {
     queue = run.catch(() => undefined)
     return run
   }
-  function runRemember(content) {
-    const args = buildRememberArgs({ content, store, dataDir })
+  function runRemember(content, tags) {
+    const args = buildRememberArgs({ content, store, dataDir, tags })
     let invocation
     try {
       resolvedBin ??= resolveBinImpl({ bin, env })
@@ -419,7 +450,7 @@ export function createMnemonAppender(options = {}) {
     get queue() {
       return queue
     },
-    async append(content) {
+    async append(content, meta = {}) {
       return task(async () => {
         const overLimit = utf8ByteLength(content) > MNEMON_MAX_CONTENT_BYTES
         const pieces = chunkContent(content, overLimit ? MNEMON_MAX_CONTENT_BYTES - MARKER_RESERVE_BYTES : MNEMON_MAX_CONTENT_BYTES)
@@ -430,9 +461,9 @@ export function createMnemonAppender(options = {}) {
           )
         }
         const chunks = markChunks(pieces)
-        if (chunks.length === 1) return runRemember(chunks[0])
+        if (chunks.length === 1) return runRemember(chunks[0], meta?.tags)
         const receipts = []
-        for (const chunk of chunks) receipts.push(await runRemember(chunk))
+        for (const chunk of chunks) receipts.push(await runRemember(chunk, meta?.tags))
         return combineReceipts(receipts)
       })
     },

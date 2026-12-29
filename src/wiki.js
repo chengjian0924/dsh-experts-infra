@@ -82,6 +82,30 @@ const WIKI_HEADER = [
 ].join('\n')
 
 /**
+ * Archive labels for one settled turn, used twice: as `mnemon --tags` values (so the reuse
+ * side can filter by 档别 instead of eyeballing the signature line) and as the 「归档」 line
+ * inside the entry body (tags are invisible in a `search` excerpt, and the file sink has no
+ * tags at all).
+ * - `origin` = which 档 produced it: the single-expert body (`single-expert`) or the team
+ *   card / dispatched team (`team`). 2026-12-29 拍板：团队纪要与单专家纪要必须在库里可筛，
+ *   否则复用侧会把单专家的个人判断当成部门口径。
+ * - `trigger` = who caused the round: a user load signal (`user`) or the entry session
+ *   dispatching experts on its own (`model`) — a self-run round has no user question and no
+ *   @ materials, so it must never read like a business asset.
+ */
+export function archiveLabels(facts = {}) {
+  const origin = facts.soloSigned === true ? 'single-expert' : 'team'
+  const trigger = facts.userLoad === true ? 'user' : 'model'
+  const tags = ['dsh-experts:wiki', `origin:${origin}`, `trigger:${trigger}`]
+  const team = String(facts.teamFromLoad ?? '').trim()
+  // Team ids are kebab slugs (manifest.name, src/compose.js:683). Anything else (an
+  // `any-subagent` label in Chinese, an empty value) gets no team tag — a fake slug is
+  // worse than a missing one.
+  if (/^[a-z0-9][a-z0-9-]{1,62}$/.test(team)) tags.push(`team:${team}`)
+  return { origin, trigger, tags }
+}
+
+/**
  * Render one wiki section. `facts` are already-materialized strings/arrays;
  * the summary text (LLM output) arrives via `summary`.
  */
@@ -90,16 +114,15 @@ export function renderWikiSection(entry) {
     `## ${entry.time} · ${entry.teamLabel || '专家团队'} · turn ${entry.turn}`,
     '',
     `- 会话：\`${entry.sessionId}\``,
-    '',
-    '### 问题',
-    '',
-    entry.question || '_未捕获_',
-    '',
-    '### 材料',
-    '',
+    `- 归档：${entry.origin === 'single-expert' ? '单专家直出' : '专家团'}（触发：${entry.trigger === 'model' ? '入口自派，非用户装载' : '用户装载'}）`,
   ]
-  if (entry.materials.length === 0) lines.push('_本轮无材料引用（对话内容）。_')
-  else for (const m of entry.materials) lines.push(`- ${m}`)
+  if (entry.trigger === 'model') {
+    lines.push('- 注：本轮为**入口自派专家轮**，没有用户提问与 @ 材料，条目只作过程留痕，**不当业务资产复用**。')
+  }
+  lines.push('', '### 问题', '', entry.question || '_未捕获_', '', '### 材料', '')
+  if (entry.materials.length === 0) {
+    lines.push(entry.trigger === 'model' ? '_本轮无材料引用（自派轮只有对话内容）。_' : '_本轮无材料引用（对话内容）。_')
+  } else for (const m of entry.materials) lines.push(`- ${m}`)
   lines.push('', '### 结论/建议', '', entry.summary.trim(), '')
   if (entry.todos && entry.todos.length > 0) {
     lines.push('### 待办', '')
@@ -546,18 +569,21 @@ export function createWikiTracker(services) {
         return
       }
       const time = formatLocalTimestamp(now())
+      const labels = archiveLabels(rec)
       const section = renderWikiSection({
         time,
         sessionId: String(session.header.id),
         turn: rec.turn,
         teamLabel: rec.teamLabel,
+        origin: labels.origin,
+        trigger: labels.trigger,
         question: clip(rec.question, 400),
         materials: rec.materials,
         summary,
         todos: rec.todos ?? [],
       })
       stage = 'write'
-      const receipt = await appender.append(section)
+      const receipt = await appender.append(section, { tags: labels.tags })
       rememberSettled(key)
       if (receipt !== undefined) {
         // mnemon sink: the CLI receipt is the durable record. memoryId must name an
@@ -565,6 +591,8 @@ export function createWikiTracker(services) {
         // chunked write also reports how many entries one turn produced.
         recordWikiEvent(session, 'written', {
           turn: rec.turn,
+          origin: labels.origin,
+          trigger: labels.trigger,
           memoryAction: receipt.action,
           memoryId: receiptInsightId(receipt),
           ...(receipt.chunks === undefined ? {} : { memoryChunks: receipt.chunks }),
@@ -574,6 +602,8 @@ export function createWikiTracker(services) {
       } else {
         recordWikiEvent(session, 'written', {
           turn: rec.turn,
+          origin: labels.origin,
+          trigger: labels.trigger,
           bytes: section.length,
           chars: summary.length,
           ...(droppedParams.length === 0 ? {} : { droppedParams }),
@@ -618,7 +648,7 @@ export function createWikiTracker(services) {
         return
       }
       if (event.type === 'turn/start') {
-        state.set(sessionId, { turn: data.turn, question: '', materials: [], teamLabel: '', teamFromLoad: '', soloTitle: '', soloSigned: false, lastText: '', skillLoaded: false })
+        state.set(sessionId, { turn: data.turn, question: '', materials: [], teamLabel: '', teamFromLoad: '', soloTitle: '', soloSigned: false, userLoad: false, lastText: '', skillLoaded: false })
         return
       }
       const rec = state.get(sessionId)
@@ -644,6 +674,9 @@ export function createWikiTracker(services) {
           : loadMarkerDetails(blocks.join('\n'))
         if (details !== undefined) {
           current.skillLoaded = true
+          // 用户侧装载（斜杠 / @ mention）才算 `trigger:user`；模型侧的 `skill` 工具装载只置
+          // skillLoaded，不置 userLoad——那一轮是入口自派，条目得明标「不当业务资产复用」。
+          current.userLoad = true
           // 装载信号只记 teamFromLoad/skillLoaded/soloTitle，不占 teamLabel——teamLabel 非空即代表
           // 「有带标签的派遣」，是 expert-label 严格档的判据，不能被装载信号污染。
           if (current.teamFromLoad === '') current.teamFromLoad = details.team

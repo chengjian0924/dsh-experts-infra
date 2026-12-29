@@ -156,6 +156,28 @@
   （未发布＝已核实库内没有），也不得拿记忆通道条目冒充检索结果。
   仍未解决（未拍板，先不实现）：自派专家轮的纪要正文天然缺「问题／材料」两节，要不要让 M3 在这种轮如实标注
   「本轮为自派专家轮、无用户问题」而非空着，属留痕内容质量问题，与写入通道无关。
+  同轮用户拍板「按照你的建议来」⇒ 上一条转为实现，见下条。
+
+- **留痕条目双轴标注 `origin` × `trigger`（2026-12-29 拍板并落地）**。此前写进 `experts-wiki` 的条目**没有任何标签**——
+  `src/memory.js:199` 的 `buildRememberArgs` 只发 `--cat/--imp/--source`，`src/wiki.js` 里也不构造 tags，
+  所以团队纪要与单专家纪要在库里肉眼难分（总经理 2026-12-29 因此建议 `expert-load` 档暂缓，本条即解除该建议）。
+  现每条同时带两轴：`origin`＝`team`（专家团）| `single-expert`（单专家直出，判据仍是装配正文的 `· 单专家：` 尾段）；
+  `trigger`＝`user`（用户 `@` 装载触发）| `model`（入口自派触发）。落点三处同源，由 `src/wiki.js` 新增的
+  `archiveLabels(facts)` 一处算出：① `mnemon` 侧写成 `--tags`（`dsh-experts:wiki`、`origin:*`、`trigger:*`，
+  取到 kebab 团 id 再加 `team:<id>`；分片时**每片都带**，否则续片成无标签条目）；② 正文加一行「- 归档：…」；
+  ③ `plugin:dsh-experts/wiki` 的 `written` 记录加 `origin`/`trigger` 两字段。
+  标签形状由 `src/memory.js` 新增导出的 `normalizeTags` 硬把关（`/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/`，
+  含逗号/中文/前导分隔符即 fail loud `INVALID_CONFIG`——CLI `--tags` 按逗号切，放过去就静默变两条错标签）；
+  非 kebab 的团 id（中文名等）不硬造 `team:` 标签。**正文行不能省**：`mnemon search --brief` 只回
+  `{id,excerpt,category,score}`，标签在摘要里不可见，故正文「归档」行是复用侧的第二道判据。
+  `trigger:model` 那轮正文另加一行「本轮为**入口自派专家轮**……不当业务资产复用」，材料节改成
+  「自派轮只有对话内容」——自派轮没有用户提问也没有 `@` 材料，形态不得像业务纪要。
+  测试：`tests/memory.test.js` 三例（tags 拼接与去重、坏形状列表全抛、`append` 单片/分片/无 meta 的 spawn 参数）、
+  `tests/wiki.test.js` 五例（两轴标签形状、非 slug 团 id 不造标签、正文「归档」行与自派注、mnemon 写入全序断言含
+  `team:njcb-digital-banking`、自派轮 `trigger:model` 且无 team 标签）。全套 `npm test` **533 pass**、`npm run guard` 20/20。
+  文档：README M3 段新增该拍板条并给排查段的 `written` 补两字段说明；`CLAUDE.md` 产品路线记同日双轴拍板（含解除暂缓的理由）。
+  顺带固化一条编辑纪律：以某行**前缀**为锚点插入新行会吃掉被锚定的原文（本批第一次插入把 collector 修剪那条压成了
+  「…。：真机库里留着两条」），锚文本必须原样带回并优先锚独立整行之后。
 
 - **面板运维行显示纪要正文字数（`wikiOps.lastChars`）**（2026-12-29 同轮补齐）。上一条修好了「空壳不再冒充成功」，
   但**偏薄**的纪要在设置页上依然看不出来——`WikiOpsLine` 只渲染 `lastOutcome` + `counts`，一句「最近一次已写入」

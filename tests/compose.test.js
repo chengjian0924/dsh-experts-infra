@@ -377,8 +377,8 @@ describe('采集件 (composeCollectorSkill)', () => {
     assert.ok(collector.includes('`state:kb-collector`') && collector.includes('源：<源文件名>'))
     assert.ok(collector.includes('8000 个 UTF-8 字节') && collector.includes('skipped 时其 id 是幽灵 id'))
     assert.ok(collector.includes('最多处理 **8 个文件**'), '批量预算锁 8 篇（实测 15 篇把采集会话自己撑爆）')
-    assert.ok(collector.includes('pendingPeriods') && collector.includes('回填没做完就不得写水位线'),
-      '首轮回填不完的期次必须留在状态里，否则水位线一落就永久漏采')
+    assert.ok(collector.includes('pendingPeriods') && collector.includes('回填没做完就不得写该部门的'),
+      '首轮回填不完的期次必须留在状态里，否则水位线一落就永久漏采（2026-12-29 加硬为「整个字段省略」）')
     assert.ok(collector.includes('机械卡口') && collector.includes('KB_ENTRY_REDACTED'),
       '脱敏是写前机械自检，不是自觉；改不掉要跳过并上报')
     assert.ok(collector.includes('本轮 recall 预算'), '同轮反复召回确认写入只会白烧步数（固定源按轮钉住）')
@@ -392,6 +392,15 @@ describe('采集件 (composeCollectorSkill)', () => {
     assert.ok(collector.includes('修剪是硬义务、无条件') && collector.includes('旧状态修剪结果'),
       '2026-12-29：旧状态修剪升级为无条件硬义务，且结果必须是可见的上报项')
     assert.ok(collector.includes('不得援引本句跳过'), '首用轮的「一律不 forget」不得被泛化成免除修剪')
+    // 2026-12-29 回填优先拍板：首轮跳采最新期并落水位线＝408 期永久漏采（真机实测已中招）
+    assert.ok(collector.includes('禁止为「先覆盖最新一期」跳采') && collector.includes('违规脏状态'),
+      '回填优先：禁跳采 + 读到违规水位线须自愈重置')
+    assert.ok(collector.includes('每部门一条、用可展开的区间记法'),
+      'pendingPeriods 必须可逐期展开，只写计数的 pending 等于没有 pending')
+    assert.ok(collector.includes('8 篇是硬上限，超采即按未按手册执行'),
+      '预算是硬上限（实测被超到 12 篇），多轮回填是设计预期')
+    assert.ok(!collector.includes('水位线按本轮**实际覆盖到**的期次写'),
+      '首用轮「按实际覆盖写水位线」的旧话术已退役（它就是水位线陷阱的入口）')
     assert.ok(collector.includes('下一轮重派') && collector.includes('mode` 用 `keyword'))
     assert.ok(collector.includes('KB_STATE_UNWRITABLE'))
     assert.ok(!/experts-kb-state\.json/.test(collector), 'state file wording must stay gone')

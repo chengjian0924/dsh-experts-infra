@@ -230,6 +230,9 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   「不要再调用 `skill` 工具装载」）；**单专家命中**（限定格式 `@<团队>/<id>`，或花名册括注词条唯一
   命中）只注入该专家的人设卡 + 单专家协议件，正文仍以 `experts-<团队>` 的名义包装，使 M3 归档归到
   正确团队而不是某个虚构的「团队-专家」名。单专家件不可用时注入一行如实说明，不伪装成专家已装载。
+  M3 留痕在这一档**只加留痕、不加派遣义务**（2026-12-28 拍板）：`wikiTriggerScope=expert-load` 下
+  单专家回合也出纪要（署名 `<团队> · 单专家：<中文名>`、总结尾节改用「建议」），但单专家件正文里
+  没有花名册、没有派遣段落，「@单专家只用该专家、零编排」的边界不因留痕而变。
 - 幂等：同一 `(agent, turn)` 只注入一次；检测/加载任何异常只透传回合（失败隔离）。
 - 配置：`mentionEnabled`（默认开）/ `mentionMatchMode`（exact|prefix）/ `mentionAliases`（别名→团队名）/ `mentionExtraTerms`（仅单团队时生效的裸词条）。
 
@@ -331,12 +334,21 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   `mnemon_memory_body_create`（provider 由回执 `persistenceStrategy` 钉定，不要自选），建完立即补启用
   （新建空间默认停用，直接写会被拒：`… is switched off, and a write would switch it back on`）；
   ③ **创建回执不等于可用**：紧接写一条 `空间就绪：<name>：<ISO时间>` 哨兵条目（tag `space-probe`），
-  写得进才算可用，写不进上报 `KB_SPACE_PROVISION_FAILED` + 原文并本轮终止采集。
+  写得进才算可用，写不进上报 `KB_SPACE_PROVISION_FAILED` + 原文并本轮终止采集。注意**哨兵日期只证明
+  建库那一刻**（本机 `experts-kb-state` 里的哨兵写着 `2026-12-25T10:20:40+08:00`），**不证明本轮
+  可用**：启用态本身会变——CLI/脚本建的 slug 库首次被宿主扫到时登记为 `active:false`（2026-12-21
+  实测），而 2026-12-29 现查 `~/.mnemon/data/.dsh-memory-bodies.json` 时五个空间全是 `active:true`。
+  所以每轮派遣前的判据永远是**现查** `mnemon_memory_bodies` 的 `active` 与真实 id，
+  不是库文件时间戳，也不是上一轮的结论。
 - **固定源（Memory View）按轮钉住，不是按会话**：每轮根会话重新组 View（委派子会话沿用当轮 pin，
   `dsh-mnemon/lib/index.js:7781`），所以**本轮新建/刚启用的空间，本轮读不到、也 forget 不掉，但同
   一会话的下一轮就恢复**（本机实测：轮 N `created`+`added` 而 `recall` 被拒 `outside pinned Source
-  view`；轮 N+1 同会话 `recall` 命中、`forget` 成功）。因此首用那一轮只建不采、回一句提示用户再发
-  一条消息即可，**不需要新开会话，也不需要重启宿主**（README 与手册旧版这条写错了，已改）。
+  view`；轮 N+1 同会话 `recall` 命中、`forget` 成功）。因此**首用那一轮不再整轮不采**（2026-12-28 拍板，
+  旧话术「本轮新建即本轮不采」退役）：该轮照常派遣 collector 走**只写不读形**——写缓存条目与一条初始
+  状态、一律不 forget（读不到就没有删除资格）、**仅限这一轮**——非首用轮的旧状态修剪仍是硬义务，
+  不得援引本句跳过；上报行开头注明「首用轮只写不读」（见
+  [docs/seams.md](docs/seams.md) §20e 与手册第（1）（10）步）。要等下一轮的只是「读侧检索可用」，
+  不是「采集开始」。**不需要新开会话，也不需要重启宿主**。
   门只拦读删：`mnemon_remember` 不受这道门控，「写得进、读不到、删不掉」的残废态只能靠先探活避免。
 - **全局性要显式配置**：`dsh-mnemon/lib/index.js` 实码 `memorySpacesScope = config.memorySpacesScope
   ?? "storage"`，且 `=== "global" ? globalDirectory : directory`——**空间库默认跟随「存储范围」**，
@@ -418,6 +430,10 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   存放，读侧纪律明确它**不是知识源**（不得被当部门业绩召回引用）。条目身份靠正文首行
   `源：<源文件名>` 反查，状态里不再存「文件→id」映射（既压住 8000 字节单条上限，也让状态
   与库内不一致时可自愈）。状态通道不可用 → 缓存照常入库，收工上报 `KB_STATE_UNWRITABLE`。
+  **旧状态条目的修剪是无条件硬义务**（2026-12-29 拍板）：新状态 remember 拿到 id 后立刻 forget 上一条 id，
+  哪怕本轮只刷了 `lastProbe`——库里两条并存就是缺陷（下一轮限流可能读到过期那条）。入口派遣话术里的
+  「不要 forget 任何条目」只指业务缓存条目，不豁免这一步（实测 collector 会照派遣话术放弃修剪，
+  见 [docs/seams.md](docs/seams.md) §20f）；上报小结必须带「旧状态修剪结果」项，缺项按手册未执行如实上报。
 
 ### 简单问题走不完流程：阶段 0 与采集派遣上移（2026-12-23 内网报障定位）
 

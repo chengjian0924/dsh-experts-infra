@@ -77,6 +77,26 @@
   `KB_STATE_UNWRITABLE` 收工）、上报行开头注明「首用轮只写不读」；非首用轮读不通仍一条都不写。
   `CLAUDE.md` 产品路线与台账、`README.md` 已知问题 (a) 分型、`docs/seams.md` §20e 同步；
   `tests/compose.test.js` 加旧话术防回潮断言（全量 496 pass）。
+- **旧状态修剪改为无条件硬义务**（2026-12-29 取证 + 用户拍板）。现象：`experts-kb-state` 库里留着**两条**
+  `state:kb-collector`（`e0a8e171…` lastProbe 2026-12-28T00:31:30、`c471c371…` lastProbe 2026-12-29T10:29:34，
+  `sqlite3 …?immutable=1` 实测 `deleted_at` 均为 NULL），下一轮限流判定可能读到过期那条。根因**不是**权限、
+  不是寻址、不是宿主：collector 读到了旧条目（scoped `mnemon_recall` 正常命中），也照手册写了新条目，
+  但**一次 `mnemon_forget` 都没调**——入口派遣 prompt 里写了全局的「不要为凑数改写已有条目，也不要 forget
+  任何条目」，把手册第（10）步整体豁免了。子会话正文自述（`43087985-3099-45c1-8f27-7d8c4558e16c` seq56）：
+  「Now, per manual (10) … Per dispatch instruction: 不要 forget 任何条目. I decided to obey the dispatch
+  (more specific, current) and disclose.」——模型选边站得很有道理，错的是我们写宽了那句话。落地三处：
+  （1）`src/compose.js` 手册第（10）步把修剪写成**硬义务**（哪怕本轮只刷了 `lastProbe` 也要修剪；派遣话术
+  只指业务缓存条目，不豁免状态修剪；唯一豁免是首用轮只写不读那次），首用轮那句「一律不 forget」补上
+  「这句只管首用轮这一次」；（2）同文件 `dispatch` 片段明令**入口别写全局「不要 forget 任何条目」**，
+  保守话术只能限定「本轮不删业务缓存条目」；（3）第（12）步上报小结新增必填项**「旧状态修剪结果」**
+  （`<旧 id> 已 forget`｜`库内无旧条目`｜`未修剪：<原因>`），缺项即按手册未执行如实上报，不得默算完成。
+  `CLAUDE.md`（产品路线新条 + 台账新行）、`README.md`（首用轮段补豁免范围 + M10 段修剪义务）、
+  `docs/seams.md` §20f 同步。测试见 `tests/compose.test.js` 新增断言（全套 520 pass）。
+  同轮顺带纠正两处我自己写错的取证：`README.md` 原「重启宿主后登记常回潮成停用态（2026-12-29 10:02…）」
+  **无实测出处，已删**——改为有据的「slug 库首扫登记 `active:false`（2026-12-21 实测）vs 2026-12-29 现查
+  registry 五空间全 `active:true`」；哨兵 `2026-12-25T10:20:40+08:00` 实际落在 `experts-kb-state`
+  （不是 `experts-kb`），已改。库里那两条并存条目属历史脏数据，**清理方式待用户定**（用户偏好面板/工具
+  建空间、不直接改 sqlite），本轮只堵话术源头。
 - **库内命名实况：按「月报」检索是假阴性陷阱**（2026-12-28 第十四轮；用户报内网实况——各部门放进知识库的
   「月报」是**把当月周报汇总处理后**落库的月度稿，文件名与正文里都不出现「月报」二字，模型按月报检索很可能一无所获）。
   （1）**单点持有事实**：新增 `src/compose.js` 的 `KB_MONTHLY_NAMING_TRAP` 常量——写清「库内没有叫『月报』的文件」、

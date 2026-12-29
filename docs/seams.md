@@ -954,6 +954,44 @@ CHANGELOG 保留旧名作为历史记录）。全局性另需宿主 dsh-mnemon �
 - **仍未收口**：§20d 的①（内网首次建空间的真实时序）没变；只写不读形能否让内网首轮就落进缓存条目，
   需一次内网实况取证——本机只能证明规则形状与装配文本正确。
 
+## 20f. S18 第五次取证（2026-12-29）：漏修剪的真因是**入口话术**，不是门控
+
+- **现象**：`experts-kb-state` 库里同时留着**两条** `state:kb-collector` 状态条目——
+  `e0a8e171-…`（lastProbe `2026-12-28T00:31:30+08:00`）与 `c471c371-…`（lastProbe
+  `2026-12-29T10:29:34+08:00`），`deleted_at` 均为 NULL。下一轮限流判定可能读到过期那条，
+  把「两小时已采」误算到新条目上，或按旧水位线重复采集。
+- **取证通道（会话文件沙箱内可用，写才拦）**：
+  `sqlite3 "file:$HOME/.mnemon/data/57d84d0d-c040-4b4f-894a-da3d40fa9755/mnemon.db?immutable=1" "select substr(id,1,8),ifnull(deleted_at,'ACTIVE'),created_at,tags,substr(content,1,90) from insights order by created_at desc"`
+  → 3 行（两条状态 + 一条 `space-probe` 哨兵）。**目录名是 UUID 而非 name**：`experts-kb`＝
+  `54b6acf8-…`、`experts-kb-state`＝`57d84d0d-…`，而 `experts-wiki` 是 slug 目录——拿 name 当目录名
+  报 `unable to open database file`，这条坑已写进台账行。
+- **排除三种误判**：① 不是**按轮门控**——子会话 `43087985-3099-45c1-8f27-7d8c4558e16c` 的 seq31
+  scoped `mnemon_recall` 正常命中旧条目（说明空间在它的 pin 内、寻址也对）；② 不是**寻址错**；
+  ③ 不是**写侧失败**——seq52 `mnemon_remember` 成功落库。全程 `zstd -dc` 后逐 `tool/call` 数过：
+  **`mnemon_forget` 调用数为 0**。
+- **真因（逐字取证）**：入口派遣 prompt（父会话 `session-23b55184-76dc-4448-a7bf-c0659773bb28`）
+  写了全局的「不要为凑数改写已有条目，**也不要 forget 任何条目**」，把手册第（10）步的状态修剪整步豁免了。
+  子会话 seq56 正文自述：「Now, per manual (10): "新状态条目 remember 成功后 forget 上一条状态条目 id".
+  Per dispatch instruction: "不要 forget 任何条目". **I decided to obey the dispatch (more specific,
+  current) and disclose.**」——模型按「更新更具体的指令优先」选边，行为完全可预测；**规则写宽了是我们的错**。
+  这正是 §20d 那条工程结论的又一形态：装配层/入口给的话术与手册冲突时，模型服从话术，手册义务归零。
+- **落地**（`src/compose.js`）：（1）手册第（10）步「修剪」升级为**无条件硬义务**——哪怕本轮只刷了
+  `lastProbe` 也要 forget 上一条状态 id，并写明「派遣 prompt 里的保守 forget 禁令只指业务缓存条目
+  （`experts-kb` 侧），不豁免状态修剪；唯一豁免是首用轮只写不读形」；首用轮那句「一律不 forget」补上
+  「这句只管首用轮这一次」，堵住被泛化援引的口子。（2）`dispatch` 片段明令入口**别写全局
+  「不要 forget 任何条目」**，保守话术只能限定「本轮不删业务缓存条目」。（3）第（12）步上报小结新增
+  必填项**「旧状态修剪结果」**（`<旧 id> 已 forget`｜`库内无旧条目`｜`未修剪：<原因>`），
+  缺项即按手册未执行如实上报——把「有没有做」从不可见变成可见（红线 2）。
+- **本轮同时撤回两处无出处的自证**（教训记在这里）：`README.md` 曾写「重启宿主后登记常回潮成
+  `active:false`（本机 2026-12-29 10:02 重启后由入口重新确认启用）」——现查 registry 五空间全
+  `active:true`，当日人类消息只有 10:32 与 14:02 两条，**10:02 那次重启没有痕迹**，该句已删，
+  改为有据形（slug 库首扫 `active:false` 出 2026-12-21 实测）；哨兵 `2026-12-25T10:20:40+08:00`
+  实际落在 `experts-kb-state`（原写成 `experts-kb`），已改。根因是历史压缩摘要把推断写成了事实，
+  我未回原始出处复核就沿用——**凡进台账/README 的取证句必须回到会话日志或 sqlite 逐字验一遍**。
+- **仍待收口**：库里那两条并存条目属**历史脏数据**，本轮只堵话术源头，**清理方式待用户定**
+  （用户偏好面板/`mnemon_forget` 工具通道，不接受直接改 sqlite）；下一轮 collector 按新手册应自行
+  修剪掉旧的那条（第（1）步「命中多条取 lastProbe 最新者为权威、其余 forget 掉」本就是自愈路径）。
+
 ## 21. S17 追加：会话日志的**物理帧契约**（2026-12-28 事故取证）
 
 修完 `repair-session-tail.mjs` 的会话（session-2185e5b3）重启后**从列表里整个消失**——没有报错、

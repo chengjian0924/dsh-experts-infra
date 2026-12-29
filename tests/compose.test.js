@@ -145,6 +145,8 @@ describe('团长件 (composeTeamSkill)', () => {
     assert.ok(team.includes('首用轮只写不读（不再整轮跳过采集）') && team.includes('只允许这一轮'),
       '首用轮照常派遣 collector，但只写不读且仅限一轮')
     assert.ok(!team.includes('本轮新建即本轮不采'), '旧的「整轮跳过采集」话术已退役')
+    assert.ok(team.includes('派遣 prompt 里别写全局性的'),
+      '入口只准限定「本轮不删业务缓存条目」，全局 forget 禁令会整体豁免手册义务（2026-12-29 实测）')
     assert.ok(collector.includes('采集子会话一律不建不改空间') && !collector.includes('KB_SPACE_PROVISION_FAILED'))
   })
 
@@ -387,6 +389,9 @@ describe('采集件 (composeCollectorSkill)', () => {
     assert.ok(collector.includes('只写不读形（仅限首用轮这一次）') && collector.includes('一律不 forget'),
       '首用轮可只写不读，但读不到就没有删除资格')
     assert.ok(collector.includes('**不做第二轮**'), '下一轮仍读不通即故障，不再放行只写不读')
+    assert.ok(collector.includes('修剪是硬义务、无条件') && collector.includes('旧状态修剪结果'),
+      '2026-12-29：旧状态修剪升级为无条件硬义务，且结果必须是可见的上报项')
+    assert.ok(collector.includes('不得援引本句跳过'), '首用轮的「一律不 forget」不得被泛化成免除修剪')
     assert.ok(collector.includes('下一轮重派') && collector.includes('mode` 用 `keyword'))
     assert.ok(collector.includes('KB_STATE_UNWRITABLE'))
     assert.ok(!/experts-kb-state\.json/.test(collector), 'state file wording must stay gone')

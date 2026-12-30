@@ -1071,6 +1071,44 @@ CHANGELOG 保留旧名作为历史记录）。全局性另需宿主 dsh-mnemon �
   注意 `insights` 的正文字段叫 **`content`**（不是 `body`）；`.schema insights` 实证列集为
   `id/content/category/importance/tags/entities/source/access_count/stored_at/created_at/updated_at/deleted_at/last_accessed_at/embedding/effective_importance`。
 
+## 20k. S18 第十次取证（2026-12-30）：bundle 装删吃掉整轮 × 版本门热修 × 12-29 拍板首次真机自证
+
+- **事件形状（本会话日志 `session-ab4d03f7-29eb-4208-ab99-2d3476748886` 全量解帧实测）**：`turn/start` 恒为该
+  turn 首帧；**`user/message` 不带 `data.turn`**（keys 仅 `content/id/role/source`，179 条全一致）；
+  `assistant/message` 与 `tool/call` 逐轮计数相等 ⇒ 工具调用块**嵌套在 `assistant/message` 内**（`expertCallIn`
+  读的正是它）。用途：本轮 `turn/start` 缺失时，只有 `assistant/message` 可以安全地 best-effort 重建 record。
+- **事故形态**：10:12–10:13 换装 `dsh-mnemon` 触发组合重解析并重建 tracker，turn 30（`subagent` 的
+  `description:"njcb-digital-banking lead"` 合法、`turn/end reason.kind=completed`）**无任何
+  `plugin:dsh-experts/*` 记录**；10:20 的 turn 31 未受重载影响，正常出记录 ⇒ 记录通道的断裂是**按轮**的，
+  光看面板计数会把「本轮被吃掉」误读成「用户没触发」。修在 `src/wiki.js`（见 `df62a6e` 提交说明）。
+- **首条带正文的 `written`**：`{"outcome":"written","turn":31,"origin":"team","trigger":"model",
+  "memoryAction":"added","memoryId":"82c50a33-b0c2-46a8-8a4a-afe90e7e39ac","chars":313,
+  "droppedParams":["temperature"],"maxTokensEscalated":"600→2000"}`。`chars` 自此有真值；
+  `maxTokensEscalated` 证明自动抬档**热载入生效**（`src/` 改动随组合重解析被重新 import，不必整机重启）。
+  库内正文 560 字，tags ＝ `["dsh-experts:wiki","origin:team","trigger:model","team:njcb-digital-banking"]`。
+- **读侧另一处实况**：`mnemon_recall` smart 档对 `experts-wiki` 回 `results:[]`＋`unavailable:"experts-kb:
+  sparse_results"`（该 profile `embedding.enabled:false` ⇒ 条目无向量），`mode:"keyword"` 命中旧条目 `ab8be45b…`
+  但**没召回**刚写的 `82c50a33…` ⇒ 写侧是否入库**只能以 sqlite 直读为准**，别拿召回空当「没写进去」。
+- **`dsh-mnemon` 工具面为空的真因＝版本门**（不是沙箱、不是寻址、也不是 `fiberPhase:"failed"`）：
+  `list_bundles` 行带 `error.code:"incompatible-version"`，1.0.8 的 `engines.dsh` 上界到 `0.4.0-rc.1`，而
+  `Runtime.getVersion`＝`0.4.0-rc.2` ⇒ `rows:[]` ⇒ `Config.listConfigs('dsh-mnemon')` 为 `{"entries":[],"total":0}`、
+  会话工具面无任何 `mnemon_*`（连 `mnemon_status` 都没有）。注册表现查只有 **1.0.10** 的范围加了 `|| 0.4.0-rc.2`
+  （1.0.9 也没有）；`install_bundle dsh-mnemon@1.0.10` 首试报 `already-installed`——**换版本必须先 `remove_bundle`**，
+  两步后 `application:"applied"`、`needsRestart:false`，同轮 `listConfigs` 1 条、5 空间全 `active:true`。
+  副作用如实记：安装器往 `pnpm-workspace.yaml` 追加 `minimumReleaseAgeExclude` 两条（`dsh-mnemon@1.0.10`、
+  `dsh-mnemon-strategy-default-three-tier@0.5.23`）；改前备份 `$TMPDIR/dsh-profile-package.json.bak-1010`、
+  `$TMPDIR/dsh-cordis-patch.yml.bak-1010`。工具坑：**`list_bundles` 的 `target` 不按名字过滤**（传包名回的是第一项）。
+- **12-29 两条拍板真机自证（collector 第 3 轮，10:29）**：`experts-kb-state` 里 `state:kb-collector`
+  ACTIVE **恰 1**＝新写的 `b6aac0d5-737f-41b0-a89f-c34b9bc3fc1c`（无 `watermarkPeriod`、`pendingPeriods`
+  12 条每部门区间、正文 896B），上一条 `cd97ad63…` deleted_at `2026-12-30T02:29:57Z`；再早两条
+  （`e0a8e171…`、`c471c371…`）deleted_at 均为 `2026-12-29T07:29Z`/`07:30Z`＝12-29 **15:29 +08:00**，
+  即入口 prompt 里「现在库里两条并存」是**过时前提**（我 10:02 查完当天下午那轮已修好），collector 靠库内现查
+  推翻它才没做错动作。⇒ 装配／派遣话术应只给纪律与上下文，**库内实况一律以子会话现查为准**。
+  `experts-kb` ACTIVE 16 条＝12 部门（全 `period-2026-11`）＋3 宏观＋1 哨兵。
+- **合法形态澄清**：`pendingPeriods` 上界是 2026-10，而缓存里已存在 12 条 `period-2026-11`（12-29 跳采留下的）——
+  水位线未定与「库里已有最新一期」并存**不矛盾**：下一轮按最旧待回填期次推进，不会重烧 2026-11；
+  回填清零后才允许落 `watermarkPeriod`（手册第（4）步）。
+
 ## 21. S17 追加：会话日志的**物理帧契约**（2026-12-28 事故取证）
 
 修完 `repair-session-tail.mjs` 的会话（session-2185e5b3）重启后**从列表里整个消失**——没有报错、

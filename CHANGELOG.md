@@ -199,7 +199,25 @@
   新增任意标签反例（wiki 58 pass、全套 **534 pass**、guard 20/20）。
   顺带澄清面板一个可读数：`chars` 自始至终是**总结正文**长度（`src/wiki.js:599/608`，非整条正文），
   但词典写 `（{n} 字）` 易被读成整条纪要只有几十个字 ⇒ `client.js` 改 `（总结 {n} 字）`/`({n}-char summary)`，
-  README 运维行同步注明「不含条目头与问题／材料骨架」。
+   README 运维行同步注明「不含条目头与问题／材料骨架」。
+ - **插件中途重载会吃掉整轮纪要；M3 首次真机带正文写入（2026-12-30，`df62a6e`）**。10:12 用 `plugin_manager`
+   换装 `dsh-mnemon` 时宿主重解析组合、**重建了 M3 tracker**，本轮的 `turn/start` 新实例再也读不到；旧代码在
+   `turn/end` 处 `rec === undefined` 直接 return，于是 turn 30（含合法 `njcb-digital-banking lead` 派遣、
+   `reason.kind=completed`）**日志零记录**——面板计数看不出「没写」与「没试」的区别，违红线 2。改为 best-effort
+   重建：真机事件形状实测 `turn/start` 恒为首帧、`user/message` **根本不带 `data.turn`**（keys 仅
+   `content/id/role/source`），故只有 `assistant/message` 能安全补位（工具调用块嵌套在它里面）；重建前那半轮的
+   问题与材料取不回来，正文如实写「未捕获」，无派遣／装载信号的轮次照旧静默不多写（wiki 63 pass、全套 **539 pass**、
+   guard 20/20）。同轮拿到自始至终第一条**带正文**的 `written`：`turn 31 · origin:team · trigger:model ·
+   chars:313 · droppedParams:["temperature"] · maxTokensEscalated:"600→2000"` ⇒ 上一轮提交的自动抬档**热载入生效**，
+   profile `cordis.patch.yml:208` 钉的 600 不再等于永久写不进，「改配置＋重启」两步都省了。
+ - **collector 的两条 2026-12-29 拍板首次真机自证（同日第 3 轮采集）**。记忆里那句「`state:kb-collector` 两条
+   ACTIVE 并存」其实**早过时**——12-29 15:29 那一轮已把它们软删；本轮库内现查（`immutable=1` 直读）ACTIVE **恰 1**：
+   新条 `b6aac0d5…` 无 `watermarkPeriod` 字段、`pendingPeriods` 是 12 条每部门区间 `cat-…/2024-01..2026-10`、896 字节，
+   旧条 `cd97ad63…` 已 forget ⇒ 「回填优先＋未清完整个字段省略」与「无条件修剪」都按新形状落了库。缓存空间 16 条
+   ACTIVE＝12 部门（全 `period-2026-11`）＋3 宏观＋1 哨兵；本轮 0 篇入采、错误码 `KB_TOOL_CHANNEL_UNAVAILABLE`
+   （真库未接是部署事实），未谎报「该期未发布」、未拿记忆条目冒充检索结果。**顺带一条纪律**：入口派遣 prompt
+   写死的库内前提是陈旧的，collector 靠现查推翻才没做错动作——prompt 只给纪律与上下文，库内实况一律以子会话现查为准。
+   取证链见 docs/seams.md §20k。
 
 - **`wikiMaxTokens` 默认 600 → 2000：零正文轮的真因是思考烧光了输出预算（2026-12-30 真机取证）**。用户重启宿主后
   （`SingletonLock` pid 从 `79481` 变 `33685`、`~/.dsh` mtime 09:20:47、GUI 端口 `:61759`），本会话自派

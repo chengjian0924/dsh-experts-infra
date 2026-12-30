@@ -178,6 +178,28 @@
   文档：README M3 段新增该拍板条并给排查段的 `written` 补两字段说明；`CLAUDE.md` 产品路线记同日双轴拍板（含解除暂缓的理由）。
   顺带固化一条编辑纪律：以某行**前缀**为锚点插入新行会吃掉被锚定的原文（本批第一次插入把 collector 修剪那条压成了
   「…。：真机库里留着两条」），锚文本必须原样带回并优先锚独立整行之后。
+- **离线重放暴露并修好 team 标签缺口（2026-12-30 同轮补，宿主机没重启也能验逻辑）**。上一条真机取证只剩
+  「重启」一步，但插件加载状态是**文件系统证据**，不必等用户回忆：`~/Library/Application Support/@deepseek-ai/
+  dsh-desktop/SingletonLock -> KLQdeMacBook.local-79481` 与 `SingletonSocket`/`Session Storage` mtime 全为
+  **12-29 15:13:59–15:14:04**，`~/.dsh` 目录 15:14，GUI 端口仍是 `:58348` ⇒ 运行进程＝那次启动，装载的是
+  `dd7aaf3`，`1f3800a`/`b019ad2`/`9b9f00b`/`e8d858d` 都不在进程内（`src/` 被改不会热重载，必须重装配）。
+  等待没有价值，于是新增 [scripts/replay-wiki-turn.mjs](scripts/replay-wiki-turn.mjs)：按 `turn/start`..`turn/end`
+  切出某会话真实那一轮的事件帧（含窗口前最近一条 `request/context`），喂给**当前** `src/wiki.js` 状态机，
+  模型流与 `mnemon` 进程全用假件顶掉，打印条目正文 / `--tags` 全串 / 记录字段。它验的是「新逻辑遇到这轮
+  真实材料会产出什么」，**不**证明真机 CLI 可执行、真实模型是否吐正文、宿主记录通道落盘——那三项仍须重启。
+  重放结果：turn 20（46 个真实事件）⇒ `written`+`origin:team`+`trigger:model`+`chars`；`--mode empty`
+  （block-end 空正文、`finish=max-tokens`）⇒ `failed`/`stage:summary`/`code:WIKI_EMPTY_SUMMARY`、error 带
+  `provider=njcb, model=auto, finish=max-tokens, dropped=none`（provider/model 出真实帧，证 `latchModel` 生效）、
+  **零 spawn**；另两条真实**用户装载**轮 ⇒ 单专家轮 `origin:single-expert,trigger:user`、团卡轮 `origin:team,
+  trigger:user` 且问题节抓到真实 `@… 给我个意见`。
+  **暴露的真缺陷**：`trigger:model` 那轮拿不到 `team:` 标签——`archiveLabels` 只读装载信号，而正文头段本来就
+  印得出团队名（来源是派遣标签），标签不该比正文更少。修在 `src/wiki.js`：新增导出 `TEAM_ID` 与
+  `TEAM_LABEL_SLUG=/^([a-z0-9][a-z0-9-]{1,62})\s*团队$/`，装载团 id 不合 kebab 形状时从 `<团 id> 团队` 反推；
+  `any-subagent` 档的任意说明文本仍**不产** team 标签（假 slug 会污染按团筛库，比缺标签更坏）。测试同步改断言并
+  新增任意标签反例（wiki 58 pass、全套 **534 pass**、guard 20/20）。
+  顺带澄清面板一个可读数：`chars` 自始至终是**总结正文**长度（`src/wiki.js:599/608`，非整条正文），
+  但词典写 `（{n} 字）` 易被读成整条纪要只有几十个字 ⇒ `client.js` 改 `（总结 {n} 字）`/`({n}-char summary)`，
+  README 运维行同步注明「不含条目头与问题／材料骨架」。
 
 - **面板运维行显示纪要正文字数（`wikiOps.lastChars`）**（2026-12-29 同轮补齐）。上一条修好了「空壳不再冒充成功」，
   但**偏薄**的纪要在设置页上依然看不出来——`WikiOpsLine` 只渲染 `lastOutcome` + `counts`，一句「最近一次已写入」

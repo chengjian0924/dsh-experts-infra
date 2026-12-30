@@ -1005,8 +1005,29 @@ describe('wiki sink = mnemon（P1 记忆空间写入）', () => {
     const tags = mem.calls[0].args[at + 1].split(',')
     assert.ok(tags.includes('trigger:model'), `自派轮须标 trigger:model：${tags.join(',')}`)
     assert.ok(tags.includes('origin:team'))
-    assert.ok(!tags.includes('team:njcb-digital-banking'), '没有装载信号那轮拿不到团 id，不硬造 team 标签')
+    // 没有装载信号，但派遣标签就是 `<团 id> 团队`（正文头段也印它），标签不得比正文更少
+    assert.ok(tags.includes('team:njcb-digital-banking'), `自派轮也要能从派遣标签拿到团 id：${tags.join(',')}`)
     assert.equal(h.events[0].data.trigger, 'model')
+  })
+
+  it('arbitrary dispatch label (any-subagent scope) never becomes a fake team slug', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-selfrun-'))
+    const mem = memorySpawnFactory({ stdout: JSON.stringify({ action: 'added', id: 'ins-89' }) })
+    const h = harness({
+      wikiPath: join(dir, 'wiki.md'),
+      spawn: mem.spawnImpl,
+      config: { wikiSink: 'mnemon', wikiMemoryStore: 'default', wikiTriggerScope: 'any-subagent' },
+      summaryText: '### 结论\n先试点\n### 依据\n无\n### 风险\n无\n### 待办\n无',
+    })
+    h.tracker.onEvent(h.session, { type: 'turn/start', data: { turn: 1 } })
+    h.tracker.onEvent(h.session, userMsg(1, '随便派个帮手'))
+    h.tracker.onEvent(h.session, assistantMsg(1, '启动', [{
+      type: 'tool-call', name: 'subagent', arguments: JSON.stringify({ description: '临时帮手（不是团队）' }),
+    }]))
+    h.tracker.onEvent(h.session, turnEnd(1))
+    await drain()
+    const tags = mem.calls[0].args[mem.calls[0].args.indexOf('--tags') + 1].split(',')
+    assert.ok(!tags.some((t) => t.startsWith('team:')), `说明文本不得被当成团 id：${tags.join(',')}`)
   })
 
   // 逐字重复的 skipped 回执带的 id 是幽灵 id（库里查不到），

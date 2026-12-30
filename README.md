@@ -256,7 +256,10 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   直出）与 `trigger`（`user`=用户装载触发 / `model`=入口自派触发）。mnemon 侧写成条目标签：
   `dsh-experts:wiki`、`origin:*`、`trigger:*`，拿得到 kebab 团 id 时再加 `team:<id>`（标签形状由
   `src/memory.js` 的 `normalizeTags` 把关——含逗号、中文、前导分隔符一律 fail loud `INVALID_CONFIG`，
-  因为 CLI 的 `--tags` 按逗号切，坏形状会静默变成两条错标签）。正文里同样落一行
+  因为 CLI 的 `--tags` 按逗号切，坏形状会静默变成两条错标签）。团 id 优先取装载信号；自派轮没有装载信号，
+  则从派遣标签 `<团 id> 团队` 反推（`src/wiki.js` 的 `TEAM_LABEL_SLUG`——正文头段本来就印它，标签不得比正文更少）；
+  `any-subagent` 档的说明文本是任意字符串，不合形状就**不留** `team:` 标签（假 slug 比缺标签更坏，会污染按团筛库）。
+  正文里同样落一行
   `- 归档：…（触发：…）`：标签在 `search` 摘要里看不见，文件 sink 更是没有标签可用。
   `trigger:model` 那一轮额外明写「本轮为**入口自派专家轮**……不当业务资产复用」，材料节改成「自派轮
   只有对话内容」——自派轮没有用户提问也没有 @ 材料，只有过程价值，不该长得像业务纪要。这条落地后
@@ -425,6 +428,12 @@ DeepSeek Harness（dsh）的多专家插件：把「专家团」做成用户可�
   预建脚本现在与运行期同用一套 CLI 发现序（`--bin` 给个裸名也能跑，不必先 `export PATH`），
   并在开头打印它实际命中的可执行文件路径；建库前后配对的体检是
   [scripts/diagnose-mnemon-store.mjs](scripts/diagnose-mnemon-store.mjs)。
+  M3 改动想**不重启就验逻辑**：[scripts/replay-wiki-turn.mjs](scripts/replay-wiki-turn.mjs) 把某会话里真实
+  那一轮的事件帧喂给当前 `src/wiki.js` 状态机（模型流与 `mnemon` 进程全用假件顶掉），打印条目正文、
+  `mnemon remember` 的完整参数（含 `--tags`）与 `plugin:dsh-experts/wiki` 记录字段；`--mode empty` 专门复现
+  空正文那一支（必须 `WIKI_EMPTY_SUMMARY` 且**零 spawn**），`--list` 列可复跑的轮次。它只回答「新逻辑遇到
+  这轮真实材料会产出什么」，**不**证明真机 `mnemon` CLI 可执行、真实模型是否吐正文、宿主记录通道落盘——
+  那三项仍须重启后走一轮（P4 排查表）。
 - **手册契约（`src/compose.js` collectorPolicy）**：写侧（缓存条目**与采集状态**）只用
   `mnemon_remember` / `mnemon_forget` / `mnemon_recall` 工具；采集**子会话**一律不调
   `mnemon_memory_body_create` / `mnemon_memory_body_update`（建了本轮自己也读不到，纯属留双库），
@@ -604,7 +613,7 @@ v0.1 之前改团队必须重载插件。现在插件监听内置 `teams/` 根�
 - **数据桥**：插件在可选 `webServer` 服务上注册 `GET /api/dsh-experts/teams`，每次请求重跑团队发现（与 M5-1 热更新联动，改阵容刷新即见）；headless/CLI profile 无该服务时自动缺席，不影响其余功能。路由不接受任何查询参数（带参请求返回 400，防止调用方旧参数被静默吞掉）。
 - **面板**（M7-1b 重设计）：团队卡片网格 → 团队详情页两级结构（卡片主体不可点，底栏「查看团队」开详情，编辑入口在详情弹窗内——2026-12-18 定稿）；搜索框按团队名/描述/专家命中过滤（`/` 聚焦、`Esc` 逐级返回、命中词以徽片高亮）；详情页含花名册（主持/专家徽章、modelHint 徽片、人设卡摘要与全文展开）、升级矩阵表（P0/P1/P2 分色）、知识通道与团队约定；来源与工作流徽片、显式错误态（HTTP 错误与数据形状异常均带重试按钮）、扫描中断 incomplete 横幅。
 - **运维行**（M12 2026-12-21）：tab 卡下方一条 experts-kb 缓存采集开关（collectorEnabled 活键，S13 通道面板写、下一次装配即生效）；`wikiSink≠mnemon` 时置灰并说明原因——该判定读 teams 载荷回显的引擎有效 `wikiSink`，**不是** settings 快照（宿主快照只投影 volatile 键，静态的 wikiSink 永不进快照，据此门控会恒灰——2026-12-21 修复，seams §16）；引擎侧 liveCollectorEnabled 同规则复检，面板绝不放行必被拒的写；只读部署整行缺席（与其余写控件同规则）。开启（M12.1）还要经 `remote.pluginInventory` 实查 `dsh-mnemon` 已安装且已启用（接点 S15，与插件管理页同源），否则弹框给出「去插件管理安装/启用」的明确指引且不写配置；清单查不到同样拒写并如实说明。关闭方向直写不探测。弹框带「前往插件管理」跳转（M12.2，接点 S16 `pluginNavigation.openBundle`；用户拍板跳转式——安装/启用全程复用宿主插件管理自己的流程，面板零安装调用；宿主无该服务时按钮如实缺席）。
-- **运维行 · 纪要写入回执（M13 2026-12-23）**：同一条运维行尾部追加最近一次 M3 纪要写入结果。数据通道：`src/index.js` 把 `tracker.stats()` 经 `registerTeamsRoute({ wikiStats })` 接进 `GET /experts/teams` 载荷的可选 `wikiOps` 字段——**只投影白名单键**（scope/sink/target/lastOutcome/lastOutcomeAt/counts/sessionsTouched），stats 内部对象（含会话 id 集合）一律不外泄；callback 抛错只 warn 不影响载荷、也不伪造回执；未接通道时载荷不带该字段。面板文案：`written` 报累计条数、最近时间**与正文字数**（2026-12-29 起，`（N 字）`），异常 outcome（`failed` / `rejected-redaction` / `skipped-no-model` / `skipped-no-trigger` / `skipped-turn-not-completed`）额外给出「最近一次：…」，让人一眼看到"今天一条都没写"；未尝试、只读部署、载荷异常时该段如实缺席（回归防线 `tests/web.test.js`、`tests/panelform.test.js`）。字数这一项不是装饰：真机第一条 `written` 落的是 163 字节空壳纪要，面板当时只显示「最近一次已写入」——**成功回执与内容厚度是两件事**，缺席的字数（旧载荷）如实不渲染，绝不显示成「（0 字）」。
+- **运维行 · 纪要写入回执（M13 2026-12-23）**：同一条运维行尾部追加最近一次 M3 纪要写入结果。数据通道：`src/index.js` 把 `tracker.stats()` 经 `registerTeamsRoute({ wikiStats })` 接进 `GET /experts/teams` 载荷的可选 `wikiOps` 字段——**只投影白名单键**（scope/sink/target/lastOutcome/lastOutcomeAt/counts/sessionsTouched），stats 内部对象（含会话 id 集合）一律不外泄；callback 抛错只 warn 不影响载荷、也不伪造回执；未接通道时载荷不带该字段。面板文案：`written` 报累计条数、最近时间**与总结字数**（2026-12-29 起，`（总结 N 字）`——计的是模型产出的总结正文，不含条目头与「问题／材料」骨架，所以它正是能看出「写了个空壳」的那个数），异常 outcome（`failed` / `rejected-redaction` / `skipped-no-model` / `skipped-no-trigger` / `skipped-turn-not-completed`）额外给出「最近一次：…」，让人一眼看到"今天一条都没写"；未尝试、只读部署、载荷异常时该段如实缺席（回归防线 `tests/web.test.js`、`tests/panelform.test.js`）。字数这一项不是装饰：真机第一条 `written` 落的是 163 字节空壳纪要，面板当时只显示「最近一次已写入」——**成功回执与内容厚度是两件事**，缺席的字数（旧载荷）如实不渲染，绝不显示成「（0 字）」。
 - **本地化与主题**：zh/en 词典走宿主 Client locale 服务（语言切换即时生效）；样式只用 `--dsw-alias-*` 主题 token，暗色自动跟随。
 - **fail loud**：路由层非 GET/HEAD 答 405 带 `Allow`；团队数据非法答 500 且透出引擎错误码与精确路径；请求中断透出 incomplete 观察值。
 - **接点实证与已知上限**：见 docs/seams.md §10 S8（v1 客户端不传 `cwd`，项目层团队暂不上面板；人设卡摘要为纯文本切分）。

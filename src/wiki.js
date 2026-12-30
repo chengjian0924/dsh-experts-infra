@@ -97,11 +97,18 @@ export function archiveLabels(facts = {}) {
   const origin = facts.soloSigned === true ? 'single-expert' : 'team'
   const trigger = facts.userLoad === true ? 'user' : 'model'
   const tags = ['dsh-experts:wiki', `origin:${origin}`, `trigger:${trigger}`]
-  const team = String(facts.teamFromLoad ?? '').trim()
   // Team ids are kebab slugs (manifest.name, src/compose.js:683). Anything else (an
   // `any-subagent` label in Chinese, an empty value) gets no team tag — a fake slug is
   // worse than a missing one.
-  if (/^[a-z0-9][a-z0-9-]{1,62}$/.test(team)) tags.push(`team:${team}`)
+  // A model-triggered round carries no load marker, so `teamFromLoad` is empty there;
+  // the dispatch label (`<team> lead` / `<team> expert:<id>`, expertCallIn) still names
+  // the team, and the section header already prints it — the tag must not be the only
+  // place that loses it. Only the strict `<kebab> 团队` shape counts, so an
+  // `any-subagent` label (arbitrary description text) never becomes a fake slug.
+  const fromLoad = String(facts.teamFromLoad ?? '').trim()
+  const labelled = TEAM_LABEL_SLUG.exec(String(facts.teamLabel ?? '').trim())
+  const team = TEAM_ID.test(fromLoad) ? fromLoad : (labelled === null ? '' : labelled[1])
+  if (TEAM_ID.test(team)) tags.push(`team:${team}`)
   return { origin, trigger, tags }
 }
 
@@ -317,6 +324,15 @@ const SETTLED_LIMIT = 256
 export const LEAD_LABEL = /^([a-z0-9]+(?:-[a-z0-9]+)*)\s+(?:lead|expert:\S+)$/
 /** Composed team skills carry this name prefix (src/compose.js: `experts-<team>`). */
 export const TEAM_SKILL_PREFIX = 'experts-'
+/** A kebab team id — the only shape allowed to become a `team:<id>` tag. */
+export const TEAM_ID = /^[a-z0-9][a-z0-9-]{1,62}$/
+/**
+ * The label `expertCallIn` builds for a dispatch: `<team> 团队` (LEAD_LABEL match[1]
+ * plus the fixed suffix). Used by archiveLabels as the team fallback for model-triggered
+ * rounds, which carry no load marker. The strict shape keeps an `any-subagent` label
+ * (arbitrary description text) from becoming a fake slug.
+ */
+export const TEAM_LABEL_SLUG = /^([a-z0-9][a-z0-9-]{1,62})\s*团队$/
 /**
  * Lenient fallback for the dispatch-tag protocol (2026-12-23): the display layer names
  * teams in Chinese (2026-12-18 拍板), so a model sometimes tags `description` with the

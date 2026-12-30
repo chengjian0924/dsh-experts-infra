@@ -242,6 +242,35 @@ describe('createWikiTracker state machine', () => {
     assert.equal(h.calls[0].provider, 'deepseek-official')
   })
 
+  it('插件中途重载（没吃到 turn/start）：assistant/message 重建记录，该轮照样留痕', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-rebuild-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path, summaryText: '### 结论\n重建后照样留痕\n### 依据\n无\n### 风险\n无\n### 待办\n无' })
+    // 2026-12-30 实机形态：turn 30 的 turn/start 已被重建的 tracker 漏掉，派遣信号在
+    // 重载之后才到达 —— 旧代码整轮静默丢弃（日志零记录），现在必须照常写入。
+    h.tracker.onEvent(h.session, assistantMsg(30, '专家已派遣', [leadCall('njcb-digital-banking')]))
+    h.tracker.onEvent(h.session, assistantMsg(30, '最终建议全文'))
+    h.tracker.onEvent(h.session, turnEnd(30))
+    await drain()
+    const text = await readFile(path, 'utf8')
+    assert.ok(text.includes('njcb-digital-banking 团队 · turn 30'), text)
+    assert.ok(text.includes('重建后照样留痕'))
+    assert.equal(h.calls.length, 1)
+    assert.deepEqual(h.events.map((e) => e.data.outcome), ['written'])
+  })
+
+  it('重建不等于触发：无派遣/装载信号的轮次仍保持静默', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-rebuild-noop-'))
+    const path = join(dir, 'wiki.md')
+    const h = harness({ wikiPath: path })
+    h.tracker.onEvent(h.session, assistantMsg(4, '普通回答'))
+    h.tracker.onEvent(h.session, turnEnd(4))
+    await drain()
+    assert.equal(h.calls.length, 0)
+    assert.equal(h.events.length, 0)
+    await assert.rejects(() => readFile(path, 'utf8'), { code: 'ENOENT' })
+  })
+
   it('idempotency: replayed turn/end never double-writes', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'wiki-idem-'))
     const path = join(dir, 'wiki.md')

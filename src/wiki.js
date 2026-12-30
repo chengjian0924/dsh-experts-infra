@@ -722,6 +722,21 @@ export function createWikiTracker(services) {
         state.set(sessionId, { turn: data.turn, question: '', materials: [], teamLabel: '', teamFromLoad: '', soloTitle: '', soloSigned: false, userLoad: false, lastText: '', skillLoaded: false })
         return
       }
+      // 中途重载会把本轮的 turn/start 吃掉：改配置、装/卸 bundle 都会重解析组合并重建本
+      // tracker（2026-12-30 实机：10:12 升 dsh-mnemon，10:13 派遣 `njcb-digital-banking lead`，
+      // turn 30 于 10:15 reason=completed 收工，日志里却零记录——旧行为在此处 `rec === undefined`
+      // 时一路 return，整轮纪要静默消失，运维分不清「没写」和「没试」，违红线 2）。
+      // 补救：带 turn 的信号事件里只有 assistant/message 一定晚于本 turn/start（真机日志实测
+      // turn/start 恒为首帧；user/message 根本不带 data.turn），拿它 best-effort 重建记录。
+      // 重建前那半轮的问题与材料取不回来（正文如实写「未捕获」），但闸门与写入语义不变——
+      // 没有派遣/装载信号的轮次照样静默，不会多出一条记录。
+      const seen = state.get(sessionId)
+      if (seen === undefined && typeof data.turn === 'number' && event.type === 'assistant/message') {
+        state.set(sessionId, {
+          turn: data.turn, question: '', materials: [], teamLabel: '', teamFromLoad: '', soloTitle: '',
+          soloSigned: false, userLoad: false, lastText: '', skillLoaded: false, rebuilt: true,
+        })
+      }
       const rec = state.get(sessionId)
       if (rec === undefined || rec.turn !== data.turn && event.type !== 'turn/end' && event.type !== 'user/message') {
         // stale or missing record: only surface events below may still belong to an open turn

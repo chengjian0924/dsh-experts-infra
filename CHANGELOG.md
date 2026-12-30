@@ -201,6 +201,38 @@
   但词典写 `（{n} 字）` 易被读成整条纪要只有几十个字 ⇒ `client.js` 改 `（总结 {n} 字）`/`({n}-char summary)`，
   README 运维行同步注明「不含条目头与问题／材料骨架」。
 
+- **`wikiMaxTokens` 默认 600 → 2000：零正文轮的真因是思考烧光了输出预算（2026-12-30 真机取证）**。用户重启宿主后
+  （`SingletonLock` pid 从 `79481` 变 `33685`、`~/.dsh` mtime 09:20:47、GUI 端口 `:61759`），本会话自派
+  `njcb-digital-banking expert:director` 走了一轮真流程，turn/end 落下 `seq7044`：
+  `{"outcome":"failed","turn":26,"stage":"summary","code":"WIKI_EMPTY_SUMMARY","error":"wiki: summary stream ended
+  with no text (provider=njcb, model=auto, finish=max-tokens, dropped=temperature)",...}`。两件事同时得到确认：
+  ① **上一条空壳守卫在真机生效**——同类轮在旧代码里是 `seq5333 written`（163 字节空壳写进库），现在改为
+  `failed` 且**零 `mnemon` 调用**，库里不再新增假纪要；② 记录出现 `stage`/`code`/`provider`/`model`/`droppedParams`
+  五个新字段，直接证明重启后装载的就是新代码（**装载版本可以用行为证明，不必靠回忆**）。
+  真因不是「模型坏了」：`finish=max-tokens` 说明这一步是被输出上限截停，而思考型模型的 reasoning 记在 output 侧，
+  `auto` 在本机是高推理档（`model/selection` 实帧即 `reasoningEffort:"high"`），600 token 全部烧在思考里，
+  `block-end` 的 text 块自然一块不剩。默认提到 **2000**（`src/config.js:244`）：300 字纪要约 500-700 token，
+  余量给思考，仍远低于任何合理成本线。同时把「本轮实际用的上限」写进失败文本
+  （`src/wiki.js:575` 新增 `maxTokens=${options.maxTokens}`）——排查者需要的是数字不是形容词；
+  `tests/wiki.test.js` 收尾断言锁住这个字段（断言值取 `resolved.wikiMaxTokens`，不硬编码，改默认不会假红）。
+  README 配置表与 P4 排查段同步改写（`max-tokens` 与 `completed` 两类空正文处置不同：前者调大上限或缩材料，
+  后者才是模型确实没吐正文）。
+  **但默认值不是本机权威**：同日现查 `~/.dsh/profiles/desktop/cordis.patch.yml:208` 钉着
+  `wikiMaxTokens: !!js Number(process.env.DSH_EXPERTS_WIKI_MAX_TOKENS || 600)`——插件配置被 profile 显式覆盖时
+  代码默认根本不参与，所以这一版真正的生效路径是「改那一行的 `600`（或 `export DSH_EXPERTS_WIKI_MAX_TOKENS=2000`）
+  ＋重启」。宪法红线 2 的同一条纪律在这里第二次起作用：**部署侧写死的值必须现查，不能从代码默认推断**。
+  另：本轮还顺路证明了写侧本身没问题——用插件自己的 `createMnemonAppender` 真机写一条带四轴标签的纪要
+  （`dsh-experts:wiki` / `origin:team` / `trigger:model` / `team:njcb-digital-banking`，
+  insight `ab8be45b-e163-4127-9c59-b1d5518570a3`，`sqlite3 …?immutable=1` 复核标签原样入库），
+  并软删了旧代码 12-29 写入的 163 字节空壳 `8db48151-…`（`status:"deleted"`，库里自此只剩带标签的活条目）。
+  回执另两点值得记：`embedded:false`（本机嵌入通道未通 ⇒ 检索要带 `mode:"keyword"` 兜底）、
+  `causal_candidates` 会把被软删的旧空壳仍作为关联候选带回（软删不参与去重，但参与连线）。
+- **顺带固化一条部署事实**：`~/.dsh/profiles/desktop/node_modules/dsh-experts` 是**指向仓库的符号链接**
+  （`-> ../../../../Desktop/work/dsh-experts`），所以改 `src/` 无需重装或 `pnpm build`；但代码一旦在进程里
+  import 过就留在 ESM 模块缓存中，**改了默认值不会追认正在跑的那一轮**——要么重启，要么用上面的行为字段自证装载版本。
+  这条也解释了为什么本仓库的 `wikiMaxTokens` 默认变更必须搭配「失败文本带数字」：运维只能靠记录字段判断
+  「这台机器到底跑的是哪版」。
+
 - **面板运维行显示纪要正文字数（`wikiOps.lastChars`）**（2026-12-29 同轮补齐）。上一条修好了「空壳不再冒充成功」，
   但**偏薄**的纪要在设置页上依然看不出来——`WikiOpsLine` 只渲染 `lastOutcome` + `counts`，一句「最近一次已写入」
   把 40 字和 4000 字写成同一件事，而这正是本次缺陷在 UI 侧不可见的直接原因（用户只看得见面板，看不见会话日志里的

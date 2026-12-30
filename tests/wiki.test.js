@@ -736,6 +736,8 @@ describe('createWikiTracker state machine', () => {
     const failed = events.find((e) => e.data?.outcome === 'failed')?.data
     assert.equal(failed?.code, 'WIKI_EMPTY_SUMMARY')
     assert.ok(failed?.error.includes('finish=max-tokens'), `失败文本要带收尾 reason：${failed?.error}`)
+    // 排查者需要的不止「被截了」，还有「截在多少」——数字直接进失败文本，不必再去翻配置。
+    assert.ok(failed?.error.includes(`maxTokens=${resolved.wikiMaxTokens}`), `失败文本要带本轮 maxTokens：${failed?.error}`)
   })
 
   it('unsupportedParamKeys 只认点名形，且只剔请求里真实存在的键', () => {

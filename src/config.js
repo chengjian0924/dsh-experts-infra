@@ -238,7 +238,10 @@ export function resolveConfig(config = {}) {
     wikiEnabled: strictBoolean(config.wikiEnabled, true, 'wikiEnabled'),
     wikiPath: nonEmptyString(config.wikiPath, 'wiki.md', 'wikiPath'),
     wikiModel: nonEmptyString(unwrapLive(config.wikiModel), 'follow', 'wikiModel'),
-    wikiMaxTokens: positiveInt(config.wikiMaxTokens, 600, 'wikiMaxTokens'),
+    // 默认 2000（原 600）：真机本会话 `seq7044 / turn26` 空正文的收尾 reason 是 `max-tokens` 而 text 块为零
+    // （2026-12-30 行为观测：本机 njcb/auto 走高推理档，reasoning 计入 output 侧，600 全烧在思考里）。
+    // 300 字纪要约 500-700 token，留出思考余量后 2000 仍是保守值。
+    wikiMaxTokens: positiveInt(config.wikiMaxTokens, 2000, 'wikiMaxTokens'),
     wikiRedactPatterns: stringArray(config.wikiRedactPatterns, [], 'wikiRedactPatterns'),
     wikiMaxTranscriptChars: positiveInt(config.wikiMaxTranscriptChars, 16000, 'wikiMaxTranscriptChars'),
     wikiTimeoutMs: positiveInt(config.wikiTimeoutMs, 30000, 'wikiTimeoutMs'),

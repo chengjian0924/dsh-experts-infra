@@ -572,7 +572,7 @@ export function createWikiTracker(services) {
         // 空正文不是「写成」：落一条空壳纪要会把失败伪装成成功（红线 2），所以按 failed 记账、不写入。
         // 带上收尾 reason：max-tokens＝把 wikiMaxTokens 调大或缩材料，completed＝模型真的没吐正文。
         throw pluginError(
-          `wiki: summary stream ended with no text (provider=${provider}, model=${model}, finish=${reasonKind || 'unknown'}, dropped=${droppedParams.length === 0 ? 'none' : droppedParams.join(',')})`,
+          `wiki: summary stream ended with no text (provider=${provider}, model=${model}, finish=${reasonKind || 'unknown'}, maxTokens=${options.maxTokens === undefined ? 'unset' : options.maxTokens}, dropped=${droppedParams.length === 0 ? 'none' : droppedParams.join(',')})`,
           'WIKI_EMPTY_SUMMARY',
           { provider, model },
         )

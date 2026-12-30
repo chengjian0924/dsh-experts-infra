@@ -22,6 +22,8 @@ import {
   splitModel,
   parseWikiSections,
   renderWikiSections,
+  maxTokenEscalation,
+  describeTokenCap,
 } from '../src/wiki.js'
 import { resolveConfig } from '../src/config.js'
 
@@ -737,7 +739,94 @@ describe('createWikiTracker state machine', () => {
     assert.equal(failed?.code, 'WIKI_EMPTY_SUMMARY')
     assert.ok(failed?.error.includes('finish=max-tokens'), `失败文本要带收尾 reason：${failed?.error}`)
     // 排查者需要的不止「被截了」，还有「截在多少」——数字直接进失败文本，不必再去翻配置。
-    assert.ok(failed?.error.includes(`maxTokens=${resolved.wikiMaxTokens}`), `失败文本要带本轮 maxTokens：${failed?.error}`)
+    // 抬过一次就要把两个数都写出来（默认 2000 截停 → 抬到 4000 仍空）。
+    assert.ok(failed?.error.includes(`maxTokens=${resolved.wikiMaxTokens}→4000`), `失败文本要带抬过的 maxTokens：${failed?.error}`)
+    assert.equal(failed?.maxTokensEscalated, `${resolved.wikiMaxTokens}→4000`)
+  })
+
+  it('maxTokenEscalation 只在「零正文 + 截停」时抬一次，且不超过硬上限', () => {
+    assert.equal(maxTokenEscalation(600, 'max-tokens', ''), 2000)
+    assert.equal(maxTokenEscalation(1000, 'length', ''), 3000)
+    assert.equal(maxTokenEscalation(2000, 'max-tokens', ''), 4000)
+    assert.equal(maxTokenEscalation(4000, 'max-tokens', ''), 0, '已在硬上限，再抬没有意义')
+    assert.equal(maxTokenEscalation(5000, 'max-tokens', ''), 0)
+    assert.equal(maxTokenEscalation(undefined, 'max-tokens', ''), 0, '没设预算就无从推断该抬到哪')
+    assert.equal(maxTokenEscalation(600, 'completed', ''), 0, '模型自己没写正文，抬预算只是烧钱')
+    assert.equal(maxTokenEscalation(600, 'stop', ''), 0)
+    assert.equal(maxTokenEscalation(600, 'max-tokens', '有正文'), 0, '有正文就不算失败')
+    assert.equal(describeTokenCap(0, 600), '600')
+    assert.equal(describeTokenCap(600, 2000), '600→2000')
+    assert.equal(describeTokenCap(600, undefined), 'unset')
+  })
+
+  it('截停零正文：抬一次预算重发，成功即写库并在记录里留下 600→2000', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-escalate-'))
+    const path = join(dir, 'wiki.md')
+    const resolved = resolveConfig({ wikiPath: path, wikiMaxTokens: 600 })
+    const calls = []
+    const body = '### 结论\n口径先钉住再看数。\n\n### 依据\n无\n\n### 风险\n无\n\n### 待办\n无'
+    let attempt = 0
+    const tracker = createWikiTracker({
+      resolved, dshHome: '/tmp/x',
+      llm: {
+        stream: (o) => {
+          calls.push(o)
+          // 第一次：思考把预算烧光，零正文 + max-tokens；第二次（抬过预算）：吐出正文。
+          return attempt++ === 0 ? fakeStream('   ', { finish: 'max-tokens' })() : fakeStream(body, { finish: 'max-tokens' })()
+        },
+      },
+      logger: { warn() {} },
+      model: () => ({ provider: 'njcb', model: 'auto' }),
+      now: () => new Date('2026-12-30T10:00:00Z'),
+      signalFactory: () => new AbortController().signal,
+      recordSink: (session, type, data) => session.append(type, data),
+    })
+    const events = []
+    const session = { header: { id: 's-esc' }, append: (type, data) => events.push({ type, data }) }
+    tracker.onEvent(session, { type: 'turn/start', data: { turn: 1 } })
+    tracker.onEvent(session, userMsg(1, '问题'))
+    tracker.onEvent(session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    tracker.onEvent(session, turnEnd(1))
+    await drain()
+    assert.equal(calls.length, 2, '截停零正文应重发一次')
+    assert.equal(calls[0].maxTokens, 600)
+    assert.equal(calls[1].maxTokens, 2000, `第二次要抬到 2000，实为 ${calls[1].maxTokens}`)
+    const written = events.find((e) => e.data?.outcome === 'written')?.data
+    assert.equal(written?.maxTokensEscalated, '600→2000', '抬过预算这件事必须留在记录里，不能看起来像默认值够用')
+    assert.ok(written?.chars > 0)
+    const { readFile } = await import('node:fs/promises')
+    assert.ok((await readFile(path, 'utf8')).includes('口径先钉住再看数'))
+  })
+
+  it('抬过预算仍零正文：仍然 fail loud，且只抬这一次', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wiki-esc-fail-'))
+    const path = join(dir, 'wiki.md')
+    const resolved = resolveConfig({ wikiPath: path, wikiMaxTokens: 600 })
+    const calls = []
+    const tracker = createWikiTracker({
+      resolved, dshHome: '/tmp/x',
+      llm: { stream: (o) => { calls.push(o); return fakeStream('', { finish: 'max-tokens' })() } },
+      logger: { warn() {} },
+      model: () => ({ provider: 'njcb', model: 'auto' }),
+      now: () => new Date('2026-12-30T10:00:00Z'),
+      signalFactory: () => new AbortController().signal,
+      recordSink: (session, type, data) => session.append(type, data),
+    })
+    const events = []
+    const session = { header: { id: 's-esc-fail' }, append: (type, data) => events.push({ type, data }) }
+    tracker.onEvent(session, { type: 'turn/start', data: { turn: 1 } })
+    tracker.onEvent(session, userMsg(1, '问题'))
+    tracker.onEvent(session, assistantMsg(1, 'x', [leadCall('njcb-digital-banking')]))
+    tracker.onEvent(session, turnEnd(1))
+    await drain()
+    assert.equal(calls.length, 2, '只抬一次，不逐级爬坡')
+    assert.equal(calls[1].maxTokens, 2000)
+    assert.equal(events.some((e) => e.data?.outcome === 'written'), false)
+    const failed = events.find((e) => e.data?.outcome === 'failed')?.data
+    assert.equal(failed?.code, 'WIKI_EMPTY_SUMMARY')
+    assert.ok(failed?.error.includes('maxTokens=600→2000'), `失败文本要交代两次预算：${failed?.error}`)
+    const { access } = await import('node:fs/promises')
+    await assert.rejects(() => access(path), '失败轮不得落文件')
   })
 
   it('unsupportedParamKeys 只认点名形，且只剔请求里真实存在的键', () => {

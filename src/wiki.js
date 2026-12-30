@@ -287,6 +287,35 @@ export function unsupportedParamKeys(message, options) {
  * Build the summary request options. `provider`/`model` come from the caller's
  * selection; the prompt hard-prohibits sensitive原文 (layer 1 of redaction).
  */
+/**
+ * One-shot output-budget escalation (2026-12-30 真机 seq7044).
+ *
+ * A thinking model bills reasoning on the output side, so a small `wikiMaxTokens` can be
+ * consumed entirely by reasoning and end the stream with `max-tokens` and **zero text**.
+ * Deployment profiles pin that number (this box: `cordis.patch.yml:208` → 600) and the key
+ * is not volatile, so a code-default change cannot fix a running host. Rather than fail
+ * such a round forever, retry once with a larger budget — but only in the one terminal
+ * shape that proves truncation (no text AND a max-tokens reason). A `completed`/`stop`
+ * round with no text means the model chose not to write: raising the cap there only burns
+ * tokens, so it stays a loud failure.
+ * @returns {number} 0 = do not escalate, otherwise the maxTokens to retry with
+ */
+export const SUMMARY_TOKEN_ESCALATION_TARGET = 2000
+export const SUMMARY_TOKEN_ESCALATION_CAP = 4000
+export function maxTokenEscalation(maxTokens, reasonKind, text) {
+  if (text !== '') return 0
+  const truncated = reasonKind === 'max-tokens' || reasonKind === 'length'
+  if (!truncated) return 0
+  if (typeof maxTokens !== 'number' || maxTokens >= SUMMARY_TOKEN_ESCALATION_CAP) return 0
+  return Math.min(SUMMARY_TOKEN_ESCALATION_CAP, Math.max(SUMMARY_TOKEN_ESCALATION_TARGET, maxTokens * 3))
+}
+
+/** How to print the budget in an error: `600`, `600→2000`, or `unset`. */
+export function describeTokenCap(escalatedFrom, maxTokens) {
+  if (maxTokens === undefined) return 'unset'
+  return escalatedFrom === 0 ? String(maxTokens) : `${escalatedFrom}→${maxTokens}`
+}
+
 export function buildSummaryOptions({ provider, model, maxTokens, sessionId, signal, facts }) {
   const solo = facts.soloSigned === true
   const closing = solo ? '建议' : '待办'
@@ -540,6 +569,9 @@ export function createWikiTracker(services) {
     // 阶段标记：failed 记录要能一眼看出挂在哪一段（宪法红线 2：报错一次定位到字段）。
     let stage = 'summary'
     let droppedParams = []
+    // 预算有没有抬过、最后一次请求用的哪个预算——catch 里也要读得到，所以声明在 try 外。
+    let escalatedFrom = 0
+    let capInUse
     try {
       const signal = services.signalFactory?.(resolved.wikiTimeoutMs) ?? AbortSignal.timeout(resolved.wikiTimeoutMs)
       const options = buildSummaryOptions({
@@ -552,6 +584,8 @@ export function createWikiTracker(services) {
       })
       let summary
       let reasonKind = ''
+      let effective = options
+      capInUse = options.maxTokens
       try {
         const detail = await readStreamDetail(llm.stream(options))
         summary = detail.text
@@ -567,12 +601,30 @@ export function createWikiTracker(services) {
         const detail = await readStreamDetail(llm.stream(retry))
         summary = detail.text
         reasonKind = detail.reasonKind
+        effective = retry
+        capInUse = retry.maxTokens
+      }
+      // 截停且零正文：预算抬一次再试（见 maxTokenEscalation 的判据），抬过什么都要留在记录里。
+      const bump = maxTokenEscalation(effective.maxTokens, reasonKind, String(summary ?? '').trim())
+      if (bump !== 0) {
+        escalatedFrom = effective.maxTokens
+        logger?.warn?.(`dsh-experts: wiki turn ${key} truncated at maxTokens=${escalatedFrom} with no text, retrying once at ${bump}`)
+        const retry = {
+          ...effective,
+          maxTokens: bump,
+          signal: services.signalFactory?.(resolved.wikiTimeoutMs) ?? AbortSignal.timeout(resolved.wikiTimeoutMs),
+        }
+        const detail = await readStreamDetail(llm.stream(retry))
+        summary = detail.text
+        reasonKind = detail.reasonKind
+        effective = retry
+        capInUse = retry.maxTokens
       }
       if (String(summary).trim() === '') {
         // 空正文不是「写成」：落一条空壳纪要会把失败伪装成成功（红线 2），所以按 failed 记账、不写入。
-        // 带上收尾 reason：max-tokens＝把 wikiMaxTokens 调大或缩材料，completed＝模型真的没吐正文。
+        // 带上收尾 reason 与预算：max-tokens＝预算截停（这里已经抬过一次），completed＝模型真的没吐正文。
         throw pluginError(
-          `wiki: summary stream ended with no text (provider=${provider}, model=${model}, finish=${reasonKind || 'unknown'}, maxTokens=${options.maxTokens === undefined ? 'unset' : options.maxTokens}, dropped=${droppedParams.length === 0 ? 'none' : droppedParams.join(',')})`,
+          `wiki: summary stream ended with no text (provider=${provider}, model=${model}, finish=${reasonKind || 'unknown'}, maxTokens=${describeTokenCap(escalatedFrom, effective.maxTokens)}, dropped=${droppedParams.length === 0 ? 'none' : droppedParams.join(',')})`,
           'WIKI_EMPTY_SUMMARY',
           { provider, model },
         )
@@ -614,6 +666,7 @@ export function createWikiTracker(services) {
           ...(receipt.chunks === undefined ? {} : { memoryChunks: receipt.chunks }),
           chars: summary.length,
           ...(droppedParams.length === 0 ? {} : { droppedParams }),
+          ...(escalatedFrom === 0 ? {} : { maxTokensEscalated: `${escalatedFrom}→${effective.maxTokens}` }),
         })
       } else {
         recordWikiEvent(session, 'written', {
@@ -623,6 +676,7 @@ export function createWikiTracker(services) {
           bytes: section.length,
           chars: summary.length,
           ...(droppedParams.length === 0 ? {} : { droppedParams }),
+          ...(escalatedFrom === 0 ? {} : { maxTokensEscalated: `${escalatedFrom}→${effective.maxTokens}` }),
         })
       }
     } catch (error) {
@@ -638,6 +692,7 @@ export function createWikiTracker(services) {
         provider,
         model,
         ...(droppedParams.length === 0 ? {} : { droppedParams }),
+        ...(escalatedFrom === 0 ? {} : { maxTokensEscalated: `${escalatedFrom}→${capInUse}` }),
       })
     }
   }

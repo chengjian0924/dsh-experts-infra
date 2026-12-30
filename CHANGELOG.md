@@ -232,6 +232,18 @@
   import 过就留在 ESM 模块缓存中，**改了默认值不会追认正在跑的那一轮**——要么重启，要么用上面的行为字段自证装载版本。
   这条也解释了为什么本仓库的 `wikiMaxTokens` 默认变更必须搭配「失败文本带数字」：运维只能靠记录字段判断
   「这台机器到底跑的是哪版」。
+- **截停零正文轮自动抬一次预算（`maxTokenEscalation`）**（2026-12-30 续上一轮）。上一条查到的真因是「思考把输出预算
+  烧光 ⇒ `finish=max-tokens` 且零正文」，但本机 profile 把 `wikiMaxTokens` 钉在 600 且该键非 volatile——只靠改配置
+  修，等于把「这个部署能不能留痕」押在一次人工改动＋重启上。改为代码自愈：`src/wiki.js` 新增导出
+  `SUMMARY_TOKEN_ESCALATION_TARGET = 2000` / `SUMMARY_TOKEN_ESCALATION_CAP = 4000` 与
+  `maxTokenEscalation(maxTokens, reasonKind, text)`——**只在「零正文 ＋ `max-tokens`/`length`」**时返回
+  `min(4000, max(2000, cap×3))` 并用新 signal 重发一次；`completed` 的零正文不抬（模型自己没吐正文，抬预算只是烧钱），
+  仍按 `WIKI_EMPTY_SUMMARY` fail loud。抬过就在 `written`/`failed` 记录多一个 `maxTokensEscalated="<from>→<cap>"`，
+  失败文本的 `maxTokens=` 也改成 `600→2000` 形（`describeTokenCap`），运维据此知道是 profile 钉得过紧。
+  判据（`escalatedFrom`/`capInUse`）必须声明在外层 `try` 之外——`catch` 要读它，写在里面会
+  `ReferenceError: escalatedFrom is not defined`（本机 3 个用例红过一次）。新增 3 个用例（判据表、抬档成功写库、
+  抬完仍空只抬一次），`tests/wiki.test.js` 61 pass、全量 537 pass、guard 20 pass。
+  效果：本机下一次重启载入本改动后，**不必再改 `cordis.patch.yml:208` 那一行也能留痕**（600 截停 → 2000 重试）。
 
 - **面板运维行显示纪要正文字数（`wikiOps.lastChars`）**（2026-12-29 同轮补齐）。上一条修好了「空壳不再冒充成功」，
   但**偏薄**的纪要在设置页上依然看不出来——`WikiOpsLine` 只渲染 `lastOutcome` + `counts`，一句「最近一次已写入」

@@ -131,6 +131,32 @@ describe('rendering & materials', () => {
     }
   })
 
+  it('条目没有空的 `### 结论/建议` 外壳，总结自带四节即正文（2026-12-30 拍板）', () => {
+    const md = renderWikiSection({
+      time: '2026-12-30 10:20', sessionId: 's9', turn: 31, teamLabel: 'njcb-digital-banking 团队',
+      origin: 'team', trigger: 'model', question: '', materials: [],
+      summary: '### 结论\n先试点。\n\n### 依据\n回传正文。\n\n### 风险\n口径未定。\n\n### 待办\n补对照表。\n',
+    })
+    assert.ok(!md.includes('### 结论/建议'), '外壳空标题必须已删')
+    const heads = md.split('\n').filter((l) => l.startsWith('#')).join('\n')
+    assert.equal(heads, [
+      '## 2026-12-30 10:20 · njcb-digital-banking 团队 · turn 31',
+      '### 问题', '### 材料', '### 结论', '### 依据', '### 风险', '### 待办',
+    ].join('\n'))
+    // 删外壳不丢档别语义：那行本来就在条目头下面
+    assert.ok(md.includes('- 归档：专家团（触发：入口自派，非用户装载）'))
+  })
+
+  it('todos 死支已删：调用方传值也不渲染第二节，且不吞总结自己的待办', () => {
+    const md = renderWikiSection({
+      time: 'x', sessionId: 's', turn: 1, teamLabel: 't 团队', origin: 'single-expert', trigger: 'user',
+      question: 'q', materials: [], todos: ['不该出现在正文'], summary: '### 结论\nc\n\n### 待办\n真待办\n',
+    })
+    assert.ok(!md.includes('不该出现在正文'), '死支不得再吃 entry.todos')
+    assert.equal(md.split('\n').filter((l) => l.startsWith('### 待办')).length, 1, '只留总结自带那一节')
+    assert.ok(md.includes('- 归档：单专家直出（触发：用户装载）'))
+  })
+
   it('extractMaterials records references only, never content', () => {
     const mats = extractMaterials([
       { content: [{ type: 'text', text: '请看 @/tmp/材料.docx 和 wiki.md 里的 @notes/a.md 附件' }, { type: 'file', path: '/tmp/attach.png' }] },
@@ -1261,5 +1287,28 @@ describe('teamFromLoadMarkers（三档边界下的装载归属）', () => {
     )
     assert.equal(teamFromLoadMarkers('# 专家人设：人工智能创新部经理（ai-innovation）· njcb-digital-banking'), undefined)
     assert.equal(teamFromLoadMarkers('普通用户消息，没有装载痕迹'), undefined)
+  })
+
+  it('装载人设件的**真实回执形状**不构成任何留痕信号（`expert-load` 档只由用户 @ 触发）', () => {
+    // 出处：本会话 turn 31 的 skill 工具回执原文（seams §20k）。人设件带的是卡内标题
+    // `# 专家：<id>（<中文名>）`，没有单专家件的 `# 专家团：<team> · 单专家：<title>` 头段——
+    // 这是**有意的**：团队轮入口为组装派遣 prompt 也会装载人设件，若给人设件补同款标记，
+    // 团队轮会被判成单专家留痕，直接污染 12-29 拍板的 origin 轴。
+    const personaLoad = [
+      '<skill_content name="specialist-njcb-digital-banking-director">',
+      '<skill_instructions>',
+      '# 专家：director（数字银行管理部负责人）',
+      '',
+      '## 人设',
+      '',
+      '部门负责人视角……',
+    ].join('\n')
+    assert.equal(teamFromLoadMarkers(personaLoad), undefined)
+    assert.equal(loadMarkerDetails(personaLoad), undefined)
+    // 对照：真正的单专家件装载必须同时给出团队与 solo 标题
+    assert.deepEqual(
+      loadMarkerDetails('# 专家团：njcb-digital-banking · 单专家：数字银行管理部负责人'),
+      { team: 'njcb-digital-banking', solo: '数字银行管理部负责人' },
+    )
   })
 })

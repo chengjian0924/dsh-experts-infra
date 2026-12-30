@@ -115,6 +115,15 @@ export function archiveLabels(facts = {}) {
 /**
  * Render one wiki section. `facts` are already-materialized strings/arrays;
  * the summary text (LLM output) arrives via `summary`.
+ *
+ * Shape (2026-12-30 拍板): the summary's own four sections (`### 结论 / 依据 / 风险 /
+ * 待办`— or `建议` for the single-expert 档) are the digest body, appended straight
+ * after `### 材料`. There is deliberately **no** `### 结论/建议` wrapper: it was always
+ * empty (the model titles its own sections), and sitting at the same level as those
+ * four headings it read as a false sibling in the knowledge base. Which 档 an entry
+ * belongs to is already on the `- 归档：…（触发：…）` line above, so nothing is lost.
+ * `todos` used to render an extra `### 待办` block, but nothing in src/ ever wrote
+ * `rec.todos` — dead branch, removed along with the appender field.
  */
 export function renderWikiSection(entry) {
   const lines = [
@@ -130,12 +139,7 @@ export function renderWikiSection(entry) {
   if (entry.materials.length === 0) {
     lines.push(entry.trigger === 'model' ? '_本轮无材料引用（自派轮只有对话内容）。_' : '_本轮无材料引用（对话内容）。_')
   } else for (const m of entry.materials) lines.push(`- ${m}`)
-  lines.push('', '### 结论/建议', '', entry.summary.trim(), '')
-  if (entry.todos && entry.todos.length > 0) {
-    lines.push('### 待办', '')
-    for (const t of entry.todos) lines.push(`- [ ] ${t}`)
-    lines.push('')
-  }
+  lines.push('', entry.summary.trim(), '')
   return lines.join('\n')
 }
 
@@ -648,7 +652,6 @@ export function createWikiTracker(services) {
         question: clip(rec.question, 400),
         materials: rec.materials,
         summary,
-        todos: rec.todos ?? [],
       })
       stage = 'write'
       const receipt = await appender.append(section, { tags: labels.tags })

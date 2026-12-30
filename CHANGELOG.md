@@ -263,6 +263,35 @@
   抬完仍空只抬一次），`tests/wiki.test.js` 61 pass、全量 537 pass、guard 20 pass。
   效果：本机下一次重启载入本改动后，**不必再改 `cordis.patch.yml:208` 那一行也能留痕**（600 截停 → 2000 重试）。
 
+- **纪要条目删掉空的 `### 结论/建议` 外壳（2026-12-30，用户拍板「按照你的建议来」）**。真机条目
+  `82c50a33-…` 里 `### 材料` 之后紧跟一个**恒为空**的 `### 结论/建议`，再接总结自带的
+  `### 结论/依据/风险/待办`——同级假并列，在按标题切片的知识库视图里读作「结论：无」。
+  处置选**删外壳**而非**降级 `####`**：降级只是把假标题藏进层级，标题级切片照样切出一个空节；
+  而档别语义本来就由 `- 归档：…（触发：…）` 行承载，外壳那一行信息量为零。
+  `src/wiki.js` 的 `renderWikiSection` 改为把 `summary.trim()` 直接接在 `### 材料` 后，同时删掉同处的
+  `entry.todos` 死支（`todos: rec.todos ?? []` 全仓无写入点，真机条目也从未渲染过待办节）。
+  断言面：`tests/wiki.test.js` 新增 2 例（外壳不得出现＋标题序列逐行相等；传 `todos` 也只渲染总结自带
+  那一节），66 pass；`scripts/replay-wiki-turn.mjs --turn 31` 离线复核新形状（`has wrapper: false`），
+  `--mode empty` 仍 `failed`/`WIKI_EMPTY_SUMMARY`/`spawnCount 0`。历史 e2e fixture **不改形状**
+  （那是 2026-12-15 实跑证据，改了就成了伪造取证），只加形状注记指向现行断言与 `docs/seams.md` §20k。
+
+- **`expert-load` 档写实为「只能用户触发」（2026-12-30）**。模型自行 `skill` 装载拿到的是**人设件**
+  （卡内标题 `# 专家：<id>（<中文名>）`），没有单专家件的头段 `# 专家团：<团队> · 单专家：<中文名>`，
+  因此不构成留痕信号——本机 turn 31 的装载回执原文为证（`docs/seams.md` §20k）。**刻意不给人设件补
+  同款标记**：团队轮入口为组装派遣 prompt 本来就会装载 `specialist-*`（turn 8/9 真发生），复用同一文本
+  标记会把团队轮误判成单专家留痕，直接污染 12-29 立的 `origin` 轴。README「三档装载边界」补该段与
+  将来的正确路径（显式第四信号，候选 `metadata.solo: true`，不复用标记文本）；`tests/wiki.test.js`
+  加回归锁（真实回执形状 → `teamFromLoadMarkers`/`loadMarkerDetails` 均为 `undefined`）。
+
+- **profile 侧摘掉失效组合行 `@local/njcb-kb-mock`（2026-12-30）**。该 bundle 的 link 指向已删除的
+  `mock-kb/`（`11b02e9` 定版时删的），于是每次组成都失败一次（`availability:"missing"` ＋
+  `cannot resolve profile bundle "@local/njcb-kb-mock" …`），在插件页与诊断里长期制造**假故障**——
+  红线 2 的形态。已从 `~/.dsh/profiles/desktop/package.json` 的 `dependencies` 与 `dsh.profile.bundles`
+  两处摘除（改前备份 `$TMPDIR/*.bak-njcbmock-202612301403`；bundles 19→18，JSON 复核通过），
+  `cordis.patch.yml` 无该行故未动。**重启后生效**（组合在启动时解析）。仓库侧不动：mock 内容仍在
+  git 历史 `d2ff975`，接真库时把真 serverName 填进 `team.json` 的 `knowledge.mcp.server` 即可
+  （`toolPrefix` 自动跟随），不必再改 collector 手册。
+
 - **面板运维行显示纪要正文字数（`wikiOps.lastChars`）**（2026-12-29 同轮补齐）。上一条修好了「空壳不再冒充成功」，
   但**偏薄**的纪要在设置页上依然看不出来——`WikiOpsLine` 只渲染 `lastOutcome` + `counts`，一句「最近一次已写入」
   把 40 字和 4000 字写成同一件事，而这正是本次缺陷在 UI 侧不可见的直接原因（用户只看得见面板，看不见会话日志里的

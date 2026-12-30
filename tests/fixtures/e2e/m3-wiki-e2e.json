@@ -24,5 +24,5 @@
       "name": "njcb-digital-banking-lead"
     }
   },
-  "notes": "上一轮失败原因留档：headless 报 'skipping profile bundle dsh-experts' 因旧 cordis.patch.yml 的 !!js ({...}) 流式映射不被 harness YAML 解析且 mention 键重复；已改为 block mapping。"
+  "notes": "上一轮失败原因留档：headless 报 'skipping profile bundle dsh-experts' 因旧 cordis.patch.yml 的 !!js ({...}) 流式映射不被 harness YAML 解析且 mention 键重复；已改为 block mapping。形状注记（2026-12-30）：wiki_md 按 2026-12-15 实跑原样保留，其中条目外壳 `### 结论/建议` 已删除（恒为空、与总结自带四节同级）；现行形状见 tests/wiki.test.js「条目没有空的 `### 结论/建议` 外壳」用例与 docs/seams.md §20k。"
 }

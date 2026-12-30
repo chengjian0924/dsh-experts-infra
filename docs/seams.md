@@ -1081,8 +1081,16 @@ CHANGELOG 保留旧名作为历史记录）。全局性另需宿主 dsh-mnemon �
   `description:"njcb-digital-banking lead"` 合法、`turn/end reason.kind=completed`）**无任何
   `plugin:dsh-experts/*` 记录**；10:20 的 turn 31 未受重载影响，正常出记录 ⇒ 记录通道的断裂是**按轮**的，
   光看面板计数会把「本轮被吃掉」误读成「用户没触发」。修在 `src/wiki.js`（见 `df62a6e` 提交说明）。
+- **turn × 形状全映射（同日志重扫，判据＝`assistant/message` 的 `data.message.content[]` 里
+  `type:"tool-call"` 块，`arguments` 是 JSON 字符串）**：turn 31 = `load:specialist-njcb-digital-banking-director`
+  ＋ `dispatch:"njcb-digital-banking expert:director"` ⇒ 出 `written`（**这就是「装载人设件 + `expert:<id>` 派遣」
+  两轴的真机正例**，此前误记成 lead 轮——turn 30 才是 lead）；turn 29／32 = **只有 collector 派遣** ⇒ 库里
+  **无记录**（合 §18 的「采集轮不出纪要」）；turn 15／16 = 只装载 collector 件 ⇒ 也无记录（内部件不构成团队信号）；
+  turn 8／11／20／26 的产出见下条。**取证坑**：存储日志里另有一套 `tool/call` 事件（keys
+  `turn/step/callId/name/arguments`），那是持久化投影，**活流给插件的是嵌在 `assistant/message` 里的块**——
+  按前者扫会得到「零派遣」的假结论（本次差点把 turn 31 判成无触发轮）。
 - **首条带正文的 `written`**：`{"outcome":"written","turn":31,"origin":"team","trigger":"model",
-  "memoryAction":"added","memoryId":"82c50a33-b0c2-46a8-8a4a-afe90e7e39ac","chars":313,
+  "memoryAction":"added","memoryId":"82c50a33-b02c-46a8-8a4a-afe90e7e39ac","chars":313,
   "droppedParams":["temperature"],"maxTokensEscalated":"600→2000"}`。`chars` 自此有真值；
   `maxTokensEscalated` 证明自动抬档**热载入生效**（`src/` 改动随组合重解析被重新 import，不必整机重启）。
   库内正文 560 字，tags ＝ `["dsh-experts:wiki","origin:team","trigger:model","team:njcb-digital-banking"]`。
